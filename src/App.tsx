@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { AiController } from './components/AiController'
 import { Board } from './components/Board'
 import { CommentBox } from './components/CommentBox'
 import { HandoffOverlay } from './components/HandoffOverlay'
@@ -57,6 +58,7 @@ export default function App() {
           <CommentBox />
           <SetupBar />
           <HandoffOverlay />
+          <AiController />
           <Modals />
           <Toast />
         </div>

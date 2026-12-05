@@ -6,6 +6,7 @@ const PROFILES_KEY = 'junqi.profiles.v1'
 const LAYOUTS_KEY = 'junqi.layouts.v1'
 
 export const DEFAULT_SETTINGS: Settings = {
+  mode: 'hotseat',
   visibility: 'open',
   wordMode: 'two',
   sound: true,

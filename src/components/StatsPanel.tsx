@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { HUMAN_SEAT } from '../game/ai'
 import { gameCoins, levelForScore, winRate } from '../game/levels'
 import { describeRecord } from '../game/view'
 import { useJunqi } from '../store/gameStore'
@@ -14,7 +15,9 @@ export function StatsPanel() {
       ? state.setupSeat
       : state.replayIndex !== null || state.stage === 'end' || state.game?.winner != null
         ? null
-        : (state.game?.turn ?? null)
+        : state.settings.mode === 'ai'
+          ? HUMAN_SEAT
+          : (state.game?.turn ?? null)
   const names = state.profiles.map((item) => item.name)
   const records = state.timeline
     .slice(1, displayIndex + 1)

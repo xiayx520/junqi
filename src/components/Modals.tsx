@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { HUMAN_SEAT } from '../game/ai'
 import { levelForScore, winRate } from '../game/levels'
 import { SEAT_NAMES } from '../game/pieces'
 import type { Seat, VisibilityMode } from '../game/types'
@@ -84,6 +85,28 @@ export function SettingsModal() {
       subtitle="所有设置自动保存在本机浏览器"
       onClose={() => state.closeModal()}
     >
+      <section className="settings-section">
+        <h3>对战模式</h3>
+        <div className="option-row">
+          <button
+            type="button"
+            className={`option-card ${state.settings.mode === 'hotseat' ? 'active' : ''}`}
+            onClick={() => state.setSettings({ mode: 'hotseat' })}
+          >
+            <b>四人热座</b>
+            <span>四位玩家轮流使用同一台设备，切换玩家时显示交接幕布。</span>
+          </button>
+          <button
+            type="button"
+            className={`option-card ${state.settings.mode === 'ai' ? 'active' : ''}`}
+            onClick={() => state.setSettings({ mode: 'ai' })}
+          >
+            <b>单机对战</b>
+            <span>你执下方，其余三方由电脑控制；电脑只使用自己可见的信息决策。</span>
+          </button>
+        </div>
+      </section>
+
       <section className="settings-section">
         <h3>明暗模式</h3>
         <div className="option-row">
@@ -322,6 +345,57 @@ export function LayoutsModal() {
   )
 }
 
+export function SaveLayoutModal() {
+  const state = useJunqi()
+  const seats: Seat[] = [0, 1, 2, 3]
+  // 调入的复盘没有原始布阵数据，改从首帧快照判断各家是否有阵型
+  const initialBoard = state.replayOrigin === 'import' ? state.timeline[0]?.board : null
+
+  return (
+    <ModalShell
+      title="保存布局"
+      subtitle="选择要保存的阵型，文件会下载到本机并收录到布局管理"
+      onClose={() => state.closeModal()}
+    >
+      <div className="layout-list">
+        {seats.map((seat) => {
+          const profile = state.profiles.find((item) => item.seat === seat)
+          const hasLayout = initialBoard
+            ? Object.values(initialBoard).some((piece) => piece?.owner === seat)
+            : Object.keys(state.layouts[seat] ?? {}).length > 0
+          const isAi = state.settings.mode === 'ai' && seat !== HUMAN_SEAT
+          return (
+            <div className="layout-row" key={seat}>
+              <div className="layout-info">
+                <b>
+                  {profile?.name ?? SEAT_NAMES[seat]}
+                  {isAi ? ' · 电脑' : ''}
+                </b>
+                <span>
+                  {SEAT_NAMES[seat]} · {hasLayout ? '可保存' : '暂无布局'}
+                </span>
+              </div>
+              <div className="layout-actions">
+                <button
+                  type="button"
+                  className="btn btn-mini btn-green"
+                  disabled={!hasLayout}
+                  onClick={() => {
+                    state.saveLayoutToFile(seat)
+                    state.closeModal()
+                  }}
+                >
+                  保存
+                </button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </ModalShell>
+  )
+}
+
 export function ResultModal() {
   const state = useJunqi()
   const winner = state.game?.winner
@@ -476,6 +550,7 @@ export function Modals() {
   if (modal === 'settings') return <SettingsModal />
   if (modal === 'help') return <HelpModal />
   if (modal === 'layouts') return <LayoutsModal />
+  if (modal === 'saveLayout') return <SaveLayoutModal />
   if (modal === 'result') return <ResultModal />
   if (modal === 'importLayout') return <ImportModal mode="layout" />
   if (modal === 'importReplay') return <ImportModal mode="replay" />

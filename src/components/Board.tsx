@@ -12,6 +12,7 @@ import {
   seatTilt,
   roadEdges,
 } from '../game/board'
+import { HUMAN_SEAT } from '../game/ai'
 import { canSeePiece } from '../game/view'
 import type { BoardNode, Piece, RailEdge, Seat, Vec } from '../game/types'
 import { useJunqi, visibleLayoutErrorNodes } from '../store/gameStore'
@@ -335,12 +336,15 @@ export function Board() {
   const displayBoard =
     stage === 'setup' ? boardFromLayouts(layouts) : (displayGame?.board ?? {})
   const revealedFlags = displayGame?.revealedFlags ?? { 0: false, 1: false, 2: false, 3: false }
+  const aiMode = settings.mode === 'ai'
   const viewerSeat: Seat | null =
     stage === 'setup'
       ? state.setupSeat
       : replayIndex !== null || stage === 'end' || displayGame?.winner != null
         ? null
-        : (displayGame?.turn ?? null)
+        : aiMode
+          ? HUMAN_SEAT
+          : (displayGame?.turn ?? null)
   const turnSeat = stage === 'play' && replayIndex === null ? (displayGame?.turn ?? null) : null
   const live =
     stage === 'play' && replayIndex === null && !state.handoff && displayGame?.winner == null

@@ -1,3 +1,4 @@
+import { HUMAN_SEAT } from '../game/ai'
 import { SEAT_NAMES } from '../game/pieces'
 import type { Seat } from '../game/types'
 import { useJunqi } from '../store/gameStore'
@@ -15,6 +16,8 @@ export function PlayerCard({ seat }: { seat: Seat }) {
   const setupActive = state.stage === 'setup' && state.setupSeat === seat
   const eliminated = Boolean(state.game?.eliminated[seat])
   const currentView = state.perspective === seat
+  // 单机模式下除玩家座位外的三家由电脑控制
+  const isAi = state.settings.mode === 'ai' && seat !== HUMAN_SEAT
   // 视角切换时，角色卡随棋盘一起旋转到对应屏幕方位
   const displayPos = ((seat - state.perspective + 4) % 4) as Seat
 
@@ -26,6 +29,7 @@ export function PlayerCard({ seat }: { seat: Seat }) {
         'player-card',
         `seat-${seat}`,
         `pos-${displayPos}`,
+        isAi ? 'ai-player' : '',
         active ? 'active' : '',
         setupActive ? 'setup-active' : '',
         eliminated ? 'eliminated' : '',
@@ -47,10 +51,13 @@ export function PlayerCard({ seat }: { seat: Seat }) {
       <div className="card-footer">
         <span className="diamond">◆</span>
         <span className="player-name">{profile.name}</span>
+        {isAi && <span className="ai-chip">电脑</span>}
         <span className="seat-chip">{SEAT_NAMES[displayPos]}</span>
       </div>
       {(active || setupActive) && (
-        <div className="acting-ribbon">{setupActive ? '布阵中' : '行动中'}</div>
+        <div className="acting-ribbon">
+          {setupActive ? '布阵中' : isAi ? '思考中' : '行动中'}
+        </div>
       )}
       {eliminated && <div className="out-stamp">出局</div>}
       {currentView && <div className="view-corner">当前视角</div>}

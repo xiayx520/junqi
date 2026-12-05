@@ -28,11 +28,6 @@ export function StepPanel() {
         <span className="step-count">
           {displayIndex} / {max}
         </span>
-        {state.replayIndex !== null && (
-          <button type="button" className="step-live" onClick={() => state.exitReplay()}>
-            {state.replayOrigin === 'import' ? '返回布阵' : '返回对局'}
-          </button>
-        )}
       </div>
       {canReplay ? (
         <div className="step-controls">

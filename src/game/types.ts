@@ -93,7 +93,10 @@ export interface GameState {
 
 export type VisibilityMode = 'open' | 'partner' | 'dark'
 
+export type BattleMode = 'hotseat' | 'ai'
+
 export interface Settings {
+  mode: BattleMode
   visibility: VisibilityMode
   wordMode: 'two' | 'one'
   sound: boolean

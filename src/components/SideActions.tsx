@@ -38,21 +38,25 @@ export function SideActions() {
   const canReplay = state.timeline.length > 1
   return (
     <div className="side-actions">
+      <button type="button" className="btn btn-orange" onClick={() => state.openModal('importReplay')}>
+        调入复盘
+      </button>
+      <button type="button" className="btn btn-orange" onClick={() => state.openModal('saveLayout')}>
+        保存布局
+      </button>
       <button
         type="button"
         className={`btn btn-gold ${state.autoPlay ? 'is-on' : ''} ${canReplay ? '' : 'is-disabled'}`}
         onClick={() => state.toggleAutoPlay()}
         title={canReplay ? '自动播放复盘' : '暂无复盘记录'}
       >
-        自动播放
+        {state.autoPlay ? '暂停播放' : '自动播放'}
       </button>
-      <button
-        type="button"
-        className={`btn btn-green ${canReplay ? '' : 'is-disabled'}`}
-        onClick={() => state.startReplay()}
-      >
-        新版复盘器
-      </button>
+      {state.replayIndex !== null && (
+        <button type="button" className="btn btn-green" onClick={() => state.exitReplay()}>
+          {state.replayOrigin === 'import' ? '返回布阵' : '返回对局'}
+        </button>
+      )}
     </div>
   )
 }

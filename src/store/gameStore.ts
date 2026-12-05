@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { chooseAiMove, HUMAN_SEAT } from '../game/ai'
 import { applyMove, cloneGame, createGame } from '../game/engine'
 import { computeScores } from '../game/levels'
 import { findMovePath, getLegalMoves } from '../game/moves'
@@ -46,6 +47,7 @@ export type ModalKind =
   | 'result'
   | 'importLayout'
   | 'importReplay'
+  | 'saveLayout'
 export type ReplayOrigin = 'live' | 'import'
 export interface HandoffState {
   seat: Seat
@@ -93,6 +95,7 @@ interface JunqiStore {
   cancelDispatch: () => void
   selectBoardNode: (nodeId: string) => void
   performMove: (to: string) => void
+  runAiTurn: () => void
   dismissHandoff: () => void
   setPerspective: (seat: Seat) => void
   startReplay: () => void
@@ -106,7 +109,7 @@ interface JunqiStore {
   openModal: (modal: ModalKind) => void
   closeModal: () => void
   showToast: (message: string) => void
-  saveLayoutToFile: () => void
+  saveLayoutToFile: (seat?: Seat) => void
   saveLayoutToLibrary: (name: string) => void
   applySavedLayout: (id: string) => void
   deleteSavedLayout: (id: string) => void
@@ -118,6 +121,12 @@ interface JunqiStore {
 const emptyConfirmed = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
 const allConfirmed = (confirmed: Record<Seat, boolean>) =>
   confirmed[0] && confirmed[1] && confirmed[2] && confirmed[3]
+
+// 单机模式下电脑执其余三家，已在开局时自动布阵并确认
+const setupConfirmedFor = (settings: Settings): Record<Seat, boolean> =>
+  settings.mode === 'ai'
+    ? { 0: false, 1: true, 2: true, 3: true }
+    : emptyConfirmed()
 
 const seatName = (profiles: PlayerProfile[], seat: Seat) =>
   profiles.find((profile) => profile.seat === seat)?.name ?? `玩家${seat + 1}`
@@ -143,7 +152,7 @@ const startPartial = (
     stage: 'play' as Stage,
     confirmed: { 0: true, 1: true, 2: true, 3: true } as Record<Seat, boolean>,
     handoff:
-      settings.visibility === 'open'
+      settings.mode === 'ai' || settings.visibility === 'open'
         ? null
         : ({ seat: 0, kind: 'play' } as HandoffState),
     perspective: 0 as Seat,
@@ -188,7 +197,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   settings: initialSettings,
   profiles: initialProfiles,
   layouts: initialLayouts,
-  confirmed: emptyConfirmed(),
+  confirmed: setupConfirmedFor(initialSettings),
   setupSeat: 0,
   setupSelected: null,
   setupErrors: [],
@@ -213,11 +222,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   newGame: () => {
     const layouts = createRandomLayouts()
+    const settings = get().settings
+    const aiMode = settings.mode === 'ai'
     set({
       stage: 'setup',
       layouts,
-      confirmed: emptyConfirmed(),
-      setupSeat: 0,
+      confirmed: setupConfirmedFor(settings),
+      setupSeat: HUMAN_SEAT,
       setupSelected: null,
       setupErrors: [],
       lastDispatchSeat: null,
@@ -234,7 +245,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       effect: null,
       lastScores: null,
       lastScoreNote: null,
-      systemLogs: ['新的一局开始，请依次布阵'],
+      systemLogs: [
+        aiMode ? '新的一局开始，电脑已在其余三方就位，请布置你的阵型' : '新的一局开始，请依次布阵',
+      ],
     })
   },
 
@@ -262,6 +275,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const { setupSeat, layouts, setupSelected, settings } = get()
     const node = nodesById[nodeId]
     if (!node || node.seat !== setupSeat) return
+    // 单机模式下只允许调整玩家自己的阵型
+    if (settings.mode === 'ai' && setupSeat !== HUMAN_SEAT) return
     const layout = layouts[setupSeat]
     if (!layout[nodeId]) return
     if (!setupSelected) {
@@ -286,6 +301,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   completeSetup: () => {
     const { setupSeat, layouts, confirmed, settings, profiles, systemLogs, perspective } = get()
+    if (settings.mode === 'ai' && setupSeat !== HUMAN_SEAT) return
     const errors = validateLayout(setupSeat, layouts[setupSeat])
     if (errors.length) {
       set({ setupErrors: errors })
@@ -334,6 +350,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   selectBoardNode: (nodeId) => {
     const { stage, game, replayIndex, handoff, selected, legalTargets, settings } = get()
     if (stage !== 'play' || !game || replayIndex !== null || handoff || game.winner !== null) return
+    // 电脑回合锁定玩家输入
+    if (settings.mode === 'ai' && game.turn !== HUMAN_SEAT) return
 
     if (selected && legalTargets.includes(nodeId)) {
       get().performMove(nodeId)
@@ -413,7 +431,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         legalTargets: [],
         effect,
         handoff:
-          settings.visibility === 'open'
+          settings.mode === 'ai' || settings.visibility === 'open'
             ? null
             : ({ seat: next.turn, kind: 'play' } as HandoffState),
         systemLogs: baseLogs,
@@ -425,6 +443,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     effectTimer = window.setTimeout(() => {
       if (get().effect?.id === effect.id) set({ effect: null })
     }, 900)
+  },
+
+  runAiTurn: () => {
+    const state = get()
+    const { stage, game, replayIndex, handoff, settings } = state
+    if (stage !== 'play' || !game || replayIndex !== null || handoff) return
+    if (settings.mode !== 'ai' || game.turn === HUMAN_SEAT || game.winner !== null) return
+
+    const move = chooseAiMove(game, game.turn, settings.visibility)
+    if (!move) return
+    const targets = getLegalMoves(game, move.from).map((item) => item.to)
+    set({ selected: move.from, legalTargets: targets })
+    get().performMove(move.to)
   },
 
   dismissHandoff: () => {
@@ -464,9 +495,15 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   setReplayIndex: (index) => {
-    const { stage, timeline } = get()
+    const { stage, timeline, replayIndex, settings } = get()
     if (stage !== 'end') return
     const clamped = Math.max(0, Math.min(index, timeline.length - 1))
+    if (clamped !== replayIndex) {
+      // 复盘步进时按该步的战报播放对应音效；后退则播放轻提示音
+      const forward = replayIndex === null || clamped > replayIndex
+      const record = timeline[clamped]?.record ?? null
+      playSound(forward ? soundForOutcome(record) : 'select', settings.sound)
+    }
     set({
       replayIndex: clamped,
       selected: null,
@@ -538,22 +575,48 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   setSettings: (patch) => {
-    const next = { ...get().settings, ...patch }
+    const current = get()
+    const next = { ...current.settings, ...patch }
     saveSettings(next)
-    const { game, stage, handoff, perspective } = get()
+    const { game, stage, handoff, perspective } = current
+    const modeChanged = next.mode !== current.settings.mode
     const nextHandoff =
-      next.visibility === 'open'
+      next.mode === 'ai' || next.visibility === 'open'
         ? null
         : stage === 'play' && game && game.winner === null && !handoff
           ? ({ seat: game.turn, kind: 'play' } as HandoffState)
           : handoff
+
+    let nextPerspective = perspective
+    if (modeChanged && next.mode === 'ai') nextPerspective = HUMAN_SEAT
+    else if (modeChanged && stage === 'setup') nextPerspective = HUMAN_SEAT
+    else if (
+      next.autoRotate &&
+      stage === 'play' &&
+      game &&
+      next.visibility !== 'open' &&
+      next.mode !== 'ai'
+    ) {
+      nextPerspective = game.turn
+    }
+
+    // 切换对战模式时重置布阵进度：单机模式由电脑接管其余三家
+    const setupPatch =
+      modeChanged && stage === 'setup'
+        ? {
+            confirmed: setupConfirmedFor(next),
+            setupSeat: HUMAN_SEAT,
+            setupSelected: null,
+            setupErrors: [] as SetupValidationError[],
+          }
+        : {}
+
     set({
       settings: next,
       handoff: nextHandoff,
-      perspective:
-        next.autoRotate && stage === 'play' && game && next.visibility !== 'open'
-          ? game.turn
-          : perspective,
+      perspective: nextPerspective,
+      ...setupPatch,
+      ...(modeChanged ? { selected: null, legalTargets: [] } : {}),
     })
   },
 
@@ -581,10 +644,22 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     toastTimer = window.setTimeout(() => set({ toast: null }), 2200)
   },
 
-  saveLayoutToFile: () => {
+  saveLayoutToFile: (targetSeat) => {
     const state = get()
-    const seat = state.stage === 'setup' ? state.setupSeat : (state.game?.turn ?? state.perspective)
-    const layout = state.layouts[seat]
+    const seat = targetSeat ?? (state.stage === 'setup' ? state.setupSeat : state.perspective)
+    const layout: Layout = {}
+    if (state.replayOrigin === 'import' && state.timeline[0]) {
+      // 调入的复盘没有原始布阵数据，从首帧快照还原该家的阵型
+      for (const [nodeId, piece] of Object.entries(state.timeline[0].board)) {
+        if (piece?.owner === seat) layout[nodeId] = piece.type
+      }
+    } else {
+      Object.assign(layout, state.layouts[seat] ?? {})
+    }
+    if (Object.keys(layout).length === 0) {
+      get().showToast('该家暂无可保存的布局')
+      return
+    }
     const cells = toRelativeLayout(seat, layout)
     const name = seatName(state.profiles, seat)
     downloadJson(`四国军棋-${name}-布阵.json`, {
@@ -695,7 +770,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         return
       }
       // 复盘只记录已结束的历史对局，对局进行中不提供复盘入口
-      if (get().stage !== 'setup') {
+      if (get().stage === 'play') {
         get().showToast('对局进行中不能调入复盘')
         return
       }

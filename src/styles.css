@@ -501,6 +501,18 @@
   color: rgba(190, 205, 150, 0.55);
 }
 
+.ai-chip {
+  flex: none;
+  padding: 1px 4px;
+  border: 1px solid rgba(120, 200, 240, 0.4);
+  border-radius: 6px;
+  background: rgba(18, 52, 72, 0.55);
+  color: #a8e0ff;
+  font-size: 8.5px;
+  letter-spacing: 0.5px;
+  line-height: 1.2;
+}
+
 .acting-ribbon {
   position: absolute;
   left: 50%;
@@ -1272,20 +1284,6 @@
 .step-count {
   font-size: 10px;
   color: #aab77f;
-}
-
-.step-live {
-  margin-left: auto;
-  border: 1px solid rgba(190, 205, 130, 0.45);
-  background: rgba(30, 42, 16, 0.55);
-  color: #d9e2b0;
-  border-radius: 9px;
-  font-size: 10px;
-  padding: 2px 8px;
-}
-
-.step-live:hover {
-  filter: brightness(1.2);
 }
 
 .step-locked {
