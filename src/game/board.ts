@@ -259,13 +259,11 @@ export const createEmptyBoard = (): Board => {
 
 export const boardFromLayouts = (layouts: Record<Seat, Layout>): Board => {
   const board = createEmptyBoard()
-  const counters: Record<string, number> = {}
   for (const seat of [0, 1, 2, 3] as const) {
     for (const [nodeId, pieceType] of Object.entries(layouts[seat])) {
-      const counterKey = `${seat}-${pieceType}`
-      const n = counters[counterKey] ?? 0
-      counters[counterKey] = n + 1
-      board[nodeId] = { id: `${seat}-${pieceType}-${n}`, type: pieceType as PieceType, owner: seat }
+      // 以布阵落点作为棋子唯一标识：交换布阵时各棋子的 key 保持不变，
+      // 避免因同名棋子重新编号而让界面误判成其他位置的棋子发生了移动
+      board[nodeId] = { id: nodeId, type: pieceType as PieceType, owner: seat }
     }
   }
   return board
