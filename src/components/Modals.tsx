@@ -271,8 +271,8 @@ export function LayoutsModal() {
         >
           保存当前布阵
         </button>
-        <button type="button" className="btn btn-ghost" onClick={() => state.openModal('import')}>
-          导入文件
+        <button type="button" className="btn btn-ghost" onClick={() => state.openModal('importLayout')}>
+          导入布局文件
         </button>
         <button
           type="button"
@@ -399,19 +399,24 @@ export function ResultModal() {
   )
 }
 
-export function ImportModal() {
+export function ImportModal({ mode }: { mode: 'layout' | 'replay' }) {
   const state = useJunqi()
   const inputRef = useRef<HTMLInputElement>(null)
+  const isLayout = mode === 'layout'
 
   const handleFiles = (files: FileList | null) => {
     const file = files?.[0]
-    if (file) void state.importFile(file)
+    if (file) void state.importFile(file, mode)
   }
 
   return (
     <ModalShell
-      title="调入复盘 / 布局"
-      subtitle="支持本作导出的 JSON 文件"
+      title={isLayout ? '调入布局' : '调入复盘'}
+      subtitle={
+        isLayout
+          ? '仅支持本作导出的布局文件（kind: layout），应用到当前布阵方'
+          : '仅支持此前对局导出的复盘文件（kind: replay）'
+      }
       onClose={() => state.closeModal()}
     >
       <div
@@ -427,7 +432,7 @@ export function ImportModal() {
       >
         <div className="import-icon">⇩</div>
         <b>点击选择，或把文件拖到这里</b>
-        <span>布局文件（kind: layout） · 复盘文件（kind: replay）</span>
+        <span>{isLayout ? '布局文件（kind: layout）' : '复盘文件（kind: replay）'}</span>
         <input
           ref={inputRef}
           type="file"
@@ -440,18 +445,26 @@ export function ImportModal() {
         />
       </div>
       <div className="import-actions">
-        <button type="button" className="btn btn-orange" onClick={() => state.saveLayoutToFile()}>
-          导出当前布阵
-        </button>
-        <button type="button" className="btn btn-green" onClick={() => state.exportReplay()}>
-          导出当前复盘
-        </button>
+        {isLayout ? (
+          <button type="button" className="btn btn-orange" onClick={() => state.saveLayoutToFile()}>
+            导出当前布阵
+          </button>
+        ) : (
+          state.stage === 'end' &&
+          state.timeline.length > 1 && (
+            <button type="button" className="btn btn-green" onClick={() => state.exportReplay()}>
+              导出当前复盘
+            </button>
+          )
+        )}
         <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
           取消
         </button>
       </div>
       <p className="import-note">
-        布局文件按相对坐标保存，可应用到任意一家；复盘文件包含完整时间线，调入后可逐步查看。
+        {isLayout
+          ? '布局文件按相对坐标保存，可应用到任意一家。'
+          : '复盘只包含已经结束的历史对局，调入后可逐步查看，返回时回到布阵阶段。'}
       </p>
     </ModalShell>
   )
@@ -464,6 +477,7 @@ export function Modals() {
   if (modal === 'help') return <HelpModal />
   if (modal === 'layouts') return <LayoutsModal />
   if (modal === 'result') return <ResultModal />
-  if (modal === 'import') return <ImportModal />
+  if (modal === 'importLayout') return <ImportModal mode="layout" />
+  if (modal === 'importReplay') return <ImportModal mode="replay" />
   return null
 }

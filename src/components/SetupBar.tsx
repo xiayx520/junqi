@@ -29,17 +29,6 @@ export function SetupBar() {
             />
           ))}
         </div>
-        <div className="setup-buttons">
-          <button type="button" className="btn btn-mini" onClick={() => state.randomizeSetup()}>
-            随机布阵
-          </button>
-          <button type="button" className="btn btn-mini btn-green" onClick={() => state.completeSetup()}>
-            完成布阵
-          </button>
-          <button type="button" className="btn btn-mini btn-orange" onClick={() => state.randomizeAllAndStart()}>
-            全部随机开局
-          </button>
-        </div>
       </div>
     </div>
   )

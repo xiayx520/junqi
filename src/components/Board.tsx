@@ -39,6 +39,18 @@ const slotSize = (node: BoardNode, perspective: Seat): { w: number; h: number } 
   return vertical ? { w: CELL_SHORT, h: CELL_LONG } : { w: CELL_LONG, h: CELL_SHORT }
 }
 
+// 沿给定方向从落点中心到达方框 / 圆环边缘的距离
+const nodeReach = (nodeId: string, ux: number, uy: number, perspective: Seat): number => {
+  const node = nodesById[nodeId]
+  if (!node) return 0
+  if (node.kind === 'camp') return CAMP_RADIUS
+  if (node.kind === 'hq') return HQ_RADIUS
+  const { w, h } = slotSize(node, perspective)
+  const tx = Math.abs(ux) < 1e-6 ? Infinity : w / 2 / Math.abs(ux)
+  const ty = Math.abs(uy) < 1e-6 ? Infinity : h / 2 / Math.abs(uy)
+  return Math.min(tx, ty)
+}
+
 // 把线段端点收缩到落点方框 / 圆环边缘，让道路与铁路停在格子外沿
 const trimAt = (
   from: Vec,
@@ -47,25 +59,19 @@ const trimAt = (
   perspective: Seat,
   extra = 1.6,
 ): Vec => {
-  const node = nodesById[nodeId]
-  if (!node) return from
   const dx = toward.x - from.x
   const dy = toward.y - from.y
   const len = Math.hypot(dx, dy) || 1
   const ux = dx / len
   const uy = dy / len
-  let reach: number
-  if (node.kind === 'camp') reach = CAMP_RADIUS
-  else if (node.kind === 'hq') reach = HQ_RADIUS
-  else {
-    const { w, h } = slotSize(node, perspective)
-    const tx = Math.abs(ux) < 1e-6 ? Infinity : w / 2 / Math.abs(ux)
-    const ty = Math.abs(uy) < 1e-6 ? Infinity : h / 2 / Math.abs(uy)
-    reach = Math.min(tx, ty)
-  }
-  const dist = Math.min(reach + extra, len * 0.46)
+  const dist = Math.min(nodeReach(nodeId, ux, uy, perspective) + extra, len * 0.46)
   return { x: from.x + ux * dist, y: from.y + uy * dist }
 }
+
+const rotateVec = (v: Vec, angle: number): Vec => ({
+  x: v.x * Math.cos(angle) - v.y * Math.sin(angle),
+  y: v.x * Math.sin(angle) + v.y * Math.cos(angle),
+})
 
 // 四角弧形铁路：以九宫外角为圆心画四分之一圆弧，弧线朝中央内扣
 const railPath = (
@@ -93,7 +99,18 @@ const railPath = (
   const db = { x: b0.x - origin.x, y: b0.y - origin.y }
   const cross = da.x * db.y - da.y * db.x
   const sweep = cross > 0 ? 1 : 0
-  return `M ${a0.x} ${a0.y} A ${radius} ${radius} 0 0 ${sweep} ${b0.x} ${b0.y}`
+  // 弧线两端同样沿切线收缩到格子外沿，避免弧线探进方格
+  const tangentA =
+    sweep === 1 ? { x: -da.y / radius, y: da.x / radius } : { x: da.y / radius, y: -da.x / radius }
+  const tangentB =
+    sweep === 1 ? { x: db.y / radius, y: -db.x / radius } : { x: -db.y / radius, y: db.x / radius }
+  const trimA = (nodeReach(edge.a, tangentA.x, tangentA.y, perspective) + 1.6) / radius
+  const trimB = (nodeReach(edge.b, tangentB.x, tangentB.y, perspective) + 1.6) / radius
+  const rotatedA = rotateVec(da, sweep === 1 ? trimA : -trimA)
+  const rotatedB = rotateVec(db, sweep === 1 ? -trimB : trimB)
+  const start = { x: origin.x + rotatedA.x, y: origin.y + rotatedA.y }
+  const end = { x: origin.x + rotatedB.x, y: origin.y + rotatedB.y }
+  return `M ${start.x} ${start.y} A ${radius} ${radius} 0 0 ${sweep} ${end.x} ${end.y}`
 }
 
 function BoardLines({

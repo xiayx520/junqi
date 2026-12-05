@@ -15,6 +15,8 @@ export function PlayerCard({ seat }: { seat: Seat }) {
   const setupActive = state.stage === 'setup' && state.setupSeat === seat
   const eliminated = Boolean(state.game?.eliminated[seat])
   const currentView = state.perspective === seat
+  // 视角切换时，角色卡随棋盘一起旋转到对应屏幕方位
+  const displayPos = ((seat - state.perspective + 4) % 4) as Seat
 
   if (!profile) return null
 
@@ -23,6 +25,7 @@ export function PlayerCard({ seat }: { seat: Seat }) {
       className={[
         'player-card',
         `seat-${seat}`,
+        `pos-${displayPos}`,
         active ? 'active' : '',
         setupActive ? 'setup-active' : '',
         eliminated ? 'eliminated' : '',
@@ -32,20 +35,19 @@ export function PlayerCard({ seat }: { seat: Seat }) {
         .join(' ')}
     >
       <div className="card-aura" />
-      <div className="card-emblem">四国</div>
       <Avatar variant={profile.avatar} className="card-avatar" />
       <button
         type="button"
         className="view-switch"
         onClick={() => state.setPerspective(seat)}
-        title={`切换到${SEAT_NAMES[seat]}视角`}
+        title={`切换到 ${profile.name} 的视角`}
       >
         切换视角
       </button>
       <div className="card-footer">
         <span className="diamond">◆</span>
         <span className="player-name">{profile.name}</span>
-        <span className="seat-chip">{SEAT_NAMES[seat]}</span>
+        <span className="seat-chip">{SEAT_NAMES[displayPos]}</span>
       </div>
       {(active || setupActive) && (
         <div className="acting-ribbon">{setupActive ? '布阵中' : '行动中'}</div>

@@ -34,9 +34,11 @@ export function TopBar() {
         <button type="button" className="top-btn" onClick={() => state.openModal('layouts')}>
           布局管理
         </button>
-        <button type="button" className="top-btn" onClick={() => state.startReplay()}>
-          复盘器
-        </button>
+        {(state.stage === 'end' || state.replayIndex !== null) && (
+          <button type="button" className="top-btn" onClick={() => state.startReplay()}>
+            复盘器
+          </button>
+        )}
         <button type="button" className="top-btn" onClick={() => state.openModal('settings')}>
           设置
         </button>

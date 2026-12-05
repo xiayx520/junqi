@@ -38,7 +38,15 @@ import { playSound, type SoundKind } from '../lib/sound'
 import { nodesById } from '../game/board'
 
 export type Stage = 'setup' | 'play' | 'end'
-export type ModalKind = 'none' | 'settings' | 'help' | 'layouts' | 'result' | 'import'
+export type ModalKind =
+  | 'none'
+  | 'settings'
+  | 'help'
+  | 'layouts'
+  | 'result'
+  | 'importLayout'
+  | 'importReplay'
+export type ReplayOrigin = 'live' | 'import'
 export interface HandoffState {
   seat: Seat
   kind: 'setup' | 'play'
@@ -58,9 +66,11 @@ interface JunqiStore {
   setupSeat: Seat
   setupSelected: string | null
   setupErrors: SetupValidationError[]
+  lastDispatchSeat: Seat | null
   game: GameState | null
   timeline: GameState[]
   replayIndex: number | null
+  replayOrigin: ReplayOrigin | null
   selected: string | null
   legalTargets: string[]
   perspective: Seat
@@ -80,6 +90,7 @@ interface JunqiStore {
   randomizeAllAndStart: () => void
   selectSetupNode: (nodeId: string) => void
   completeSetup: () => void
+  cancelDispatch: () => void
   selectBoardNode: (nodeId: string) => void
   performMove: (to: string) => void
   dismissHandoff: () => void
@@ -99,7 +110,7 @@ interface JunqiStore {
   saveLayoutToLibrary: (name: string) => void
   applySavedLayout: (id: string) => void
   deleteSavedLayout: (id: string) => void
-  importFile: (file: File) => Promise<void>
+  importFile: (file: File, mode?: 'layout' | 'replay') => Promise<void>
   exportReplay: () => void
   addComment: (index: number, text: string) => void
 }
@@ -136,7 +147,9 @@ const startPartial = (
         ? null
         : ({ seat: 0, kind: 'play' } as HandoffState),
     perspective: 0 as Seat,
+    lastDispatchSeat: null,
     replayIndex: null,
+    replayOrigin: null,
     selected: null,
     legalTargets: [] as string[],
     setupSelected: null,
@@ -179,9 +192,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   setupSeat: 0,
   setupSelected: null,
   setupErrors: [],
+  lastDispatchSeat: null,
   game: null,
   timeline: [],
   replayIndex: null,
+  replayOrigin: null,
   selected: null,
   legalTargets: [],
   perspective: 0,
@@ -205,9 +220,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       setupSeat: 0,
       setupSelected: null,
       setupErrors: [],
+      lastDispatchSeat: null,
       game: null,
       timeline: [],
       replayIndex: null,
+      replayOrigin: null,
       selected: null,
       legalTargets: [],
       perspective: 0,
@@ -288,13 +305,30 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({
       confirmed: nextConfirmed,
       setupSeat: nextSeat,
+      lastDispatchSeat: setupSeat,
       setupSelected: null,
       setupErrors: [],
-      handoff:
-        settings.visibility === 'open' ? null : ({ seat: nextSeat, kind: 'setup' } as HandoffState),
+      handoff: { seat: nextSeat, kind: 'setup' } as HandoffState,
       perspective: settings.autoRotate ? nextSeat : perspective,
       systemLogs: [...systemLogs, logLine],
     })
+  },
+
+  cancelDispatch: () => {
+    const { stage, lastDispatchSeat, confirmed, settings, perspective, profiles, systemLogs } = get()
+    if (stage !== 'setup' || lastDispatchSeat === null) return
+    const seat = lastDispatchSeat
+    set({
+      confirmed: { ...confirmed, [seat]: false },
+      setupSeat: seat,
+      lastDispatchSeat: null,
+      handoff: null,
+      setupSelected: null,
+      setupErrors: [],
+      perspective: settings.autoRotate ? seat : perspective,
+      systemLogs: [...systemLogs, `${seatName(profiles, seat)} 取消调度`],
+    })
+    get().showToast(`${seatName(profiles, seat)} 已取消调度`)
   },
 
   selectBoardNode: (nodeId) => {
@@ -408,13 +442,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   setPerspective: (seat) => set({ perspective: seat }),
 
   startReplay: () => {
-    const { timeline } = get()
+    const { stage, timeline, replayOrigin } = get()
+    if (stage !== 'end') {
+      get().showToast('对局结束后才能查看复盘')
+      return
+    }
     if (timeline.length <= 1) {
       get().showToast('暂无可复盘的走子记录')
       return
     }
     set({
       replayIndex: 0,
+      replayOrigin: replayOrigin ?? 'live',
       autoPlay: false,
       selected: null,
       legalTargets: [],
@@ -425,7 +464,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   setReplayIndex: (index) => {
-    const { timeline } = get()
+    const { stage, timeline } = get()
+    if (stage !== 'end') return
     const clamped = Math.max(0, Math.min(index, timeline.length - 1))
     set({
       replayIndex: clamped,
@@ -436,8 +476,27 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   exitReplay: () => {
+    const { replayOrigin } = get()
+    if (replayOrigin === 'import') {
+      set({
+        stage: 'setup',
+        game: null,
+        timeline: [],
+        replayIndex: null,
+        replayOrigin: null,
+        autoPlay: false,
+        selected: null,
+        legalTargets: [],
+        effect: null,
+        modal: 'none',
+        handoff: null,
+        lastDispatchSeat: null,
+      })
+      return
+    }
     set({
       replayIndex: null,
+      replayOrigin: null,
       autoPlay: false,
       selected: null,
       legalTargets: [],
@@ -449,9 +508,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   setAutoPlay: (value) => set({ autoPlay: value }),
 
   toggleAutoPlay: () => {
-    const { autoPlay, replayIndex, timeline } = get()
+    const { stage, autoPlay, replayIndex, timeline } = get()
     if (autoPlay) {
       set({ autoPlay: false })
+      return
+    }
+    if (stage !== 'end') {
+      get().showToast('对局结束后才能查看复盘')
       return
     }
     if (replayIndex === null && timeline.length <= 1) {
@@ -461,6 +524,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (replayIndex === null) {
       set({
         replayIndex: 0,
+        replayOrigin: 'live',
         autoPlay: true,
         selected: null,
         legalTargets: [],
@@ -589,10 +653,17 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({ savedLayouts: nextSaved })
   },
 
-  importFile: async (file) => {
+  importFile: async (file, mode = 'layout') => {
     try {
       const data = (await readFileJson(file)) as Record<string, unknown>
-      if (data && (data.kind === 'layout' || data.cells)) {
+      const isLayout = Boolean(data && (data.kind === 'layout' || data.cells))
+      const isReplay = Boolean(data && data.kind === 'replay' && Array.isArray(data.timeline))
+
+      if (mode === 'layout') {
+        if (!isLayout) {
+          get().showToast('请选择布局文件（kind: layout）')
+          return
+        }
         const state = get()
         if (state.stage !== 'setup') {
           get().showToast('请在布阵阶段调入布局')
@@ -619,37 +690,47 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         return
       }
 
-      if (data && data.kind === 'replay' && Array.isArray(data.timeline)) {
-        const timeline = data.timeline as GameState[]
-        if (!timeline.length || !timeline[0]?.board) {
-          get().showToast('复盘文件格式不正确')
-          return
-        }
-        const last = timeline[timeline.length - 1]
-        set({
-          game: cloneGame(last),
-          timeline,
-          replayIndex: 0,
-          stage: last.winner !== null ? 'end' : 'play',
-          handoff: null,
-          modal: 'none',
-          selected: null,
-          legalTargets: [],
-          effect: null,
-          systemLogs: [...get().systemLogs, '已调入复盘文件'],
-        })
-        get().showToast('复盘调入成功')
+      if (!isReplay) {
+        get().showToast('请选择复盘文件（kind: replay）')
         return
       }
-
-      get().showToast('无法识别的文件格式')
+      // 复盘只记录已结束的历史对局，对局进行中不提供复盘入口
+      if (get().stage !== 'setup') {
+        get().showToast('对局进行中不能调入复盘')
+        return
+      }
+      const timeline = data.timeline as GameState[]
+      if (!timeline.length || !timeline[0]?.board) {
+        get().showToast('复盘文件格式不正确')
+        return
+      }
+      const last = timeline[timeline.length - 1]
+      set({
+        game: cloneGame(last),
+        timeline,
+        replayIndex: 0,
+        replayOrigin: 'import',
+        stage: 'end',
+        handoff: null,
+        modal: 'none',
+        autoPlay: false,
+        selected: null,
+        legalTargets: [],
+        effect: null,
+        systemLogs: [...get().systemLogs, '已调入复盘文件'],
+      })
+      get().showToast('复盘调入成功')
     } catch {
       get().showToast('文件读取失败')
     }
   },
 
   exportReplay: () => {
-    const { timeline, profiles } = get()
+    const { stage, timeline, profiles } = get()
+    if (stage !== 'end') {
+      get().showToast('对局结束后才能导出复盘')
+      return
+    }
     if (timeline.length <= 1) {
       get().showToast('暂无可导出的对局')
       return
