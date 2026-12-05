@@ -1,0 +1,117 @@
+import {
+  nodesById,
+  railEdgeById,
+  railIncidence,
+  railTransition,
+  roadAdjacency,
+} from './board'
+import { partnerOf } from './pieces'
+import type { Board, GameState, Move, Piece, Seat } from './types'
+
+export const isEnemy = (a: Seat, b: Seat) => a !== b && partnerOf(a) !== b
+
+export const canLandOn = (board: Board, piece: Piece, targetId: string): boolean => {
+  const target = board[targetId]
+  if (!target) return true
+  if (target.owner === piece.owner || target.owner === partnerOf(piece.owner)) return false
+  if (nodesById[targetId].kind === 'camp') return false
+  return true
+}
+
+const isBlockedForRail = (board: Board, piece: Piece, targetId: string): 'empty' | 'capture' | 'blocked' => {
+  const target = board[targetId]
+  if (!target) return 'empty'
+  if (target.owner === piece.owner || target.owner === partnerOf(piece.owner)) return 'blocked'
+  if (nodesById[targetId].kind === 'camp') return 'blocked'
+  return 'capture'
+}
+
+const engineerRailMoves = (state: GameState, from: string, piece: Piece, result: Set<string>) => {
+  const visited = new Set<string>([from])
+  const queue = [from]
+  while (queue.length) {
+    const current = queue.shift() as string
+    for (const inc of railIncidence[current] ?? []) {
+      const next = inc.to
+      if (visited.has(next)) continue
+      const status = isBlockedForRail(state.board, piece, next)
+      if (status === 'blocked') continue
+      visited.add(next)
+      result.add(next)
+      if (status === 'empty') queue.push(next)
+    }
+  }
+}
+
+const normalRailMoves = (state: GameState, from: string, piece: Piece, result: Set<string>) => {
+  const walk = (
+    current: string,
+    prevEdgeId: string,
+    curves: number,
+    visited: Set<string>,
+  ) => {
+    const edge = railEdgeById[prevEdgeId]
+    const next = edge.a === current ? edge.b : edge.a
+    if (visited.has(next)) return
+    const status = isBlockedForRail(state.board, piece, next)
+    if (status === 'capture') {
+      result.add(next)
+      return
+    }
+    if (status === 'blocked') return
+
+    result.add(next)
+    const nextVisited = new Set(visited)
+    nextVisited.add(next)
+
+    for (const inc of railIncidence[next] ?? []) {
+      if (inc.edgeId === prevEdgeId) continue
+      const transition = railTransition(next, prevEdgeId, inc.edgeId)
+      if (!transition.allowed) continue
+      const nextCurves = curves + (transition.straight ? 0 : 1)
+      if (nextCurves > 1) continue
+      walk(next, inc.edgeId, nextCurves, nextVisited)
+    }
+  }
+
+  for (const inc of railIncidence[from] ?? []) {
+    walk(from, inc.edgeId, 0, new Set([from]))
+  }
+}
+
+export const getLegalMoves = (state: GameState, from: string): Move[] => {
+  const piece = state.board[from]
+  if (!piece) return []
+  if (piece.type === 'flag' || piece.type === 'mine') return []
+  if (nodesById[from].kind === 'hq') return []
+  if (state.eliminated[piece.owner]) return []
+
+  const result = new Set<string>()
+  for (const to of roadAdjacency[from] ?? []) {
+    if (canLandOn(state.board, piece, to)) result.add(to)
+  }
+
+  if (railIncidence[from]?.length) {
+    if (piece.type === 'engineer') engineerRailMoves(state, from, piece, result)
+    else normalRailMoves(state, from, piece, result)
+  }
+
+  return [...result].map((to) => ({ from, to }))
+}
+
+export const getAllLegalMoves = (state: GameState, seat: Seat): Move[] => {
+  const moves: Move[] = []
+  for (const [nodeId, piece] of Object.entries(state.board)) {
+    if (!piece || piece.owner !== seat) continue
+    moves.push(...getLegalMoves(state, nodeId))
+  }
+  return moves
+}
+
+export const hasAnyLegalMove = (state: GameState, seat: Seat): boolean => {
+  for (const [nodeId, piece] of Object.entries(state.board)) {
+    if (!piece || piece.owner !== seat) continue
+    if (getLegalMoves(state, nodeId).length > 0) return true
+  }
+  return false
+}

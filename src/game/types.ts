@@ -1,0 +1,117 @@
+export type Seat = 0 | 1 | 2 | 3
+export type Team = 0 | 1
+
+export type PieceType =
+  | 'flag'
+  | 'commander'
+  | 'armyCommander'
+  | 'divisionCommander'
+  | 'brigadeCommander'
+  | 'regimentCommander'
+  | 'battalionCommander'
+  | 'companyCommander'
+  | 'platoonCommander'
+  | 'engineer'
+  | 'mine'
+  | 'bomb'
+
+export type NodeKind = 'normal' | 'camp' | 'hq' | 'center'
+
+export interface Vec {
+  x: number
+  y: number
+}
+
+export interface BoardNode {
+  id: string
+  seat: Seat | null
+  r: number
+  c: number
+  kind: NodeKind
+  x: number
+  y: number
+}
+
+export interface Piece {
+  id: string
+  type: PieceType
+  owner: Seat
+}
+
+export type Board = Record<string, Piece | null>
+
+export interface RailEdge {
+  id: string
+  a: string
+  b: string
+  arc: boolean
+}
+
+export interface RailIncidence {
+  edgeId: string
+  to: string
+  dir: Vec
+  arc: boolean
+}
+
+export interface Move {
+  from: string
+  to: string
+}
+
+export type CombatOutcome =
+  | 'move'
+  | 'attackerWins'
+  | 'defenderWins'
+  | 'bothDie'
+  | 'flagCaptured'
+
+export interface MoveRecord {
+  index: number
+  seat: Seat
+  from: string
+  to: string
+  pieceType: PieceType
+  pieceId: string
+  capturedType: PieceType | null
+  capturedOwner: Seat | null
+  outcome: CombatOutcome
+}
+
+export interface GameState {
+  board: Board
+  turn: Seat
+  moveCount: number
+  noCaptureMoves: number
+  eliminated: Record<Seat, boolean>
+  revealedFlags: Record<Seat, boolean>
+  winner: Team | 'draw' | null
+  lastMove: Move | null
+  record: MoveRecord | null
+}
+
+export type VisibilityMode = 'open' | 'partner' | 'dark'
+
+export interface Settings {
+  visibility: VisibilityMode
+  wordMode: 'two' | 'one'
+  sound: boolean
+  autoRotate: boolean
+}
+
+export interface PlayerProfile {
+  seat: Seat
+  name: string
+  score: number
+  games: number
+  wins: number
+  avatar: number
+}
+
+export interface SetupValidationError {
+  code: string
+  message: string
+  nodeIds: string[]
+}
+
+export type Layout = Record<string, PieceType>

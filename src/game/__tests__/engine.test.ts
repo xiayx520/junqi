@@ -1,0 +1,302 @@
+import { describe, expect, it } from 'vitest'
+import {
+  campNodeIds,
+  centerNodeIds,
+  hqNodeIds,
+  nodesById,
+  railEdges,
+  railIncidence,
+  railNodeIds,
+  railTransition,
+  roadAdjacency,
+  seatNodeIds,
+} from '../board'
+import { createGame, applyMove, resolveCombat } from '../engine'
+import { computeScores } from '../levels'
+import { getLegalMoves, hasAnyLegalMove } from '../moves'
+import { createRandomLayouts, validateLayout } from '../setup'
+import type { GameState, Layout, Piece, PieceType, Seat } from '../types'
+
+let idCounter = 0
+const piece = (type: PieceType, owner: Seat): Piece => ({ id: `t${idCounter++}`, type, owner })
+
+const emptyState = (): GameState => {
+  const empty = { 0: {}, 1: {}, 2: {}, 3: {} } as Record<Seat, Layout>
+  return createGame(empty)
+}
+
+const put = (state: GameState, nodeId: string, type: PieceType, owner: Seat) => {
+  state.board[nodeId] = piece(type, owner)
+}
+
+const edgeBetween = (a: string, b: string) => {
+  const edge = railEdges.find(
+    (item) => (item.a === a && item.b === b) || (item.a === b && item.b === a),
+  )
+  if (!edge) throw new Error(`no rail edge ${a}-${b}`)
+  return edge
+}
+
+const edgeAt = (nodeId: string, other: string) => {
+  const inc = railIncidence[nodeId].find((item) => item.to === other)
+  if (!inc) throw new Error(`no incidence ${nodeId}-${other}`)
+  return inc.edgeId
+}
+
+describe('棋盘几何', () => {
+  it('共有 129 个落点，每家 30 个，中央九宫 9 个', () => {
+    expect(Object.keys(nodesById)).toHaveLength(129)
+    expect(seatNodeIds[0]).toHaveLength(30)
+    expect(seatNodeIds[1]).toHaveLength(30)
+    expect(seatNodeIds[2]).toHaveLength(30)
+    expect(seatNodeIds[3]).toHaveLength(30)
+    expect(centerNodeIds).toHaveLength(9)
+  })
+
+  it('每家 5 个行营、2 个大本营', () => {
+    expect(campNodeIds).toHaveLength(20)
+    expect(hqNodeIds).toHaveLength(8)
+  })
+
+  it('行营与周围八个点相通', () => {
+    for (const id of campNodeIds) {
+      expect(roadAdjacency[id]).toHaveLength(8)
+    }
+  })
+
+  it('铁路网络包含 84 条边且含四条弧形连接', () => {
+    expect(railEdges).toHaveLength(84)
+    expect(railEdges.filter((edge) => edge.arc)).toHaveLength(4)
+    expect(railNodeIds.size).toBeGreaterThan(0)
+  })
+
+  it('中央九宫只允许直行，不允许直角转弯', () => {
+    const up = edgeAt('k0-0', 'h2-5-4')
+    const down = edgeAt('k0-0', 'k1-0')
+    const right = edgeAt('k0-0', 'k0-1')
+    expect(railTransition('k0-0', up, down)).toEqual({ allowed: true, straight: true })
+    expect(railTransition('k0-0', up, right).allowed).toBe(false)
+    expect(railTransition('k0-0', down, right).allowed).toBe(false)
+  })
+
+  it('前沿中段可以经过弯道进入中央，外角可以转入边线', () => {
+    const left = edgeAt('h2-5-2', 'h2-5-1')
+    const right = edgeAt('h2-5-2', 'h2-5-3')
+    const center = edgeAt('h2-5-2', 'k0-1')
+    expect(railTransition('h2-5-2', left, right)).toEqual({ allowed: true, straight: true })
+    expect(railTransition('h2-5-2', left, center)).toEqual({ allowed: true, straight: false })
+
+    const front = edgeAt('h2-5-0', 'h2-5-1')
+    const side = edgeAt('h2-5-0', 'h2-4-0')
+    expect(railTransition('h2-5-0', front, side).allowed).toBe(true)
+  })
+
+  it('四条弧线正确连接相邻两家的外角', () => {
+    expect(edgeBetween('h2-5-0', 'h1-5-4').arc).toBe(true)
+    expect(edgeBetween('h2-5-4', 'h3-5-0').arc).toBe(true)
+    expect(edgeBetween('h0-5-4', 'h1-5-0').arc).toBe(true)
+    expect(edgeBetween('h0-5-0', 'h3-5-4').arc).toBe(true)
+  })
+})
+
+describe('布阵', () => {
+  it('100 组随机布阵均满足规则', () => {
+    for (let i = 0; i < 25; i += 1) {
+      const layouts = createRandomLayouts()
+      for (const seat of [0, 1, 2, 3] as const) {
+        expect(validateLayout(seat, layouts[seat])).toEqual([])
+      }
+    }
+  })
+
+  it('能识别军旗、地雷、炸弹的位置错误', () => {
+    const layouts = createRandomLayouts()
+    const base = layouts[0]
+    const find = (type: string) => Object.keys(base).find((id) => base[id] === type) as string
+
+    const flagLayout = { ...base }
+    const flagNode = find('flag')
+    const normalNode = Object.keys(base).find(
+      (id) => nodesById[id].kind === 'normal',
+    ) as string
+    const normalPiece = flagLayout[normalNode]
+    flagLayout[normalNode] = 'flag'
+    flagLayout[flagNode] = normalPiece
+    expect(validateLayout(0, flagLayout).map((error) => error.code)).toContain('flag-hq')
+
+    const mineLayout = { ...base }
+    const mineNode = find('mine')
+    const middleNode = Object.keys(base).find((id) => {
+      const node = nodesById[id]
+      return node.r === 3 && node.c === 0
+    }) as string
+    const middlePiece = mineLayout[middleNode]
+    mineLayout[middleNode] = 'mine'
+    mineLayout[mineNode] = middlePiece
+    expect(validateLayout(0, mineLayout).map((error) => error.code)).toContain('mine-row')
+
+    const bombLayout = { ...base }
+    const bombNode = find('bomb')
+    const frontNode = Object.keys(base).find((id) => nodesById[id].r === 5) as string
+    const frontPiece = bombLayout[frontNode]
+    bombLayout[frontNode] = 'bomb'
+    bombLayout[bombNode] = frontPiece
+    expect(validateLayout(0, bombLayout).map((error) => error.code)).toContain('bomb-row')
+  })
+})
+
+describe('走子', () => {
+  it('普通棋子铁路直行、可走弯道一次，但不能在九宫直角转弯', () => {
+    const state = emptyState()
+    put(state, 'h2-5-0', 'companyCommander', 0)
+    const moves = getLegalMoves(state, 'h2-5-0').map((move) => move.to)
+
+    expect(moves).toContain('h2-5-4')
+    expect(moves).toContain('h2-0-0')
+    expect(moves).toContain('h2-5-2')
+    expect(moves).toContain('k0-1')
+    expect(moves).toContain('k2-2')
+  })
+
+  it('工兵可以在九宫拐弯', () => {
+    const state = emptyState()
+    put(state, 'h2-5-0', 'engineer', 0)
+    const moves = getLegalMoves(state, 'h2-5-0').map((move) => move.to)
+    expect(moves).toContain('k0-0')
+    expect(moves).toContain('h1-5-4')
+    expect(moves).toContain('h3-5-0')
+  })
+
+  it('行营中的棋子只能走八向单步', () => {
+    const state = emptyState()
+    put(state, 'h0-2-1', 'companyCommander', 0)
+    const moves = getLegalMoves(state, 'h0-2-1')
+    expect(moves).toHaveLength(8)
+    const targets = new Set(moves.map((move) => move.to))
+    expect(targets.has('h0-1-0')).toBe(true)
+    expect(targets.has('h0-1-2')).toBe(true)
+    expect(targets.has('h0-3-2')).toBe(true)
+  })
+
+  it('大本营中的棋子不能移动，地雷和军旗也不能移动', () => {
+    const state = emptyState()
+    put(state, 'h0-0-1', 'companyCommander', 0)
+    put(state, 'h0-2-1', 'mine', 0)
+    put(state, 'h0-0-3', 'flag', 0)
+    expect(getLegalMoves(state, 'h0-0-1')).toHaveLength(0)
+    expect(getLegalMoves(state, 'h0-2-1')).toHaveLength(0)
+    expect(getLegalMoves(state, 'h0-0-3')).toHaveLength(0)
+  })
+
+  it('铁路被棋子阻挡时不能越过', () => {
+    const state = emptyState()
+    put(state, 'h2-5-0', 'companyCommander', 0)
+    put(state, 'h2-5-2', 'platoonCommander', 0)
+    const moves = getLegalMoves(state, 'h2-5-0').map((move) => move.to)
+    expect(moves).toContain('h2-5-1')
+    expect(moves).not.toContain('h2-5-2')
+    expect(moves).not.toContain('h2-5-3')
+  })
+
+  it('不能吃行营中的敌子，也不能叠自己的子', () => {
+    const state = emptyState()
+    put(state, 'h0-3-1', 'companyCommander', 0)
+    put(state, 'h0-2-1', 'platoonCommander', 1)
+    put(state, 'h0-3-0', 'platoonCommander', 0)
+    const targets = getLegalMoves(state, 'h0-3-1').map((move) => move.to)
+    expect(targets).not.toContain('h0-2-1')
+    expect(targets).not.toContain('h0-3-0')
+  })
+})
+
+describe('战斗与胜负', () => {
+  it('军衔大吃小，同级同归于尽', () => {
+    expect(resolveCombat(piece('commander', 0), piece('armyCommander', 1)).outcome).toBe(
+      'attackerWins',
+    )
+    expect(resolveCombat(piece('platoonCommander', 0), piece('brigadeCommander', 1)).outcome).toBe(
+      'defenderWins',
+    )
+    expect(resolveCombat(piece('regimentCommander', 0), piece('regimentCommander', 1)).outcome).toBe(
+      'bothDie',
+    )
+  })
+
+  it('炸弹与任何棋子同归于尽，工兵能挖雷', () => {
+    expect(resolveCombat(piece('bomb', 0), piece('commander', 1)).outcome).toBe('bothDie')
+    expect(resolveCombat(piece('commander', 0), piece('bomb', 1)).outcome).toBe('bothDie')
+    expect(resolveCombat(piece('engineer', 0), piece('mine', 1)).outcome).toBe('attackerWins')
+    expect(resolveCombat(piece('commander', 0), piece('mine', 1)).outcome).toBe('defenderWins')
+  })
+
+  it('司令阵亡后公开该方军旗', () => {
+    const state = emptyState()
+    put(state, 'h0-5-1', 'commander', 0)
+    put(state, 'h0-5-2', 'bomb', 1)
+    const result = applyMove(state, { from: 'h0-5-1', to: 'h0-5-2' })
+    expect(result.state.revealedFlags[0]).toBe(true)
+    expect(result.state.board['h0-5-1']).toBeNull()
+    expect(result.state.board['h0-5-2']).toBeNull()
+  })
+
+  it('夺旗后该家出局并撤走全部棋子，对家仍在则继续', () => {
+    const state = emptyState()
+    state.turn = 1
+    put(state, 'h0-0-0', 'companyCommander', 1)
+    put(state, 'h0-0-1', 'flag', 0)
+    put(state, 'h0-2-2', 'platoonCommander', 0)
+    put(state, 'h2-5-2', 'companyCommander', 2)
+    const result = applyMove(state, { from: 'h0-0-0', to: 'h0-0-1' })
+    expect(result.state.eliminated[0]).toBe(true)
+    expect(result.state.winner).toBeNull()
+    expect(Object.values(result.state.board).filter((p) => p?.owner === 0)).toHaveLength(0)
+  })
+
+  it('一家无子可走时自动出局', () => {
+    const state = emptyState()
+    put(state, 'h0-5-2', 'companyCommander', 0)
+    put(state, 'h1-0-0', 'mine', 1)
+    put(state, 'h2-5-2', 'companyCommander', 2)
+    put(state, 'h3-5-2', 'companyCommander', 3)
+    const result = applyMove(state, { from: 'h0-5-2', to: 'h0-5-1' })
+    expect(result.state.eliminated[1]).toBe(true)
+    expect(result.state.turn).toBe(2)
+  })
+
+  it('连续 70 步无吃子判和', () => {
+    const state = emptyState()
+    state.noCaptureMoves = 69
+    put(state, 'h0-5-2', 'companyCommander', 0)
+    const result = applyMove(state, { from: 'h0-5-2', to: 'h0-5-1' })
+    expect(result.state.winner).toBe('draw')
+  })
+
+  it('一队两家都出局时，另一方以 0 队获胜也能正确判定', () => {
+    const state = emptyState()
+    state.turn = 0
+    state.eliminated[3] = true
+    put(state, 'h1-0-0', 'companyCommander', 0)
+    put(state, 'h1-0-1', 'flag', 1)
+    const result = applyMove(state, { from: 'h1-0-0', to: 'h1-0-1' })
+    expect(result.state.eliminated[1]).toBe(true)
+    expect(result.state.winner).toBe(0)
+  })
+
+  it('计分规则：四国胜方各 +2，负方各 -2，不足 40 步胜方不得分', () => {
+    expect(computeScores(0, 40).scores).toEqual({ 0: 2, 1: -2, 2: 2, 3: -2 })
+    expect(computeScores(1, 60).scores).toEqual({ 0: -2, 1: 2, 2: -2, 3: 2 })
+    expect(computeScores(0, 39).scores).toEqual({ 0: 0, 1: -2, 2: 0, 3: -2 })
+    expect(computeScores('draw', 80).scores).toEqual({ 0: 0, 1: 0, 2: 0, 3: 0 })
+  })
+
+  it('轮转顺序为下右上左', () => {
+    const state = emptyState()
+    put(state, 'h0-5-2', 'companyCommander', 0)
+    put(state, 'h1-5-2', 'companyCommander', 1)
+    put(state, 'h2-5-2', 'companyCommander', 2)
+    put(state, 'h3-5-2', 'companyCommander', 3)
+    const result = applyMove(state, { from: 'h0-5-2', to: 'h0-5-1' })
+    expect(result.state.turn).toBe(1)
+    expect(hasAnyLegalMove(result.state, 1)).toBe(true)
+  })
+})

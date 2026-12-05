@@ -1,0 +1,67 @@
+import { PIECE_DEFS } from '../game/pieces'
+import type { Piece } from '../game/types'
+import { PIECE_H, PIECE_W } from '../ui/constants'
+
+interface PieceViewProps {
+  piece: Piece
+  x: number
+  y: number
+  wordMode: 'two' | 'one'
+  faceUp: boolean
+  selected: boolean
+  invalid: boolean
+  active: boolean
+  vertical: boolean
+}
+
+export function PieceView({
+  piece,
+  x,
+  y,
+  wordMode,
+  faceUp,
+  selected,
+  invalid,
+  active,
+  vertical,
+}: PieceViewProps) {
+  const def = PIECE_DEFS[piece.type]
+  const label = wordMode === 'one' ? def.oneChar : def.name
+  const width = vertical ? PIECE_H : PIECE_W
+  const height = vertical ? PIECE_W : PIECE_H
+
+  const classes = [
+    'piece',
+    `owner-${piece.owner}`,
+    vertical ? 'vertical' : 'horizontal',
+    wordMode === 'one' ? 'one-word' : 'two-word',
+    faceUp ? 'face-up' : 'face-down',
+    selected ? 'selected' : '',
+    invalid ? 'invalid' : '',
+    active ? 'active-piece' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  return (
+    <div
+      className={classes}
+      style={{
+        left: x - width / 2,
+        top: y - height / 2,
+        width,
+        height,
+      }}
+      title={faceUp ? `${def.name}（${['下方', '右方', '上方', '左方'][piece.owner]}）` : '未知棋子'}
+    >
+      {faceUp ? (
+        <span className="piece-label">{label}</span>
+      ) : (
+        <span className="piece-back" aria-label="未知棋子">
+          ✦
+        </span>
+      )}
+      <span className="piece-gloss" />
+    </div>
+  )
+}
