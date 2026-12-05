@@ -1,7 +1,7 @@
 import type { Server as HttpServer } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
 import { WebSocket, WebSocketServer } from 'ws'
-import type { ClientMessage, ErrorMessage } from '../src/net/protocol'
+import { RULES_VERSION, type ClientMessage, type ErrorMessage } from '../src/net/protocol'
 import {
   buildSnapshot,
   cancelLayout,
@@ -12,6 +12,8 @@ import {
   markConnected,
   renameSeat,
   requestRoomDraw,
+  requestSwap,
+  respondSwap,
   restartRoom,
   roomMove,
   roomPass,
@@ -144,6 +146,10 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
 
   switch (message.type) {
     case 'create': {
+      if (message.version !== RULES_VERSION) {
+        sendError(ws, '客户端版本已更新，请刷新页面后重新加入')
+        return
+      }
       if (state.roomId) {
         const previous = currentRoom(state)
         state.roomId = null
@@ -166,6 +172,10 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       return
     }
     case 'join': {
+      if (message.version !== RULES_VERSION) {
+        sendError(ws, '客户端版本已更新，请刷新页面后重新加入')
+        return
+      }
       const roomId = String(message.roomId ?? '').trim().toUpperCase()
       const room = rooms.get(roomId)
       if (!room) {
@@ -214,6 +224,12 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
   switch (message.type) {
     case 'rename':
       applyAction(ws, room, () => renameSeat(room, state.token, message.name))
+      return
+    case 'swap-request':
+      applyAction(ws, room, () => requestSwap(room, state.token, message.targetSeat))
+      return
+    case 'swap-response':
+      applyAction(ws, room, () => respondSwap(room, state.token, message.accept))
       return
     case 'layout':
       applyAction(ws, room, () => submitLayout(room, state.token, message.layout))

@@ -33,7 +33,9 @@ export function TopBar() {
               : state.roomStatus === 'end'
                 ? '联机结算'
                 : state.roomStatus === 'play'
-                  ? '联机对战'
+                  ? state.roomDuel
+                    ? '联机双人'
+                    : '联机对战'
                   : '联机未连接'
             : state.stage === 'setup'
               ? state.settings.mode === 'ai'

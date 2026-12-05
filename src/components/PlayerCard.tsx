@@ -7,6 +7,28 @@ import { Avatar } from './Avatar'
 export function PlayerCard({ seat }: { seat: Seat }) {
   const state = useJunqi()
   const profile = state.profiles.find((item) => item.seat === seat)
+  const online = state.settings.mode === 'online'
+  const seatInfo = online ? state.roomSeats[seat] : null
+  const displayPos = ((seat - state.perspective + 4) % 4) as Seat
+
+  // 联机模式下空座位不显示本地默认昵称，用友好占位卡代替
+  if (online && !seatInfo) {
+    return (
+      <div className={`player-card empty-player seat-${seat} pos-${displayPos}`}>
+        <div className="card-aura" />
+        <div className="empty-seat-body">
+          <span className="empty-seat-icon">＋</span>
+          <span className="empty-seat-text">等待玩家加入</span>
+        </div>
+        <div className="card-footer">
+          <span className="seat-chip">{SEAT_NAMES[displayPos]}</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (!profile) return null
+
   const active =
     state.stage === 'play' &&
     state.replayIndex === null &&
@@ -16,18 +38,14 @@ export function PlayerCard({ seat }: { seat: Seat }) {
   const setupActive =
     state.stage === 'setup' &&
     state.setupSeat === seat &&
-    (state.settings.mode !== 'online' || state.roomStatus === 'setup')
+    (!online || state.roomStatus === 'setup')
   const eliminated = Boolean(state.game?.eliminated[seat])
   const currentView = state.perspective === seat
   // 单机模式下除玩家座位外的三家由电脑控制
   const isAi = state.settings.mode === 'ai' && seat !== HUMAN_SEAT
-  const online = state.settings.mode === 'online'
   const isSelf = online && state.mySeat === seat
-  const disconnected = online && state.roomSeats[seat] !== null && !state.roomSeats[seat]?.connected
-  // 视角切换时，角色卡随棋盘一起旋转到对应屏幕方位
-  const displayPos = ((seat - state.perspective + 4) % 4) as Seat
-
-  if (!profile) return null
+  const disconnected = online && seatInfo !== null && !seatInfo.connected
+  const displayName = online ? (seatInfo?.name ?? profile.name) : profile.name
 
   return (
     <div
@@ -59,7 +77,7 @@ export function PlayerCard({ seat }: { seat: Seat }) {
       )}
       <div className="card-footer">
         <span className="diamond">◆</span>
-        <span className="player-name">{profile.name}</span>
+        <span className="player-name">{displayName}</span>
         {isAi && <span className="ai-chip">电脑</span>}
         {isSelf && <span className="ai-chip self-chip">你</span>}
         {disconnected && <span className="ai-chip offline-chip">掉线</span>}

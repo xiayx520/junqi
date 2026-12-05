@@ -1,3 +1,4 @@
+import { teamOf } from './pieces'
 import type { PlayerProfile, Seat, Team } from './types'
 
 export const LEVELS: Array<{ min: number; name: string }> = [
@@ -43,16 +44,20 @@ export const winRate = (profile: PlayerProfile): number => {
 
 export const gameCoins = (profile: PlayerProfile): number => 1000 + profile.score * 10
 
+// teams / activeSeats 用于双人对战等特殊赛制；不传时保持四人局默认计分
 export const computeScores = (
   winner: Team | 'draw',
   moveCount: number,
+  teams?: Record<Seat, Team>,
+  activeSeats: Seat[] = [0, 1, 2, 3],
 ): { scores: Record<Seat, number>; note: string } => {
   const scores: Record<Seat, number> = { 0: 0, 1: 0, 2: 0, 3: 0 }
   if (winner === 'draw') {
     return { scores, note: '和棋，双方不计分' }
   }
-  const winnerSeats: Seat[] = winner === 0 ? [0, 2] : [1, 3]
-  const loserSeats: Seat[] = winner === 0 ? [1, 3] : [0, 2]
+  const teamOfSeat = (seat: Seat) => teams?.[seat] ?? teamOf(seat)
+  const winnerSeats = activeSeats.filter((seat) => teamOfSeat(seat) === winner)
+  const loserSeats = activeSeats.filter((seat) => teamOfSeat(seat) !== winner)
   const winnerGetsPoint = moveCount >= 40
   for (const seat of winnerSeats) scores[seat] = winnerGetsPoint ? 2 : 0
   for (const seat of loserSeats) scores[seat] = -2

@@ -427,6 +427,42 @@
   filter: grayscale(0.85) brightness(0.72);
 }
 
+/* 联机空位：不显示任何玩家信息，仅保留座位方位提示 */
+.player-card.empty-player {
+  border-style: dashed;
+  border-color: rgba(165, 182, 108, 0.32);
+  background: linear-gradient(180deg, rgba(40, 52, 25, 0.55), rgba(18, 26, 11, 0.68));
+  box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.24);
+}
+
+.player-card.empty-player:hover {
+  border-color: rgba(165, 182, 108, 0.32);
+  box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.24);
+}
+
+.empty-seat-body {
+  position: absolute;
+  inset: 0 0 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #8f9c70;
+  pointer-events: none;
+}
+
+.empty-seat-icon {
+  font-size: 30px;
+  line-height: 1;
+  color: rgba(190, 205, 150, 0.38);
+}
+
+.empty-seat-text {
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
 .card-aura {
   position: absolute;
   left: 4%;
@@ -1236,6 +1272,16 @@
   gap: 9px;
   padding: 8px 10px 4px;
   height: 76px;
+}
+
+.info-waiting {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  height: 76px;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #8f9c70;
 }
 
 .info-avatar {

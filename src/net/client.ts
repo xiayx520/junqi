@@ -1,4 +1,4 @@
-import type { ClientMessage, ServerMessage, Snapshot } from './protocol'
+import { RULES_VERSION, type ClientMessage, type ServerMessage, type Snapshot } from './protocol'
 
 export type NetStatus = 'idle' | 'connecting' | 'open' | 'closed'
 
@@ -124,6 +124,7 @@ export const connect = () => {
           roomId: currentRoom.roomId,
           name: currentRoom.name,
           token: getToken(),
+          version: RULES_VERSION,
         } satisfies ClientMessage),
       )
     }

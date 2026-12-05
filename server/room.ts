@@ -7,11 +7,11 @@ import {
 } from '../src/game/engine'
 import { findMovePath, getLegalMoves } from '../src/game/moves'
 import { maskGameFor, maskLayoutFor } from '../src/game/mask'
-import { SEAT_NAMES } from '../src/game/pieces'
-import { validateLayout } from '../src/game/setup'
+import { SEAT_NAMES, teamOf } from '../src/game/pieces'
+import { fromRelativeLayout, toRelativeLayout, validateLayout } from '../src/game/setup'
 import { computeScores } from '../src/game/levels'
-import type { GameState, Layout, Seat, VisibilityMode } from '../src/game/types'
-import type { RoomStatus, SeatInfo, Snapshot } from '../src/net/protocol'
+import type { GameState, Layout, Seat, Team, VisibilityMode } from '../src/game/types'
+import { RULES_VERSION, type RoomStatus, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol'
 
 export const TURN_MS = 30_000
 const MAX_LOGS = 200
@@ -32,6 +32,8 @@ export interface JunqiRoom {
   confirmed: Record<Seat, boolean>
   game: GameState | null
   timeline: GameState[]
+  duel: boolean
+  swapRequest: SwapRequest | null
   strikes: Record<Seat, number>
   deadline: number | null
   drawRequester: Seat | null
@@ -93,6 +95,8 @@ export const createRoom = (
     confirmed: emptyConfirmed(),
     game: null,
     timeline: [],
+    duel: false,
+    swapRequest: null,
     strikes: emptyStrikes(),
     deadline: null,
     drawRequester: null,
@@ -135,7 +139,12 @@ export const markConnected = (room: JunqiRoom, token: string, connected: boolean
   const slot = room.seats[seat] as SeatSlot
   if (slot.connected === connected) return
   slot.connected = connected
-  if (!connected) pushLog(room, `${slot.name} 掉线，座位将保留`)
+  if (!connected) {
+    pushLog(room, `${slot.name} 掉线，座位将保留`)
+    if (room.swapRequest && (room.swapRequest.from === seat || room.swapRequest.to === seat)) {
+      room.swapRequest = null
+    }
+  }
 }
 
 // 房主离开或掉线时，把房主权限交给下一位在线玩家
@@ -164,11 +173,18 @@ export const leaveRoom = (room: JunqiRoom, token: string) => {
   const slot = room.seats[seat] as SeatSlot
   if (room.status === 'setup') {
     room.seats[seat] = null
+    room.layouts[seat] = {}
+    room.confirmed[seat] = false
+    if (room.swapRequest && (room.swapRequest.from === seat || room.swapRequest.to === seat)) {
+      room.swapRequest = null
+    }
     pushLog(room, `${slot.name} 离开房间`)
-  } else {
-    slot.connected = false
-    pushLog(room, `${slot.name} 离开对局，座位保留`)
+    ensureHost(room)
+    maybeBeginGame(room)
+    return
   }
+  slot.connected = false
+  pushLog(room, `${slot.name} 离开对局，座位保留`)
   ensureHost(room)
 }
 
@@ -187,12 +203,31 @@ export const renameSeat = (room: JunqiRoom, token: string, name: string): string
   return null
 }
 
-const allConfirmed = (room: JunqiRoom) =>
-  SEATS.every((seat) => room.seats[seat] !== null && room.confirmed[seat])
+const occupiedSeats = (room: JunqiRoom): Seat[] =>
+  SEATS.filter((seat) => room.seats[seat] !== null)
 
-const beginGame = (room: JunqiRoom) => {
+const isDuelPair = (seats: Seat[]): boolean =>
+  seats.length === 2 && Math.abs(seats[0] - seats[1]) === 2
+
+const beginGame = (room: JunqiRoom, duel: boolean) => {
   room.status = 'play'
-  room.game = createGame(room.layouts)
+  room.duel = duel
+  room.swapRequest = null
+  const active = occupiedSeats(room)
+  let teams: Record<Seat, Team> | undefined
+  if (duel) {
+    // 对位双人：两家原本是队友，这里拆成敌对阵营，空位归首家阵营并直接出局
+    const [first, second] = active
+    teams = { 0: 0, 1: 0, 2: 0, 3: 0 }
+    teams[first] = 0
+    teams[second] = 1
+  }
+  room.game = createGame(room.layouts, teams)
+  if (duel) {
+    for (const seat of SEATS) {
+      if (!room.seats[seat]) room.game.eliminated[seat] = true
+    }
+  }
   room.timeline = [cloneGame(room.game)]
   room.strikes = emptyStrikes()
   room.deadline = Date.now() + TURN_MS
@@ -200,7 +235,91 @@ const beginGame = (room: JunqiRoom) => {
   room.drawVotes = emptyVotes()
   room.scores = null
   room.scoreNote = null
-  pushLog(room, `四家布阵完成，对局开始，由 ${nameOf(room, room.game.turn)} 先走`)
+  pushLog(
+    room,
+    duel
+      ? `双人对战开始，由 ${nameOf(room, room.game.turn)} 先走`
+      : `四家布阵完成，对局开始，由 ${nameOf(room, room.game.turn)} 先走`,
+  )
+}
+
+// 四家全部提交，或仅剩对位两家且都完成调度时，自动开局
+const maybeBeginGame = (room: JunqiRoom) => {
+  if (room.status !== 'setup') return
+  const active = occupiedSeats(room)
+  if (active.length === 4 && active.every((seat) => room.confirmed[seat])) {
+    beginGame(room, false)
+    return
+  }
+  if (isDuelPair(active) && active.every((seat) => room.confirmed[seat])) {
+    beginGame(room, true)
+  }
+}
+
+const remapLayout = (layout: Layout | undefined, from: Seat, to: Seat): Layout => {
+  if (!layout || Object.keys(layout).length === 0) return {}
+  return fromRelativeLayout(to, toRelativeLayout(from, layout))
+}
+
+const swapSeats = (room: JunqiRoom, a: Seat, b: Seat) => {
+  const slotA = room.seats[a]
+  const slotB = room.seats[b]
+  const layoutA = room.layouts[a]
+  const layoutB = room.layouts[b]
+  room.seats[a] = slotB
+  room.seats[b] = slotA
+  room.layouts[a] = remapLayout(layoutB, b, a)
+  room.layouts[b] = remapLayout(layoutA, a, b)
+  const confirmedA = room.confirmed[a]
+  room.confirmed[a] = room.confirmed[b]
+  room.confirmed[b] = confirmedA
+}
+
+const targetValid = (seat: number): seat is Seat => seat >= 0 && seat <= 3
+
+export const requestSwap = (
+  room: JunqiRoom,
+  token: string,
+  targetSeat: number,
+): string | null => {
+  if (room.status !== 'setup') return '只能在对局开始前换位'
+  const seat = seatOfToken(room, token)
+  if (seat === null) return '你不在房间中'
+  if (!targetValid(targetSeat) || targetSeat === seat) return '换位目标无效'
+  if (room.swapRequest) return '已有换位请求等待回应'
+  const target = room.seats[targetSeat]
+  if (!target) {
+    swapSeats(room, seat, targetSeat)
+    pushLog(room, `${nameOf(room, targetSeat)} 移到${SEAT_NAMES[targetSeat]}空位`)
+    maybeBeginGame(room)
+    return null
+  }
+  if (!target.connected) return '对方当前不在线，无法换位'
+  room.swapRequest = { from: seat, to: targetSeat }
+  pushLog(
+    room,
+    `${nameOf(room, seat)} 请求与 ${nameOf(room, targetSeat)} 交换座位`,
+  )
+  return null
+}
+
+export const respondSwap = (room: JunqiRoom, token: string, accept: boolean): string | null => {
+  const request = room.swapRequest
+  if (!request) return '当前没有换位请求'
+  const seat = seatOfToken(room, token)
+  if (seat === null) return '你不在房间中'
+  if (seat !== request.to) return '这个换位请求不是发给你的'
+  const fromName = nameOf(room, request.from)
+  const toName = nameOf(room, request.to)
+  room.swapRequest = null
+  if (!accept) {
+    pushLog(room, `${toName} 拒绝了与 ${fromName} 的换位请求`)
+    return null
+  }
+  swapSeats(room, request.from, request.to)
+  pushLog(room, `${fromName} 与 ${toName} 交换了座位`)
+  maybeBeginGame(room)
+  return null
 }
 
 export const submitLayout = (
@@ -217,7 +336,7 @@ export const submitLayout = (
   room.layouts[seat] = { ...layout }
   room.confirmed[seat] = true
   pushLog(room, `${nameOf(room, seat)} 完成调度`)
-  if (allConfirmed(room)) beginGame(room)
+  maybeBeginGame(room)
   return null
 }
 
@@ -239,15 +358,18 @@ const finishRoom = (room: JunqiRoom) => {
   room.deadline = null
   room.drawRequester = null
   room.drawVotes = emptyVotes()
-  const { scores, note } = computeScores(game.winner, game.moveCount)
+  const active = occupiedSeats(room)
+  const { scores, note } = computeScores(game.winner, game.moveCount, game.teams, active)
   room.scores = scores
   room.scoreNote = note
   if (game.winner === 'draw') {
     pushLog(room, `本局和棋。${note}`)
-  } else {
-    const seats = game.winner === 0 ? [0, 2] : [1, 3]
-    pushLog(room, `${nameOf(room, seats[0] as Seat)}、${nameOf(room, seats[1] as Seat)} 一方获胜。${note}`)
+    return
   }
+  const winnerSeats = active.filter(
+    (seat) => (game.teams?.[seat] ?? teamOf(seat)) === game.winner,
+  )
+  pushLog(room, `${winnerSeats.map((seat) => nameOf(room, seat)).join('、')} 一方获胜。${note}`)
 }
 
 const advanceRoom = (room: JunqiRoom) => {
@@ -400,6 +522,8 @@ export const restartRoom = (room: JunqiRoom, token: string): string | null => {
   room.confirmed = emptyConfirmed()
   room.game = null
   room.timeline = []
+  room.duel = false
+  room.swapRequest = null
   room.strikes = emptyStrikes()
   room.deadline = null
   room.drawRequester = null
@@ -440,6 +564,7 @@ export const buildSnapshot = (room: JunqiRoom, viewer: Seat): Snapshot => {
 
   return {
     type: 'snapshot',
+    version: RULES_VERSION,
     roomId: room.id,
     you: viewer,
     host: hostSeatOf(room),
@@ -450,6 +575,8 @@ export const buildSnapshot = (room: JunqiRoom, viewer: Seat): Snapshot => {
     confirmed: { ...room.confirmed },
     game,
     timeline: room.status === 'end' ? room.timeline : null,
+    duel: room.duel,
+    swapRequest: room.swapRequest ? { ...room.swapRequest } : null,
     strikes: { ...room.strikes },
     deadline: room.deadline,
     drawRequester: room.drawRequester,

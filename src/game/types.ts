@@ -89,6 +89,8 @@ export interface GameState {
   winner: Team | 'draw' | null
   lastMove: Move | null
   record: MoveRecord | null
+  // 双人对战等特殊赛制可覆盖默认阵营；未设置时按 0/2、1/3 分队
+  teams?: Record<Seat, Team>
 }
 
 export type VisibilityMode = 'open' | 'partner' | 'dark'

@@ -22,7 +22,10 @@ const emptyRecordSet = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: fa
 
 const emptyEliminated = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
 
-export const createGame = (layouts: Record<Seat, Layout>): GameState => ({
+export const createGame = (
+  layouts: Record<Seat, Layout>,
+  teams?: Record<Seat, Team>,
+): GameState => ({
   board: boardFromLayouts(layouts),
   turn: 0,
   moveCount: 0,
@@ -32,7 +35,11 @@ export const createGame = (layouts: Record<Seat, Layout>): GameState => ({
   winner: null,
   lastMove: null,
   record: null,
+  ...(teams ? { teams } : {}),
 })
+
+export const teamOfSeat = (state: GameState, seat: Seat): Team =>
+  state.teams?.[seat] ?? teamOf(seat)
 
 const removePlayerPieces = (board: Board, seat: Seat) => {
   for (const node of Object.values(nodesById)) {
@@ -40,9 +47,9 @@ const removePlayerPieces = (board: Board, seat: Seat) => {
   }
 }
 
-const teamEliminated = (eliminated: Record<Seat, boolean>, team: Team): boolean => {
+const teamEliminated = (state: GameState, team: Team): boolean => {
   for (const seat of [0, 1, 2, 3] as const) {
-    if (teamOf(seat) === team && !eliminated[seat]) return false
+    if (teamOfSeat(state, seat) === team && !state.eliminated[seat]) return false
   }
   return true
 }
@@ -51,8 +58,9 @@ const eliminatePlayer = (state: GameState, seat: Seat) => {
   if (state.eliminated[seat]) return
   state.eliminated[seat] = true
   removePlayerPieces(state.board, seat)
-  if (teamEliminated(state.eliminated, teamOf(seat))) {
-    state.winner = (teamOf(seat) === 0 ? 1 : 0) as Team
+  const team = teamOfSeat(state, seat)
+  if (teamEliminated(state, team)) {
+    state.winner = (team === 0 ? 1 : 0) as Team
   }
 }
 

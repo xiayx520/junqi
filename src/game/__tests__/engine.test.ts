@@ -19,6 +19,7 @@ import {
   resolveCombat,
 } from '../engine'
 import { computeScores } from '../levels'
+import { maskGameFor } from '../mask'
 import { findMovePath, getLegalMoves, hasAnyLegalMove } from '../moves'
 import { createRandomLayouts, validateLayout } from '../setup'
 import type { GameState, Layout, Piece, PieceType, Seat } from '../types'
@@ -441,5 +442,31 @@ describe('行棋轨迹', () => {
     for (let i = 0; i < path.length - 1; i += 1) {
       expect(edgeBetween(path[i], path[i + 1])).toBeTruthy()
     }
+  })
+
+  it('双人对战阵营覆盖默认队友关系，可以进攻对位玩家', () => {
+    const normal = emptyState()
+    put(normal, 'h0-5-0', 'commander', 0)
+    put(normal, 'k2-0', 'engineer', 2)
+    // 常规四人局中 0/2 是队友，不能攻击
+    expect(getLegalMoves(normal, 'h0-5-0').some((move) => move.to === 'k2-0')).toBe(false)
+
+    const duel = emptyState()
+    duel.teams = { 0: 0, 1: 0, 2: 1, 3: 0 }
+    put(duel, 'h0-5-0', 'commander', 0)
+    put(duel, 'k2-0', 'engineer', 2)
+    // 双人局中 0/2 是敌人，同一走法可以进攻
+    expect(getLegalMoves(duel, 'h0-5-0').some((move) => move.to === 'k2-0')).toBe(true)
+
+    // 反向同样成立：2 号位也能进攻 0 号位（2 号位前沿 c=0 对应中央 k0-2）
+    const duelReverse = emptyState()
+    duelReverse.teams = { 0: 0, 1: 0, 2: 1, 3: 0 }
+    put(duelReverse, 'h2-5-0', 'commander', 2)
+    put(duelReverse, 'k0-2', 'engineer', 0)
+    expect(getLegalMoves(duelReverse, 'h2-5-0').some((move) => move.to === 'k0-2')).toBe(true)
+
+    // 经过服务端按座位裁剪后的快照仍然保留阵营信息，客户端也能看到攻击目标
+    const masked = maskGameFor(duelReverse, 2, 'dark')
+    expect(getLegalMoves(masked, 'h2-5-0').some((move) => move.to === 'k0-2')).toBe(true)
   })
 })

@@ -26,6 +26,7 @@ export function StatsPanel() {
     .map((snapshot) => snapshot.record)
     .filter((record): record is NonNullable<typeof record> => Boolean(record))
   const logRef = useRef<HTMLDivElement>(null)
+  const onlineWaiting = state.settings.mode === 'online' && state.mySeat === null
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
@@ -35,35 +36,41 @@ export function StatsPanel() {
     <div className="stats-panel">
       <div className="panel-strip">对局信息</div>
       <div className="info-body">
-        <div className="info-avatar">
-          <Avatar variant={profile.avatar} />
-        </div>
-        <div className="info-fields">
-          <div>
-            <span>昵称：</span>
-            <b>{profile.name}</b>
-          </div>
-          <div>
-            <span>级别：</span>
-            <b>{levelForScore(profile.score)}</b>
-          </div>
-          <div>
-            <span>游戏币：</span>
-            <b>{gameCoins(profile)}</b>
-          </div>
-          <div>
-            <span>积分：</span>
-            <b>{profile.score}</b>
-          </div>
-          <div>
-            <span>盘数：</span>
-            <b>{profile.games}</b>
-          </div>
-          <div>
-            <span>胜率：</span>
-            <b>{winRate(profile)}%</b>
-          </div>
-        </div>
+        {onlineWaiting ? (
+          <div className="info-waiting">等待加入联机房间</div>
+        ) : (
+          <>
+            <div className="info-avatar">
+              <Avatar variant={profile.avatar} />
+            </div>
+            <div className="info-fields">
+              <div>
+                <span>昵称：</span>
+                <b>{profile.name}</b>
+              </div>
+              <div>
+                <span>级别：</span>
+                <b>{levelForScore(profile.score)}</b>
+              </div>
+              <div>
+                <span>游戏币：</span>
+                <b>{gameCoins(profile)}</b>
+              </div>
+              <div>
+                <span>积分：</span>
+                <b>{profile.score}</b>
+              </div>
+              <div>
+                <span>盘数：</span>
+                <b>{profile.games}</b>
+              </div>
+              <div>
+                <span>胜率：</span>
+                <b>{winRate(profile)}%</b>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="log-head">

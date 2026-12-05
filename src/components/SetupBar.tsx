@@ -9,6 +9,9 @@ export function SetupBar() {
   const submitted =
     online && state.mySeat !== null ? Boolean(state.confirmed[state.mySeat]) : false
   const submittedCount = state.roomSeats.filter((info) => info?.confirmed).length
+  const occupied = state.roomSeats.filter((info) => info !== null)
+  const duelPair =
+    occupied.length === 2 && Math.abs(occupied[0].seat - occupied[1].seat) === 2
 
   return (
     <div className="setup-bar">
@@ -22,9 +25,13 @@ export function SetupBar() {
         </span>
         <span className="setup-hint">
           {online
-            ? submitted
-              ? `已提交 ${submittedCount}/4，等待其他玩家完成调度`
-              : '进入房间即可布阵，点击两枚棋子交换位置，完成后点击完成调度'
+            ? duelPair
+              ? submitted
+                ? `已形成对位双人，等待对方完成调度（${submittedCount}/2）`
+                : '已形成对位双人，双方完成调度后自动开始双人对战'
+              : submitted
+                ? `已提交 ${submittedCount}/4，等待其他玩家完成调度`
+                : '进入房间即可布阵，点击两枚棋子交换位置，完成后点击完成调度'
             : state.settings.mode === 'ai'
               ? '电脑已自动布阵，点击两枚棋子调整你的阵型'
               : '点击两枚棋子交换位置'}

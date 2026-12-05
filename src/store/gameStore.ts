@@ -55,7 +55,13 @@ import {
   setNetHandlers,
   type NetStatus,
 } from '../net/client'
-import type { RoomStatus, SeatInfo, Snapshot } from '../net/protocol'
+import {
+  RULES_VERSION,
+  type RoomStatus,
+  type SeatInfo,
+  type Snapshot,
+  type SwapRequest,
+} from '../net/protocol'
 
 export type Stage = 'setup' | 'play' | 'end'
 export type ModalKind =
@@ -68,6 +74,7 @@ export type ModalKind =
   | 'importReplay'
   | 'saveLayout'
   | 'draw'
+  | 'swap'
   | 'online'
 export type ReplayOrigin = 'live' | 'import'
 export interface HandoffState {
@@ -119,6 +126,8 @@ interface JunqiStore {
   hostSeat: Seat | null
   turnDeadline: number | null
   onlineVotes: Record<Seat, boolean | null>
+  roomDuel: boolean
+  swapRequest: SwapRequest | null
 
   newGame: () => void
   randomizeSetup: () => void
@@ -158,6 +167,8 @@ interface JunqiStore {
   onlineJoin: (roomId: string) => void
   onlineLeave: () => void
   onlineRename: (name: string) => void
+  onlineSwap: (targetSeat: Seat) => void
+  onlineSwapRespond: (accept: boolean) => void
   onlineVote: (agree: boolean) => void
   onlineRestart: () => void
   applyNetSnapshot: (snapshot: Snapshot) => void
@@ -324,6 +335,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   hostSeat: null,
   turnDeadline: null,
   onlineVotes: emptyVotes(),
+  roomDuel: false,
+  swapRequest: null,
 
   newGame: () => {
     if (get().settings.mode === 'online') {
@@ -1039,6 +1052,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         hostSeat: null,
         turnDeadline: null,
         onlineVotes: emptyVotes(),
+      roomDuel: false,
+      swapRequest: null,
         systemLogs: [...current.systemLogs, '已退出联机房间'],
       })
       return
@@ -1331,9 +1346,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       hostSeat: null,
       turnDeadline: null,
       onlineVotes: emptyVotes(),
+      roomDuel: false,
+      swapRequest: null,
       drawRequester: null,
     })
-    sendNet({ type: 'create', name, visibility, token: getToken() })
+    sendNet({ type: 'create', name, visibility, token: getToken(), version: RULES_VERSION })
   },
 
   onlineJoin: (roomId) => {
@@ -1357,9 +1374,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       hostSeat: null,
       turnDeadline: null,
       onlineVotes: emptyVotes(),
+      roomDuel: false,
+      swapRequest: null,
       drawRequester: null,
     })
-    sendNet({ type: 'join', roomId: id, name, token: getToken() })
+    sendNet({ type: 'join', roomId: id, name, token: getToken(), version: RULES_VERSION })
   },
 
   onlineLeave: () => {
@@ -1403,6 +1422,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       hostSeat: null,
       turnDeadline: null,
       onlineVotes: emptyVotes(),
+      roomDuel: false,
+      swapRequest: null,
       systemLogs: [...state.systemLogs, '已退出联机房间'],
     })
   },
@@ -1412,6 +1433,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (!trimmed) return
     if (get().roomId === null) return
     sendNet({ type: 'rename', name: trimmed })
+  },
+
+  onlineSwap: (targetSeat) => {
+    const state = get()
+    if (state.roomStatus !== 'setup' || state.mySeat === null) return
+    if (targetSeat === state.mySeat) return
+    sendNet({ type: 'swap-request', targetSeat })
+  },
+
+  onlineSwapRespond: (accept) => {
+    if (get().swapRequest === null) return
+    sendNet({ type: 'swap-response', accept })
   },
 
   onlineVote: (agree) => {
@@ -1429,6 +1462,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   applyNetSnapshot: (snapshot) => {
+    if (snapshot.version !== RULES_VERSION) {
+      // 旧页面仍在使用过期的走子规则，强制刷新一次获取新代码
+      try {
+        const key = `junqi.online.reload.${RULES_VERSION}`
+        if (sessionStorage.getItem(key) !== '1') {
+          sessionStorage.setItem(key, '1')
+          window.location.reload()
+        }
+      } catch {
+        // 忽略隐私模式下的存储失败
+      }
+      return
+    }
     const state = get()
     const you = snapshot.you
     const profiles = state.profiles.map((profile) => {
@@ -1448,6 +1494,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       hostSeat: snapshot.host,
       turnDeadline: snapshot.deadline,
       onlineVotes: snapshot.drawVotes,
+      roomDuel: Boolean(snapshot.duel),
+      swapRequest: snapshot.swapRequest ?? null,
       strikes: snapshot.strikes,
       drawRequester: snapshot.drawRequester,
       perspective: state.mySeat === you ? state.perspective : you,
@@ -1457,7 +1505,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
     if (snapshot.status === 'setup') {
       // 轮询快照里未提交的自家阵型为空，保留本地正在调整的阵型，避免被其他玩家提交时重置
-      const localMine = state.layouts[you]
+      const localMine =
+        state.mySeat !== null && state.mySeat !== you
+          ? fromRelativeLayout(you, toRelativeLayout(state.mySeat, state.layouts[state.mySeat] ?? {}))
+          : state.layouts[you]
       const snapshotMine = snapshot.layouts[you] ?? {}
       const mine =
         Object.keys(snapshotMine).length > 0
@@ -1466,6 +1517,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             ? localMine
             : createRandomLayout(you)
       const layouts = { ...snapshot.layouts, [you]: mine }
+      const request = snapshot.swapRequest ?? null
+      const swapInvolved =
+        request !== null && (request.from === you || request.to === you)
+      const modal: ModalKind = swapInvolved
+        ? 'swap'
+        : state.modal === 'swap' || state.modal === 'result' || state.modal === 'draw'
+          ? 'none'
+          : state.modal
       set({
         ...base,
         stage: 'setup',
@@ -1486,8 +1545,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         autoPlay: false,
         lastScores: null,
         lastScoreNote: null,
-        modal:
-          state.modal === 'result' || state.modal === 'draw' ? 'none' : state.modal,
+        modal,
       })
       return
     }
@@ -1536,7 +1594,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       ? 'result'
       : snapshot.drawRequester !== null
         ? 'draw'
-        : state.modal === 'draw' || state.modal === 'result'
+        : state.modal === 'draw' || state.modal === 'result' || state.modal === 'swap'
           ? 'none'
           : state.modal
 
@@ -1569,6 +1627,18 @@ setNetHandlers({
   onSnapshot: (snapshot) => useJunqi.getState().applyNetSnapshot(snapshot),
   onError: (message) => {
     const state = useJunqi.getState()
+    if (message.includes('版本已更新') || message.includes('刷新页面')) {
+      try {
+        const key = `junqi.online.reload.${RULES_VERSION}`
+        if (sessionStorage.getItem(key) !== '1') {
+          sessionStorage.setItem(key, '1')
+          window.location.reload()
+          return
+        }
+      } catch {
+        // 忽略隐私模式下的存储失败
+      }
+    }
     useJunqi.setState({
       onlineError: message,
       ...(state.roomId === null && state.settings.mode === 'online' ? { modal: 'online' } : {}),

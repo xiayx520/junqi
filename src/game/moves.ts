@@ -5,23 +5,33 @@ import {
   railTransition,
   roadAdjacency,
 } from './board'
-import { partnerOf } from './pieces'
-import type { Board, GameState, Move, Piece, Seat } from './types'
+import type { GameState, Move, Piece, Seat } from './types'
 
-export const isEnemy = (a: Seat, b: Seat) => a !== b && partnerOf(a) !== b
+// 阵营以对局 teams 为准：双人对战中对位两家会从默认队友改为敌人
+const sameSide = (state: GameState, a: Seat, b: Seat): boolean => {
+  if (a === b) return true
+  const teams = state.teams
+  const teamA = teams?.[a] ?? (a % 2 === 0 ? 0 : 1)
+  const teamB = teams?.[b] ?? (b % 2 === 0 ? 0 : 1)
+  return teamA === teamB
+}
 
-export const canLandOn = (board: Board, piece: Piece, targetId: string): boolean => {
-  const target = board[targetId]
+export const canLandOn = (state: GameState, piece: Piece, targetId: string): boolean => {
+  const target = state.board[targetId]
   if (!target) return true
-  if (target.owner === piece.owner || target.owner === partnerOf(piece.owner)) return false
+  if (sameSide(state, target.owner, piece.owner)) return false
   if (nodesById[targetId].kind === 'camp') return false
   return true
 }
 
-const isBlockedForRail = (board: Board, piece: Piece, targetId: string): 'empty' | 'capture' | 'blocked' => {
-  const target = board[targetId]
+const isBlockedForRail = (
+  state: GameState,
+  piece: Piece,
+  targetId: string,
+): 'empty' | 'capture' | 'blocked' => {
+  const target = state.board[targetId]
   if (!target) return 'empty'
-  if (target.owner === piece.owner || target.owner === partnerOf(piece.owner)) return 'blocked'
+  if (sameSide(state, target.owner, piece.owner)) return 'blocked'
   if (nodesById[targetId].kind === 'camp') return 'blocked'
   return 'capture'
 }
@@ -34,7 +44,7 @@ const engineerRailMoves = (state: GameState, from: string, piece: Piece, result:
     for (const inc of railIncidence[current] ?? []) {
       const next = inc.to
       if (visited.has(next)) continue
-      const status = isBlockedForRail(state.board, piece, next)
+      const status = isBlockedForRail(state, piece, next)
       if (status === 'blocked') continue
       visited.add(next)
       result.add(next)
@@ -53,7 +63,7 @@ const normalRailMoves = (state: GameState, from: string, piece: Piece, result: S
     const edge = railEdgeById[prevEdgeId]
     const next = edge.a === current ? edge.b : edge.a
     if (visited.has(next)) return
-    const status = isBlockedForRail(state.board, piece, next)
+    const status = isBlockedForRail(state, piece, next)
     if (status === 'capture') {
       result.add(next)
       return
@@ -99,7 +109,7 @@ export const findMovePath = (state: GameState, from: string, to: string): string
       for (const inc of railIncidence[current] ?? []) {
         const next = inc.to
         if (seen.has(next)) continue
-        const status = isBlockedForRail(state.board, piece, next)
+        const status = isBlockedForRail(state, piece, next)
         if (status === 'blocked') continue
         seen.add(next)
         parent.set(next, current)
@@ -129,7 +139,7 @@ export const findMovePath = (state: GameState, from: string, to: string): string
     const edge = railEdgeById[prevEdgeId]
     const next = edge.a === current ? edge.b : edge.a
     if (visited.has(next)) return null
-    const status = isBlockedForRail(state.board, piece, next)
+    const status = isBlockedForRail(state, piece, next)
     if (status === 'blocked') return null
     const nextTrail = [...trail, next]
     if (next === to) return nextTrail
@@ -161,7 +171,7 @@ export const getLegalMoves = (state: GameState, from: string): Move[] => {
 
   const result = new Set<string>()
   for (const to of roadAdjacency[from] ?? []) {
-    if (canLandOn(state.board, piece, to)) result.add(to)
+    if (canLandOn(state, piece, to)) result.add(to)
   }
 
   if (railIncidence[from]?.length) {

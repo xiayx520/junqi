@@ -11,6 +11,8 @@ import {
   joinRoom,
   renameSeat,
   requestRoomDraw,
+  requestSwap,
+  respondSwap,
   restartRoom,
   roomMove,
   roomPass,
@@ -241,6 +243,75 @@ describe('联机房间状态机', () => {
 
     const caseRoom = createRoom('CASE', 'a', 'Alpha', 'dark')
     expect(joinRoom(caseRoom, 'b', 'alpha').ok).toBe(false)
+  })
+
+  it('换到空位会迁移阵型与完成调度状态', () => {
+    const room = createRoom('SWAP', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+    expect(requestSwap(room, TOKENS[0], 2)).toBeNull()
+    expect(room.seats[0]).toBeNull()
+    expect(room.seats[2]?.name).toBe(NAMES[0])
+    expect(room.confirmed[2]).toBe(true)
+    expect(Object.keys(room.layouts[2]).every((nodeId) => nodeId.startsWith('h2-'))).toBe(true)
+    expect(room.layouts[0]).toEqual({})
+    expect(room.status).toBe('setup')
+  })
+
+  it('玩家互换座位需要对方同意', () => {
+    const room = createRoom('EXCH', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+
+    expect(requestSwap(room, TOKENS[0], 1)).toBeNull()
+    expect(room.swapRequest).toEqual({ from: 0, to: 1 })
+    expect(respondSwap(room, TOKENS[0], true)).toBe('这个换位请求不是发给你的')
+    expect(respondSwap(room, TOKENS[1], false)).toBeNull()
+    expect(room.seats[0]?.name).toBe(NAMES[0])
+
+    expect(requestSwap(room, TOKENS[0], 1)).toBeNull()
+    expect(respondSwap(room, TOKENS[1], true)).toBeNull()
+    expect(room.seats[0]?.name).toBe(NAMES[1])
+    expect(room.seats[1]?.name).toBe(NAMES[0])
+    expect(room.confirmed[1]).toBe(true)
+    expect(Object.keys(room.layouts[1]).every((nodeId) => nodeId.startsWith('h1-'))).toBe(true)
+  })
+
+  it('仅两名玩家且坐对位时开启双人对战', () => {
+    const room = createRoom('DUEL', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    // 乙从 1 号位换到 2 号位，与甲形成对位
+    expect(requestSwap(room, TOKENS[1], 2)).toBeNull()
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+    expect(room.status).toBe('setup')
+    expect(submitLayout(room, TOKENS[1], layouts[2])).toBeNull()
+
+    expect(room.status).toBe('play')
+    expect(room.duel).toBe(true)
+    expect(room.game?.teams).toEqual({ 0: 0, 1: 0, 2: 1, 3: 0 })
+    expect(room.game?.eliminated[1]).toBe(true)
+    expect(room.game?.eliminated[3]).toBe(true)
+    expect(room.game?.turn).toBe(0)
+    expect(buildSnapshot(room, 0).duel).toBe(true)
+
+    // 甲投降后乙获胜；空位不计分
+    expect(roomSurrender(room, TOKENS[0])).toBeNull()
+    expect(room.status).toBe('end')
+    expect(room.game?.winner).toBe(1)
+    expect(room.scores).toEqual({ 0: -2, 1: 0, 2: 0, 3: 0 })
+  })
+
+  it('相邻两人即使都完成调度也不会进入双人局', () => {
+    const room = createRoom('ADJ', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+    expect(submitLayout(room, TOKENS[1], layouts[1])).toBeNull()
+    expect(room.status).toBe('setup')
+    expect(room.duel).toBe(false)
   })
 
   it('只有房主可以重开，重开后回到布阵阶段', () => {

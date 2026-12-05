@@ -260,7 +260,8 @@ export function HelpModal() {
             <li>每回合思考时间 30 秒，超时自动跳过并计入跳过/超时次数。</li>
             <li>军旗被夺、无棋可走、投降，或跳过/超时累计 5 次，该家判负并撤走棋子；队友继续作战。</li>
             <li>一队两家都出局，最后幸存的一队获胜。</li>
-            <li>任意玩家可请求求和，其余三家全部同意则本局和棋；单机模式电脑默认同意。</li>
+            <li>仅两名玩家且坐对位时自动开始双人对战：双方互为敌人，空位直接出局，最后幸存者获胜。</li>
+            <li>任意玩家可请求求和，其余三家全部同意则本局和棋；双人对战由对手一人决定，单机模式电脑默认同意。</li>
             <li>四家合计连续 70 步没有吃子，判和棋。</li>
             <li>司令阵亡后，该方军旗位置对所有人亮明。</li>
           </ul>
@@ -382,6 +383,9 @@ export function OnlineModal() {
     info: state.roomSeats[seat] ?? null,
   }))
   const submitted = state.roomSeats.filter((info) => info?.confirmed).length
+  const occupied = seatInfos.filter((item) => item.info !== null)
+  const duelPair =
+    occupied.length === 2 && Math.abs(occupied[0].seat - occupied[1].seat) === 2
 
   const createRoom = () => {
     if (!name.trim()) {
@@ -519,26 +523,46 @@ export function OnlineModal() {
       </div>
 
       <div className="layout-list">
-        {seatInfos.map(({ seat, info }) => (
-          <div className={`layout-row room-seat ${info ? '' : 'empty'}`} key={seat}>
-            <div className="layout-info">
-              <b>
-                {info?.name ?? '空位'}
-                {state.mySeat === seat && <span className="seat-tag">你</span>}
-                {state.hostSeat === seat && <span className="seat-tag host">房主</span>}
-                {info && !info.connected && <span className="seat-tag offline">掉线</span>}
-              </b>
-              <span>{SEAT_NAMES[seat]}</span>
+        {seatInfos.map(({ seat, info }) => {
+          const canSwap =
+            state.roomStatus === 'setup' &&
+            state.mySeat !== null &&
+            seat !== state.mySeat &&
+            state.swapRequest === null
+          const swapPending =
+            state.swapRequest !== null &&
+            (state.swapRequest.from === seat || state.swapRequest.to === seat)
+          return (
+            <div className={`layout-row room-seat ${info ? '' : 'empty'}`} key={seat}>
+              <div className="layout-info">
+                <b>
+                  {info?.name ?? '空位'}
+                  {state.mySeat === seat && <span className="seat-tag">你</span>}
+                  {state.hostSeat === seat && <span className="seat-tag host">房主</span>}
+                  {info && !info.connected && <span className="seat-tag offline">掉线</span>}
+                </b>
+                <span>{SEAT_NAMES[seat]}</span>
+              </div>
+              <div className="layout-actions">
+                {info && (
+                  <span className={`seat-state ${info.confirmed ? 'done' : ''}`}>
+                    {info.confirmed ? '已提交阵型' : '布阵中'}
+                  </span>
+                )}
+                {swapPending && <span className="seat-state ready">换位中</span>}
+                {canSwap && (
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => state.onlineSwap(seat)}
+                  >
+                    {info ? '请求换位' : '移到空位'}
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="layout-actions">
-              {info && (
-                <span className={`seat-state ${info.confirmed ? 'done' : ''}`}>
-                  {info.confirmed ? '已提交阵型' : '布阵中'}
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {state.onlineError && <p className="online-error">{state.onlineError}</p>}
@@ -558,12 +582,17 @@ export function OnlineModal() {
           </div>
           <div className="modal-actions">
             <span className="online-wait">
-              已提交阵型 {submitted}/4，四家完成调度后自动开局
+              {duelPair
+                ? `当前为对位双人，两人完成调度后自动开始双人对战（${submitted}/2）`
+                : `已提交阵型 ${submitted}/4，四家完成调度后自动开局`}
             </span>
             <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
               关闭
             </button>
           </div>
+          <p className="import-note">
+            少于四人时，可点击其他座位的「移到空位 / 请求换位」调整位置；仅两名对位玩家时，双方完成调度即开始双人对战。
+          </p>
         </>
       )}
 
@@ -615,6 +644,48 @@ export function OnlineModal() {
   )
 }
 
+
+export function SwapModal() {
+  const state = useJunqi()
+  const request = state.swapRequest
+  if (!request || state.mySeat === null) return null
+  const isTarget = state.mySeat === request.to
+  const isRequester = state.mySeat === request.from
+  if (!isTarget && !isRequester) return null
+  const fromName = state.roomSeats[request.from]?.name ?? SEAT_NAMES[request.from]
+  const toName = state.roomSeats[request.to]?.name ?? SEAT_NAMES[request.to]
+
+  return (
+    <ModalShell
+      title="换位请求"
+      subtitle={`${fromName} 想与 ${toName} 交换座位（${SEAT_NAMES[request.from]} ↔ ${SEAT_NAMES[request.to]}）`}
+      onClose={() => state.closeModal()}
+    >
+      {isTarget ? (
+        <>
+          <p className="import-note">
+            同意后双方交换座位，已摆好的阵型与完成调度状态会一起迁移。
+          </p>
+          <div className="modal-actions">
+            <button type="button" className="btn btn-green" onClick={() => state.onlineSwapRespond(true)}>
+              同意
+            </button>
+            <button
+              type="button"
+              className="btn btn-orange"
+              onClick={() => state.onlineSwapRespond(false)}
+            >
+              拒绝
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="import-note">已发出换位请求，等待对方回应…</p>
+      )}
+      <p className="import-note">换位只在对局开始前有效。</p>
+    </ModalShell>
+  )
+}
 
 export function DrawModal() {
   const state = useJunqi()
@@ -817,11 +888,26 @@ export function ResultModal() {
   const state = useJunqi()
   const winner = state.game?.winner
   if (winner === null || winner === undefined) return null
-  const teamSeats = winner === 'draw' ? [] : winner === 0 ? [0, 2] : [1, 3]
+  const teamSeats: Seat[] =
+    winner === 'draw'
+      ? []
+      : state.settings.mode === 'online'
+        ? ([0, 1, 2, 3] as Seat[]).filter(
+            (seat) =>
+              state.roomSeats[seat] !== null &&
+              (state.game?.teams?.[seat] ?? (seat % 2 === 0 ? 0 : 1)) === winner,
+          )
+        : winner === 0
+          ? [0, 2]
+          : [1, 3]
   const title =
     winner === 'draw'
       ? '本局和棋'
-      : `${state.profiles[teamSeats[0] as Seat]?.name}、${state.profiles[teamSeats[1] as Seat]?.name} 一方获胜`
+      : `${teamSeats.map((seat) => state.profiles[seat]?.name ?? SEAT_NAMES[seat]).join('、')} 一方获胜`
+  const resultProfiles =
+    state.settings.mode === 'online'
+      ? state.profiles.filter((profile) => state.roomSeats[profile.seat] !== null)
+      : state.profiles
 
   return (
     <ModalShell
@@ -843,7 +929,7 @@ export function ResultModal() {
           <span>结果</span>
           <span>积分变化</span>
         </div>
-        {state.profiles.map((profile) => {
+        {resultProfiles.map((profile) => {
           const score = state.lastScores?.[profile.seat] ?? 0
           const isWinner = teamSeats.includes(profile.seat)
           return (
@@ -969,6 +1055,7 @@ export function Modals() {
   if (modal === 'layouts') return <LayoutsModal />
   if (modal === 'saveLayout') return <SaveLayoutModal />
   if (modal === 'draw') return <DrawModal />
+  if (modal === 'swap') return <SwapModal />
   if (modal === 'online') return <OnlineModal />
   if (modal === 'result') return <ResultModal />
   if (modal === 'importLayout') return <ImportModal mode="layout" />

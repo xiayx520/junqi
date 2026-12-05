@@ -1,5 +1,8 @@
 import type { GameState, Layout, Seat, VisibilityMode } from '../game/types'
 
+// 规则或协议变更时递增，用于拒绝仍在运行旧代码的联机客户端
+export const RULES_VERSION = 3
+
 export type RoomStatus = 'setup' | 'play' | 'end'
 
 export interface SeatInfo {
@@ -9,11 +12,18 @@ export interface SeatInfo {
   confirmed: boolean
 }
 
+export interface SwapRequest {
+  from: Seat
+  to: Seat
+}
+
 export type ClientMessage =
-  | { type: 'create'; name: string; visibility: VisibilityMode; token: string }
-  | { type: 'join'; roomId: string; name: string; token: string }
+  | { type: 'create'; name: string; visibility: VisibilityMode; token: string; version: number }
+  | { type: 'join'; roomId: string; name: string; token: string; version: number }
   | { type: 'leave' }
   | { type: 'rename'; name: string }
+  | { type: 'swap-request'; targetSeat: Seat }
+  | { type: 'swap-response'; accept: boolean }
   | { type: 'layout'; layout: Layout }
   | { type: 'cancel-layout' }
   | { type: 'move'; from: string; to: string }
@@ -25,6 +35,7 @@ export type ClientMessage =
 
 export interface Snapshot {
   type: 'snapshot'
+  version: number
   roomId: string
   you: Seat
   host: Seat
@@ -35,6 +46,8 @@ export interface Snapshot {
   confirmed: Record<Seat, boolean>
   game: GameState | null
   timeline: GameState[] | null
+  duel: boolean
+  swapRequest: SwapRequest | null
   strikes: Record<Seat, number>
   deadline: number | null
   drawRequester: Seat | null
