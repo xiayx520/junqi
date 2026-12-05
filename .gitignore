@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Trae HTML share packages
+.trae-html-share-packages
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
