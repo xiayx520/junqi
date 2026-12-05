@@ -59,7 +59,8 @@ for (const seat of [0, 1, 2, 3] as const) {
       if (kind === 'camp') campNodeIds.push(id)
       if (kind === 'hq') hqNodeIds.push(id)
       if (kind !== 'camp') nonCampNodeIds[seat].push(id)
-      if (r === 5 || c === 0 || c === 4) railNodeIds.add(id)
+      // 前沿与倒数第二排是铁路；边线铁路从倒数第二排开始
+      if (r === 5 || r === 1 || (r >= 1 && (c === 0 || c === 4))) railNodeIds.add(id)
     }
   }
 }
@@ -98,6 +99,7 @@ for (const seat of [0, 1, 2, 3] as const) {
   for (let r = 0; r < 6; r += 1) {
     for (let c = 0; c < 5; c += 1) {
       if (r < 5) addRoad(homeNodeId(seat, r, c), homeNodeId(seat, r + 1, c))
+      // 最后一排（大本营所在行）全部按公路处理
       if (c < 4) addRoad(homeNodeId(seat, r, c), homeNodeId(seat, r, c + 1))
     }
   }
@@ -136,9 +138,12 @@ const addRail = (a: string, b: string, arc = false) => {
 }
 
 for (const seat of [0, 1, 2, 3] as const) {
+  // 倒数第二排是一条横向 / 纵向铁路；最后一排是公路
+  for (let c = 0; c < 4; c += 1) addRail(homeNodeId(seat, 1, c), homeNodeId(seat, 1, c + 1))
   for (let c = 0; c < 4; c += 1) addRail(homeNodeId(seat, 5, c), homeNodeId(seat, 5, c + 1))
   for (const c of [0, 4]) {
-    for (let r = 0; r < 5; r += 1) addRail(homeNodeId(seat, r, c), homeNodeId(seat, r + 1, c))
+    // 边线铁路从倒数第二排开始，最后一格用公路连接
+    for (let r = 1; r < 5; r += 1) addRail(homeNodeId(seat, r, c), homeNodeId(seat, r + 1, c))
   }
   for (const c of [0, 2, 4]) {
     let center: string
@@ -162,11 +167,6 @@ addRail(homeNodeId(2, 5, 4), homeNodeId(3, 5, 0), true)
 addRail(homeNodeId(0, 5, 4), homeNodeId(1, 5, 0), true)
 addRail(homeNodeId(0, 5, 0), homeNodeId(3, 5, 4), true)
 
-export const curveNodes = new Set<string>()
-for (const seat of [0, 1, 2, 3] as const) {
-  for (const c of [0, 2, 4]) curveNodes.add(homeNodeId(seat, 5, c))
-}
-
 const norm = (v: Vec): Vec => {
   const len = Math.hypot(v.x, v.y) || 1
   return { x: v.x / len, y: v.y / len }
@@ -186,6 +186,25 @@ for (const edge of railEdges) {
 export const railEdgeById: Record<string, RailEdge> = {}
 for (const edge of railEdges) railEdgeById[edge.id] = edge
 
+const curvePairKey = (nodeId: string, edgeA: string, edgeB: string) =>
+  `${nodeId}|${edgeA < edgeB ? `${edgeA}|${edgeB}` : `${edgeB}|${edgeA}`}`
+
+// 弧形铁路只连接相邻两家的边线；前沿同排线和九宫连接线都是直角路口。
+export const railCurvePairs = new Set<string>()
+for (const arcEdge of railEdges.filter((edge) => edge.arc)) {
+  for (const endpoint of [arcEdge.a, arcEdge.b]) {
+    const node = nodesById[endpoint]
+    for (const inc of railIncidence[endpoint]) {
+      if (inc.edgeId === arcEdge.id) continue
+      const other = nodesById[inc.to]
+      const isSideRail =
+        other.seat === node.seat && other.c === node.c && other.r === node.r - 1
+      if (!isSideRail) continue
+      railCurvePairs.add(curvePairKey(endpoint, arcEdge.id, inc.edgeId))
+    }
+  }
+}
+
 export interface RailTransition {
   allowed: boolean
   straight: boolean
@@ -199,7 +218,10 @@ export const railTransition = (nodeId: string, edgeA: string, edgeB: string): Ra
   const dot = a.dir.x * b.dir.x + a.dir.y * b.dir.y
   const straight = dot < -0.98
   if (straight) return { allowed: true, straight: true }
-  return { allowed: curveNodes.has(nodeId), straight: false }
+  if (railCurvePairs.has(curvePairKey(nodeId, edgeA, edgeB))) {
+    return { allowed: true, straight: false }
+  }
+  return { allowed: false, straight: false }
 }
 
 export const rotatePoint = (p: Vec, seat: Seat): Vec => {

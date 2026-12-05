@@ -38,18 +38,18 @@ const engineerRailMoves = (state: GameState, from: string, piece: Piece, result:
       if (status === 'blocked') continue
       visited.add(next)
       result.add(next)
-      if (status === 'empty') queue.push(next)
+      // 进入大本营后不能再移动，因此铁路也不能穿过空的大本营
+      if (status === 'empty' && nodesById[next].kind !== 'hq') queue.push(next)
     }
   }
 }
 
 const normalRailMoves = (state: GameState, from: string, piece: Piece, result: Set<string>) => {
-  const walk = (
-    current: string,
-    prevEdgeId: string,
-    curves: number,
-    visited: Set<string>,
-  ) => {
+  // 普通棋子可以沿铁路直行，也可以连续经过弧形线；
+  // 九宫交叉点与前沿中段仍是直角路口，railTransition 会阻止在那些点转向。
+  const seenStates = new Set<string>()
+
+  const walk = (current: string, prevEdgeId: string, visited: Set<string>) => {
     const edge = railEdgeById[prevEdgeId]
     const next = edge.a === current ? edge.b : edge.a
     if (visited.has(next)) return
@@ -61,6 +61,12 @@ const normalRailMoves = (state: GameState, from: string, piece: Piece, result: S
     if (status === 'blocked') return
 
     result.add(next)
+    // 进入大本营的棋子不能再移动，铁路路径不能继续穿过
+    if (nodesById[next].kind === 'hq') return
+    const stateKey = `${next}|${prevEdgeId}`
+    if (seenStates.has(stateKey)) return
+    seenStates.add(stateKey)
+
     const nextVisited = new Set(visited)
     nextVisited.add(next)
 
@@ -68,14 +74,12 @@ const normalRailMoves = (state: GameState, from: string, piece: Piece, result: S
       if (inc.edgeId === prevEdgeId) continue
       const transition = railTransition(next, prevEdgeId, inc.edgeId)
       if (!transition.allowed) continue
-      const nextCurves = curves + (transition.straight ? 0 : 1)
-      if (nextCurves > 1) continue
-      walk(next, inc.edgeId, nextCurves, nextVisited)
+      walk(next, inc.edgeId, nextVisited)
     }
   }
 
   for (const inc of railIncidence[from] ?? []) {
-    walk(from, inc.edgeId, 0, new Set([from]))
+    walk(from, inc.edgeId, new Set([from]))
   }
 }
 

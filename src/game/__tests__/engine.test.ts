@@ -64,10 +64,28 @@ describe('棋盘几何', () => {
     }
   })
 
-  it('铁路网络包含 84 条边且含四条弧形连接', () => {
-    expect(railEdges).toHaveLength(84)
+  it('铁路网络包含 92 条边且含四条弧形连接', () => {
+    expect(railEdges).toHaveLength(92)
     expect(railEdges.filter((edge) => edge.arc)).toHaveLength(4)
     expect(railNodeIds.size).toBeGreaterThan(0)
+  })
+
+  it('倒数第二排是铁路，最后一排是公路', () => {
+    expect(railIncidence['h2-0-0']).toHaveLength(0)
+    expect(railIncidence['h2-0-4']).toHaveLength(0)
+    expect(railIncidence['h2-1-0'].some((item) => item.to === 'h2-1-1')).toBe(true)
+    expect(railIncidence['h2-1-0'].some((item) => item.to === 'h2-2-0')).toBe(true)
+    expect(railIncidence['h2-1-2'].some((item) => item.to === 'h2-1-1')).toBe(true)
+    expect(railIncidence['h2-1-0'].some((item) => item.to === 'h2-0-0')).toBe(false)
+    expect(roadAdjacency['h2-0-0']).toContain('h2-0-1')
+    expect(roadAdjacency['h2-0-0']).toContain('h2-1-0')
+  })
+
+  it('倒数第二排与边线是直角路口', () => {
+    const row = edgeAt('h2-1-0', 'h2-1-1')
+    const side = edgeAt('h2-1-0', 'h2-2-0')
+    const transition = railTransition('h2-1-0', row, side)
+    expect(transition.allowed).toBe(false)
   })
 
   it('中央九宫只允许直行，不允许直角转弯', () => {
@@ -79,16 +97,22 @@ describe('棋盘几何', () => {
     expect(railTransition('k0-0', down, right).allowed).toBe(false)
   })
 
-  it('前沿中段可以经过弯道进入中央，外角可以转入边线', () => {
+  it('前沿与外角是直角路口，弧形线只与边线相接', () => {
     const left = edgeAt('h2-5-2', 'h2-5-1')
     const right = edgeAt('h2-5-2', 'h2-5-3')
     const center = edgeAt('h2-5-2', 'k0-1')
     expect(railTransition('h2-5-2', left, right)).toEqual({ allowed: true, straight: true })
-    expect(railTransition('h2-5-2', left, center)).toEqual({ allowed: true, straight: false })
+    expect(railTransition('h2-5-2', left, center).allowed).toBe(false)
 
     const front = edgeAt('h2-5-0', 'h2-5-1')
     const side = edgeAt('h2-5-0', 'h2-4-0')
-    expect(railTransition('h2-5-0', front, side).allowed).toBe(true)
+    const connector = edgeAt('h2-5-0', 'k0-2')
+    const arc = edgeAt('h2-5-0', 'h1-5-4')
+    expect(railTransition('h2-5-0', front, side).allowed).toBe(false)
+    expect(railTransition('h2-5-0', front, arc).allowed).toBe(false)
+    expect(railTransition('h2-5-0', connector, arc).allowed).toBe(false)
+    expect(railTransition('h2-5-0', side, connector)).toEqual({ allowed: true, straight: true })
+    expect(railTransition('h2-5-0', side, arc)).toEqual({ allowed: true, straight: false })
   })
 
   it('四条弧线正确连接相邻两家的外角', () => {
@@ -146,16 +170,54 @@ describe('布阵', () => {
 })
 
 describe('走子', () => {
-  it('普通棋子铁路直行、可走弯道一次，但不能在九宫直角转弯', () => {
+  it('倒数第二排可沿铁路直行，但不能在排尾转向边线；最后一排只能公路单步', () => {
+    const railState = emptyState()
+    put(railState, 'h2-1-1', 'companyCommander', 0)
+    const railMoves = getLegalMoves(railState, 'h2-1-1').map((move) => move.to)
+    expect(railMoves).toContain('h2-1-0')
+    expect(railMoves).toContain('h2-1-4')
+    expect(railMoves).not.toContain('h2-2-0')
+    expect(railMoves).not.toContain('h2-2-4')
+
+    const roadState = emptyState()
+    put(roadState, 'h2-0-0', 'companyCommander', 0)
+    const roadMoves = getLegalMoves(roadState, 'h2-0-0').map((move) => move.to)
+    expect(roadMoves).toContain('h2-0-1')
+    expect(roadMoves).toContain('h2-1-0')
+    expect(roadMoves).not.toContain('h2-0-2')
+  })
+
+  it('普通棋子沿铁路只能直行或经过弧形线，不能直角转弯', () => {
     const state = emptyState()
     put(state, 'h2-5-0', 'companyCommander', 0)
     const moves = getLegalMoves(state, 'h2-5-0').map((move) => move.to)
 
     expect(moves).toContain('h2-5-4')
-    expect(moves).toContain('h2-0-0')
-    expect(moves).toContain('h2-5-2')
-    expect(moves).toContain('k0-1')
+    expect(moves).toContain('h2-1-0')
+    expect(moves).not.toContain('h2-0-0')
+    expect(moves).not.toContain('h2-1-1')
+    expect(moves).toContain('k0-2')
     expect(moves).toContain('k2-2')
+    expect(moves).not.toContain('k0-1')
+  })
+
+  it('普通棋子可以经过弧形线转到邻家边线，但不能从弧线转向前沿或九宫', () => {
+    const state = emptyState()
+    put(state, 'h0-1-0', 'companyCommander', 0)
+    const moves = getLegalMoves(state, 'h0-1-0').map((move) => move.to)
+    expect(moves).toContain('h3-5-4')
+    expect(moves).toContain('h3-1-4')
+    expect(moves).not.toContain('h3-5-0')
+    expect(moves).not.toContain('h3-1-0')
+  })
+
+  it('外角棋子不能沿直角转入邻家前沿', () => {
+    const state = emptyState()
+    put(state, 'h0-5-4', 'companyCommander', 0)
+    const moves = getLegalMoves(state, 'h0-5-4').map((move) => move.to)
+    expect(moves).toContain('h1-5-0')
+    expect(moves).not.toContain('h1-5-1')
+    expect(moves).not.toContain('h1-5-4')
   })
 
   it('工兵可以在九宫拐弯', () => {
@@ -190,12 +252,14 @@ describe('走子', () => {
 
   it('铁路被棋子阻挡时不能越过', () => {
     const state = emptyState()
-    put(state, 'h2-5-0', 'companyCommander', 0)
-    put(state, 'h2-5-2', 'platoonCommander', 0)
-    const moves = getLegalMoves(state, 'h2-5-0').map((move) => move.to)
-    expect(moves).toContain('h2-5-1')
-    expect(moves).not.toContain('h2-5-2')
-    expect(moves).not.toContain('h2-5-3')
+    put(state, 'h2-3-0', 'companyCommander', 0)
+    put(state, 'h2-2-0', 'platoonCommander', 0)
+    put(state, 'h2-4-0', 'platoonCommander', 0)
+    const moves = getLegalMoves(state, 'h2-3-0').map((move) => move.to)
+    expect(moves).not.toContain('h2-2-0')
+    expect(moves).not.toContain('h2-4-0')
+    expect(moves).not.toContain('h2-1-0')
+    expect(moves).not.toContain('h2-5-0')
   })
 
   it('不能吃行营中的敌子，也不能叠自己的子', () => {
