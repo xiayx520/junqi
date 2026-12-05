@@ -4,6 +4,7 @@ import { PIECE_H, PIECE_W } from '../ui/constants'
 
 interface PieceViewProps {
   piece: Piece
+  nodeId: string
   x: number
   y: number
   wordMode: 'two' | 'one'
@@ -11,11 +12,15 @@ interface PieceViewProps {
   selected: boolean
   invalid: boolean
   active: boolean
+  hovered: boolean
+  justMoved: boolean
   vertical: boolean
+  textRotation: number
 }
 
 export function PieceView({
   piece,
+  nodeId,
   x,
   y,
   wordMode,
@@ -23,7 +28,10 @@ export function PieceView({
   selected,
   invalid,
   active,
+  hovered,
+  justMoved,
   vertical,
+  textRotation,
 }: PieceViewProps) {
   const def = PIECE_DEFS[piece.type]
   const label = wordMode === 'one' ? def.oneChar : def.name
@@ -39,6 +47,8 @@ export function PieceView({
     selected ? 'selected' : '',
     invalid ? 'invalid' : '',
     active ? 'active-piece' : '',
+    hovered ? 'hovered' : '',
+    justMoved ? 'just-moved' : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -46,6 +56,7 @@ export function PieceView({
   return (
     <div
       className={classes}
+      data-node={nodeId}
       style={{
         left: x - width / 2,
         top: y - height / 2,
@@ -55,7 +66,12 @@ export function PieceView({
       title={faceUp ? `${def.name}（${['下方', '右方', '上方', '左方'][piece.owner]}）` : '未知棋子'}
     >
       {faceUp ? (
-        <span className="piece-label">{label}</span>
+        <span
+          className="piece-label"
+          style={textRotation ? { transform: `rotate(${textRotation}deg)` } : undefined}
+        >
+          {label}
+        </span>
       ) : (
         <span className="piece-back" aria-label="未知棋子">
           ✦

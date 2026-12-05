@@ -13,7 +13,7 @@ import {
 } from '../board'
 import { createGame, applyMove, resolveCombat } from '../engine'
 import { computeScores } from '../levels'
-import { getLegalMoves, hasAnyLegalMove } from '../moves'
+import { findMovePath, getLegalMoves, hasAnyLegalMove } from '../moves'
 import { createRandomLayouts, validateLayout } from '../setup'
 import type { GameState, Layout, Piece, PieceType, Seat } from '../types'
 
@@ -362,5 +362,35 @@ describe('战斗与胜负', () => {
     const result = applyMove(state, { from: 'h0-5-2', to: 'h0-5-1' })
     expect(result.state.turn).toBe(1)
     expect(hasAnyLegalMove(result.state, 1)).toBe(true)
+  })
+})
+
+describe('行棋轨迹', () => {
+  it('公路移动的轨迹只包含起点和终点', () => {
+    const state = emptyState()
+    put(state, 'h0-2-0', 'companyCommander', 0)
+    expect(findMovePath(state, 'h0-2-0', 'h0-2-1')).toEqual(['h0-2-0', 'h0-2-1'])
+  })
+
+  it('普通棋子直行铁路时轨迹覆盖沿途每个落点', () => {
+    const state = emptyState()
+    put(state, 'h2-5-0', 'companyCommander', 0)
+    const path = findMovePath(state, 'h2-5-0', 'h2-5-4')
+    expect(path).toEqual(['h2-5-0', 'h2-5-1', 'h2-5-2', 'h2-5-3', 'h2-5-4'])
+    for (let i = 0; i < path.length - 1; i += 1) {
+      expect(edgeBetween(path[i], path[i + 1])).toBeTruthy()
+    }
+  })
+
+  it('工兵沿铁路转弯时轨迹连续且可还原', () => {
+    const state = emptyState()
+    put(state, 'h2-5-0', 'engineer', 0)
+    const path = findMovePath(state, 'h2-5-0', 'h2-1-4')
+    expect(path[0]).toBe('h2-5-0')
+    expect(path[path.length - 1]).toBe('h2-1-4')
+    expect(path.length).toBeGreaterThan(2)
+    for (let i = 0; i < path.length - 1; i += 1) {
+      expect(edgeBetween(path[i], path[i + 1])).toBeTruthy()
+    }
   })
 })

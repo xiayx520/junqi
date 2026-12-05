@@ -83,6 +83,75 @@ const normalRailMoves = (state: GameState, from: string, piece: Piece, result: S
   }
 }
 
+// 推演一次移动经过的节点序列，用于界面绘制行棋轨迹
+export const findMovePath = (state: GameState, from: string, to: string): string[] => {
+  const piece = state.board[from]
+  if (!piece || from === to) return [from]
+  if ((roadAdjacency[from] ?? []).includes(to)) return [from, to]
+  if (!railIncidence[from]?.length) return [from, to]
+
+  if (piece.type === 'engineer') {
+    const parent = new Map<string, string>()
+    const seen = new Set<string>([from])
+    const queue = [from]
+    while (queue.length) {
+      const current = queue.shift() as string
+      for (const inc of railIncidence[current] ?? []) {
+        const next = inc.to
+        if (seen.has(next)) continue
+        const status = isBlockedForRail(state.board, piece, next)
+        if (status === 'blocked') continue
+        seen.add(next)
+        parent.set(next, current)
+        if (next === to) {
+          const path = [to]
+          let cursor = to
+          while (cursor !== from) {
+            const prev = parent.get(cursor)
+            if (!prev) return [from, to]
+            path.push(prev)
+            cursor = prev
+          }
+          return path.reverse()
+        }
+        if (status === 'empty' && nodesById[next].kind !== 'hq') queue.push(next)
+      }
+    }
+    return [from, to]
+  }
+
+  const walk = (
+    current: string,
+    prevEdgeId: string,
+    visited: Set<string>,
+    trail: string[],
+  ): string[] | null => {
+    const edge = railEdgeById[prevEdgeId]
+    const next = edge.a === current ? edge.b : edge.a
+    if (visited.has(next)) return null
+    const status = isBlockedForRail(state.board, piece, next)
+    if (status === 'blocked') return null
+    const nextTrail = [...trail, next]
+    if (next === to) return nextTrail
+    if (status === 'capture' || nodesById[next].kind === 'hq') return null
+    const nextVisited = new Set(visited)
+    nextVisited.add(next)
+    for (const inc of railIncidence[next] ?? []) {
+      if (inc.edgeId === prevEdgeId) continue
+      if (!railTransition(next, prevEdgeId, inc.edgeId).allowed) continue
+      const found = walk(next, inc.edgeId, nextVisited, nextTrail)
+      if (found) return found
+    }
+    return null
+  }
+
+  for (const inc of railIncidence[from] ?? []) {
+    const found = walk(from, inc.edgeId, new Set([from]), [from])
+    if (found) return found
+  }
+  return [from, to]
+}
+
 export const getLegalMoves = (state: GameState, from: string): Move[] => {
   const piece = state.board[from]
   if (!piece) return []

@@ -1,14 +1,15 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import {
   boardFromLayouts,
   campNodeIds,
   centerNodeIds,
   hqNodeIds,
   nodes,
+  nodesById,
   railEdges,
-  railNodeIds,
   rotatedNodePos,
   seatIsVertical,
+  seatTilt,
   roadEdges,
 } from '../game/board'
 import { canSeePiece } from '../game/view'
@@ -19,150 +20,209 @@ import {
   BOARD_SIZE,
   BOARD_TOP,
   CAMP_RADIUS,
+  CELL_LONG,
+  CELL_SHORT,
   CENTER_SIZE,
+  HQ_RADIUS,
   NODE_HIT,
   toBoardPx,
-  UNIT,
 } from '../ui/constants'
 import { PieceView } from './PieceView'
 
-const railPath = (edge: RailEdge, positions: Record<string, Vec>): string => {
-  const a = positions[edge.a]
-  const b = positions[edge.b]
-  if (!edge.arc) return `M ${a.x} ${a.y} L ${b.x} ${b.y}`
-  const mx = (a.x + b.x) / 2
-  const my = (a.y + b.y) / 2
-  const len = Math.hypot(mx, my) || 1
-  const cx = mx + (mx / len) * 11
-  const cy = my + (my / len) * 11
-  return `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`
+const RAIL_UNDER = '#22343f'
+const RAIL_BAND = '#7d9fb5'
+const RAIL_DASH = '#f1faff'
+
+const slotSize = (node: BoardNode, perspective: Seat): { w: number; h: number } => {
+  if (node.kind === 'center') return { w: CENTER_SIZE, h: CENTER_SIZE }
+  const vertical = node.seat !== null && seatIsVertical(node.seat, perspective)
+  return vertical ? { w: CELL_SHORT, h: CELL_LONG } : { w: CELL_LONG, h: CELL_SHORT }
 }
 
-function BoardLines({ perspective }: { perspective: Seat }) {
+// 把线段端点收缩到落点方框 / 圆环边缘，让道路与铁路停在格子外沿
+const trimAt = (
+  from: Vec,
+  toward: Vec,
+  nodeId: string,
+  perspective: Seat,
+  extra = 1.6,
+): Vec => {
+  const node = nodesById[nodeId]
+  if (!node) return from
+  const dx = toward.x - from.x
+  const dy = toward.y - from.y
+  const len = Math.hypot(dx, dy) || 1
+  const ux = dx / len
+  const uy = dy / len
+  let reach: number
+  if (node.kind === 'camp') reach = CAMP_RADIUS
+  else if (node.kind === 'hq') reach = HQ_RADIUS
+  else {
+    const { w, h } = slotSize(node, perspective)
+    const tx = Math.abs(ux) < 1e-6 ? Infinity : w / 2 / Math.abs(ux)
+    const ty = Math.abs(uy) < 1e-6 ? Infinity : h / 2 / Math.abs(uy)
+    reach = Math.min(tx, ty)
+  }
+  const dist = Math.min(reach + extra, len * 0.46)
+  return { x: from.x + ux * dist, y: from.y + uy * dist }
+}
+
+// 四角弧形铁路：以九宫外角为圆心画四分之一圆弧，弧线朝中央内扣
+const railPath = (
+  edge: RailEdge,
+  positions: Record<string, Vec>,
+  perspective: Seat,
+): string => {
+  const a0 = positions[edge.a]
+  const b0 = positions[edge.b]
+  if (!edge.arc) {
+    const a = trimAt(a0, b0, edge.a, perspective)
+    const b = trimAt(b0, a0, edge.b, perspective)
+    return `M ${a.x} ${a.y} L ${b.x} ${b.y}`
+  }
+  const centerX = BOARD_SIZE / 2
+  const centerY = BOARD_SIZE / 2
+  const cornerA = { x: b0.x, y: a0.y }
+  const cornerB = { x: a0.x, y: b0.y }
+  const dA = Math.hypot(cornerA.x - centerX, cornerA.y - centerY)
+  const dB = Math.hypot(cornerB.x - centerX, cornerB.y - centerY)
+  // 取离棋盘中心更远的角作为圆心，圆弧便朝中央内扣
+  const origin = dA > dB ? cornerA : cornerB
+  const radius = Math.hypot(a0.x - origin.x, a0.y - origin.y)
+  const da = { x: a0.x - origin.x, y: a0.y - origin.y }
+  const db = { x: b0.x - origin.x, y: b0.y - origin.y }
+  const cross = da.x * db.y - da.y * db.x
+  const sweep = cross > 0 ? 1 : 0
+  return `M ${a0.x} ${a0.y} A ${radius} ${radius} 0 0 ${sweep} ${b0.x} ${b0.y}`
+}
+
+function BoardLines({
+  perspective,
+  occupied,
+}: {
+  perspective: Seat
+  occupied: Set<string>
+}) {
   const positions = useMemo(() => {
     const result: Record<string, Vec> = {}
     for (const node of nodes) result[node.id] = toBoardPx(rotatedNodePos(node, perspective))
     return result
   }, [perspective])
 
+  const railPaths = useMemo(
+    () => railEdges.map((edge) => ({ edge, d: railPath(edge, positions, perspective) })),
+    [positions, perspective],
+  )
+
+  const roadLines = useMemo(
+    () =>
+      roadEdges.map(([aId, bId]) => {
+        const a = trimAt(positions[aId], positions[bId], aId, perspective)
+        const b = trimAt(positions[bId], positions[aId], bId, perspective)
+        return { key: `${aId}|${bId}`, a, b }
+      }),
+    [positions, perspective],
+  )
+
   return (
     <svg className="board-svg" viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`} aria-hidden="true">
-      <defs>
-        <pattern id="board-net" width={UNIT} height={UNIT} patternUnits="userSpaceOnUse">
-          <path
-            d={`M 0 0 L ${UNIT} ${UNIT} M ${UNIT} 0 L 0 ${UNIT}`}
-            stroke="#b8d089"
-            strokeWidth="0.8"
-            opacity="0.5"
-          />
-        </pattern>
-        <radialGradient id="net-fade" cx="50%" cy="50%" r="52%">
-          <stop offset="52%" stopColor="#ffffff" />
-          <stop offset="100%" stopColor="#000000" />
-        </radialGradient>
-        <mask id="net-mask">
-          <rect x="0" y="0" width={BOARD_SIZE} height={BOARD_SIZE} fill="url(#net-fade)" />
-        </mask>
-      </defs>
-
-      <rect
-        x="0"
-        y="0"
-        width={BOARD_SIZE}
-        height={BOARD_SIZE}
-        fill="url(#board-net)"
-        opacity="0.34"
-        mask="url(#net-mask)"
-      />
-
       <g className="roads">
-        {roadEdges.map(([a, b]) => (
+        {roadLines.map(({ key, a, b }) => (
           <line
-            key={`road-under-${a}-${b}`}
-            x1={positions[a].x}
-            y1={positions[a].y}
-            x2={positions[b].x}
-            y2={positions[b].y}
-            stroke="#1d2a10"
-            strokeWidth="3.6"
+            key={`road-under-${key}`}
+            x1={a.x}
+            y1={a.y}
+            x2={b.x}
+            y2={b.y}
+            stroke="#25340f"
+            strokeWidth="3"
             strokeLinecap="round"
-            opacity="0.55"
+            opacity="0.45"
           />
         ))}
-        {roadEdges.map(([a, b]) => (
+        {roadLines.map(({ key, a, b }) => (
           <line
-            key={`road-${a}-${b}`}
-            x1={positions[a].x}
-            y1={positions[a].y}
-            x2={positions[b].x}
-            y2={positions[b].y}
-            stroke="#8aa85d"
-            strokeWidth="1.7"
+            key={`road-${key}`}
+            x1={a.x}
+            y1={a.y}
+            x2={b.x}
+            y2={b.y}
+            stroke="#9ec473"
+            strokeWidth="1.5"
             strokeLinecap="round"
-            opacity="0.72"
+            opacity="0.9"
           />
         ))}
       </g>
 
       <g className="rails">
-        {railEdges.map((edge) => (
+        {railPaths.map(({ edge, d }) => (
           <path
             key={`rail-under-${edge.id}`}
-            d={railPath(edge, positions)}
-            stroke="#253a45"
-            strokeWidth="10"
+            d={d}
+            stroke={RAIL_UNDER}
+            strokeWidth="11"
             strokeLinecap="round"
             fill="none"
           />
         ))}
-        {railEdges.map((edge) => (
+        {railPaths.map(({ edge, d }) => (
           <path
             key={`rail-${edge.id}`}
-            d={railPath(edge, positions)}
-            stroke="#8ca8ba"
-            strokeWidth="6.8"
+            d={d}
+            stroke={RAIL_BAND}
+            strokeWidth="7.6"
             strokeLinecap="round"
             fill="none"
           />
         ))}
-        {[...railNodeIds].map((nodeId) => (
-          <circle
-            key={`rail-joint-${nodeId}`}
-            cx={positions[nodeId].x}
-            cy={positions[nodeId].y}
-            r="4.6"
-            fill="#8ca8ba"
-            stroke="#253a45"
-            strokeWidth="1.3"
-          />
-        ))}
-        {railEdges.map((edge) => (
+        {railPaths.map(({ edge, d }) => (
           <path
             key={`rail-dash-${edge.id}`}
-            d={railPath(edge, positions)}
-            stroke="#edf6fa"
-            strokeWidth="1.15"
+            d={d}
+            stroke={RAIL_DASH}
+            strokeWidth="2"
             strokeLinecap="butt"
-            strokeDasharray="10 13"
+            strokeDasharray="8 9"
             fill="none"
-            opacity="0.95"
+            opacity="0.96"
           />
         ))}
       </g>
 
-      <g className="node-dots">
-        {nodes.map((node) =>
-          node.kind === 'normal' ? (
-            <circle
-              key={`dot-${node.id}`}
-              cx={positions[node.id].x}
-              cy={positions[node.id].y}
-              r="1.5"
-              fill="#1b280f"
-              opacity="0.55"
-            />
-          ) : null,
-        )}
+      <g className="slots">
+        {nodes.map((node) => {
+          if (node.kind !== 'normal' || node.seat === null) return null
+          // 棋子会完整覆盖方格，因此有棋子时不再绘制方格
+          if (occupied.has(node.id)) return null
+          const p = positions[node.id]
+          const { w, h } = slotSize(node, perspective)
+          const rx = Math.min(w, h) * 0.24
+          return (
+            <g key={`slot-${node.id}`}>
+              <rect
+                x={p.x - w / 2}
+                y={p.y - h / 2}
+                width={w}
+                height={h}
+                rx={rx}
+                fill="rgba(28, 38, 16, 0.28)"
+                stroke="#20323e"
+                strokeWidth="4.8"
+              />
+              <rect
+                x={p.x - w / 2}
+                y={p.y - h / 2}
+                width={w}
+                height={h}
+                rx={rx - 0.6}
+                fill="none"
+                stroke="#93b5cc"
+                strokeWidth="2.8"
+              />
+            </g>
+          )
+        })}
       </g>
 
       <g className="hqs">
@@ -170,29 +230,21 @@ function BoardLines({ perspective }: { perspective: Seat }) {
           const p = positions[nodeId]
           return (
             <g key={`hq-${nodeId}`}>
-              <rect
-                x={p.x - 11.5}
-                y={p.y - 11.5}
-                width="23"
-                height="23"
-                rx="4"
-                fill="rgba(78,58,18,0.42)"
-                stroke="#d3ab52"
-                strokeWidth="2.6"
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={HQ_RADIUS}
+                fill="rgba(28, 40, 16, 0.3)"
+                stroke="#2c3d15"
+                strokeWidth="5.6"
               />
-              <rect
-                x={p.x - 7.5}
-                y={p.y - 7.5}
-                width="15"
-                height="15"
-                rx="2.4"
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={HQ_RADIUS - 0.6}
                 fill="none"
-                stroke="rgba(255,226,142,0.4)"
-                strokeWidth="1"
-              />
-              <path
-                d={`M ${p.x} ${p.y - 4.4} L ${p.x + 1.4} ${p.y - 1.4} L ${p.x + 4.4} ${p.y} L ${p.x + 1.4} ${p.y + 1.4} L ${p.x} ${p.y + 4.4} L ${p.x - 1.4} ${p.y + 1.4} L ${p.x - 4.4} ${p.y} L ${p.x - 1.4} ${p.y - 1.4} Z`}
-                fill="rgba(255,220,130,0.55)"
+                stroke="#a9c96d"
+                strokeWidth="3.2"
               />
             </g>
           )
@@ -208,17 +260,17 @@ function BoardLines({ perspective }: { perspective: Seat }) {
                 cx={p.x}
                 cy={p.y}
                 r={CAMP_RADIUS}
-                fill="rgba(23,33,14,0.58)"
-                stroke="#b8895c"
-                strokeWidth="3.3"
+                fill="rgba(30, 40, 18, 0.3)"
+                stroke="#3d2812"
+                strokeWidth="5.8"
               />
               <circle
                 cx={p.x}
                 cy={p.y}
-                r={CAMP_RADIUS - 3}
+                r={CAMP_RADIUS - 0.6}
                 fill="none"
-                stroke="rgba(255,238,205,0.2)"
-                strokeWidth="1.1"
+                stroke="#e19f60"
+                strokeWidth="3.4"
               />
             </g>
           )
@@ -234,22 +286,22 @@ function BoardLines({ perspective }: { perspective: Seat }) {
               <rect
                 x={p.x - half}
                 y={p.y - half}
-                width={half * 2}
-                height={half * 2}
-                rx="3.3"
-                fill="rgba(24,35,20,0.72)"
-                stroke="#8ca8ba"
-                strokeWidth="3.3"
+                width={CENTER_SIZE}
+                height={CENTER_SIZE}
+                rx="4.4"
+                fill="rgba(28, 38, 16, 0.28)"
+                stroke="#20323e"
+                strokeWidth="4.6"
               />
               <rect
-                x={p.x - half + 2.6}
-                y={p.y - half + 2.6}
-                width={half * 2 - 5.2}
-                height={half * 2 - 5.2}
-                rx="2"
+                x={p.x - half + 0.8}
+                y={p.y - half + 0.8}
+                width={CENTER_SIZE - 1.6}
+                height={CENTER_SIZE - 1.6}
+                rx="3.8"
                 fill="none"
-                stroke="rgba(220,238,246,0.28)"
-                strokeWidth="1"
+                stroke="#93b5cc"
+                strokeWidth="2.7"
               />
             </g>
           )
@@ -292,6 +344,7 @@ export function Board() {
   for (const [nodeId, piece] of Object.entries(displayBoard)) {
     if (piece) pieceEntries.push([nodeId, piece])
   }
+  const occupied = new Set(pieceEntries.map(([nodeId]) => nodeId))
 
   const handleNode = (nodeId: string) => {
     if (state.handoff || replayIndex !== null) return
@@ -301,6 +354,20 @@ export function Board() {
 
   const effectPos = state.effect ? positions[state.effect.nodeId] : null
   const lastMove = displayGame?.lastMove ?? null
+  const moverSeat = displayGame?.record?.seat ?? null
+  const movePath = lastMove ? (lastMove.path ?? [lastMove.from, lastMove.to]) : null
+  const [hoveredNode, setHoveredNode] = useState<string | null>(null)
+  const isVerticalNode = (nodeId: string) => {
+    const territory = nodesById[nodeId]?.seat ?? null
+    return territory !== null && seatIsVertical(territory, perspective)
+  }
+  // 同归于尽、被对方吃掉或踩雷时，进攻方不会停在目标点，仍保留攻击位置红框
+  const attackFramePos =
+    lastMove &&
+    (displayGame?.record?.outcome === 'bothDie' || displayGame?.record?.outcome === 'defenderWins')
+      ? positions[lastMove.to]
+      : null
+  const attackFrameVertical = lastMove ? isVerticalNode(lastMove.to) : false
 
   return (
     <div
@@ -308,34 +375,50 @@ export function Board() {
       style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}
     >
       <div className="board-vignette" />
-      <BoardLines perspective={perspective} />
+      <BoardLines perspective={perspective} occupied={occupied} />
 
-      {lastMove && (
-        <>
-          {[lastMove.from, lastMove.to].map((nodeId) => {
-            const p = positions[nodeId]
-            return (
-              <span
-                key={`last-${nodeId}`}
-                className="last-move-mark"
-                style={{ left: p.x - 17, top: p.y - 17 }}
-              />
-            )
-          })}
-        </>
-      )}
+      {movePath &&
+        movePath.slice(0, -1).map((nodeId, index) => {
+          const from = positions[nodeId]
+          const to = positions[movePath[index + 1]]
+          if (!from || !to) return null
+          const angle = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI + 90
+          return (
+            <span
+              key={`path-${index}-${nodeId}`}
+              className="path-arrow"
+              style={{
+                left: from.x,
+                top: from.y,
+                transform: `translate(-50%, -50%) rotate(${angle}deg)`,
+              }}
+            >
+              <svg viewBox="0 0 16 18" aria-hidden="true">
+                <path d="M8 1.6 L14.6 9.2 L10.2 9.2 L10.2 16.4 L5.8 16.4 L5.8 9.2 L1.4 9.2 Z" />
+              </svg>
+            </span>
+          )
+        })}
 
       {[...legalTargets].map((nodeId) => {
         const p = positions[nodeId]
         const occupied = Boolean(displayBoard[nodeId])
+        const vertical = occupied && isVerticalNode(nodeId)
         return (
           <span
             key={`target-${nodeId}`}
-            className={`move-marker ${occupied ? 'capture' : 'empty'}`}
+            className={`move-marker ${occupied ? 'capture' : 'empty'}${vertical ? ' vertical' : ''}`}
             style={{ left: p.x, top: p.y }}
           />
         )
       })}
+
+      {attackFramePos && (
+        <span
+          className={`last-move-frame${attackFrameVertical ? ' vertical' : ''}`}
+          style={{ left: attackFramePos.x, top: attackFramePos.y }}
+        />
+      )}
 
       {nodes.map((node: BoardNode) => {
         const p = positions[node.id]
@@ -352,6 +435,8 @@ export function Board() {
               height: NODE_HIT,
             }}
             onClick={() => handleNode(node.id)}
+            onMouseEnter={() => setHoveredNode(node.id)}
+            onMouseLeave={() => setHoveredNode((current) => (current === node.id ? null : current))}
           />
         )
       })}
@@ -359,10 +444,17 @@ export function Board() {
       {pieceEntries.map(([nodeId, piece]) => {
         const p = positions[nodeId]
         const faceUp = canSeePiece(piece, viewerSeat, settings.visibility, revealedFlags)
+        const territory = nodesById[nodeId]?.seat ?? null
+        // 棋子方向跟随所在场地；中央九宫无归属，统一横向
+        const vertical = territory !== null && seatIsVertical(territory, perspective)
+        const tilt = territory !== null ? seatTilt(territory, perspective) : 0
+        // 左侧场地文字顺时针旋转，右侧场地逆时针旋转，与截图一致
+        const textRotation = tilt === -1 ? 90 : tilt === 1 ? -90 : 0
         return (
           <PieceView
             key={piece.id}
             piece={piece}
+            nodeId={nodeId}
             x={p.x}
             y={p.y}
             wordMode={settings.wordMode}
@@ -370,7 +462,17 @@ export function Board() {
             selected={selectedNode === nodeId}
             invalid={setupInvalid.has(nodeId)}
             active={live && piece.owner === turnSeat}
-            vertical={seatIsVertical(piece.owner, perspective)}
+            hovered={
+              live &&
+              hoveredNode === nodeId &&
+              piece.owner === turnSeat &&
+              selectedNode !== nodeId
+            }
+            justMoved={
+              lastMove?.to === nodeId && moverSeat !== null && piece.owner === moverSeat
+            }
+            vertical={vertical}
+            textRotation={textRotation}
           />
         )
       })}

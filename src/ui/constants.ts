@@ -15,5 +15,8 @@ export const toBoardPx = (point: Vec): Vec => ({
 export const PIECE_W = 38
 export const PIECE_H = 27
 export const NODE_HIT = 38
-export const CAMP_RADIUS = 12.5
+export const CELL_LONG = 34
+export const CELL_SHORT = 26
+export const CAMP_RADIUS = 19
+export const HQ_RADIUS = 17
 export const CENTER_SIZE = 19

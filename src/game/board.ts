@@ -244,6 +244,13 @@ export const seatIsVertical = (seat: Seat, viewSeat: Seat): boolean => {
   return Math.abs(center.x) > Math.abs(center.y)
 }
 
+// 左右两家文字整体旋转：-1 表示位于屏幕左侧，1 表示右侧，0 表示上下家
+export const seatTilt = (seat: Seat, viewSeat: Seat): -1 | 0 | 1 => {
+  const center = rotatePoint(homeCenter(seat), viewSeat)
+  if (Math.abs(center.x) <= Math.abs(center.y)) return 0
+  return center.x < 0 ? -1 : 1
+}
+
 export const createEmptyBoard = (): Board => {
   const board: Board = {}
   for (const node of nodes) board[node.id] = null

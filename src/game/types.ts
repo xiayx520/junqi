@@ -57,6 +57,7 @@ export interface RailIncidence {
 export interface Move {
   from: string
   to: string
+  path?: string[]
 }
 
 export type CombatOutcome =

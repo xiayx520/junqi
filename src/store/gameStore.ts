@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { applyMove, cloneGame, createGame } from '../game/engine'
 import { computeScores } from '../game/levels'
-import { getLegalMoves } from '../game/moves'
+import { findMovePath, getLegalMoves } from '../game/moves'
 import { teamOf } from '../game/pieces'
 import {
   createRandomLayout,
@@ -327,7 +327,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (!game || !selected || replayIndex !== null) return
     if (!state.legalTargets.includes(to)) return
 
-    const result = applyMove(game, { from: selected, to })
+    const path = findMovePath(game, selected, to)
+    const result = applyMove(game, { from: selected, to, path })
     const next = result.state
     const nextTimeline = [...timeline, cloneGame(next)]
     const effect: BoardEffect = {
