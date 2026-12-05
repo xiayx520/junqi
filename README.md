@@ -195,6 +195,7 @@ npm run preview    # 预览生产构建时同样挂载联机服务
 - 每台设备使用一个座位令牌；同一浏览器多标签页会争用同一令牌，联机测试请使用不同浏览器或无痕窗口。
 - 局域网联机需以 `npm run dev -- --host` 启动，并确保其他设备能访问该地址。
 - 内网穿透（cpolar / ngrok 等）访问时，需要把穿透域名加入 `vite.config.ts` 的 `server.allowedHosts`；当前已放行 `*.cpolar.top` 与 `*.cpolar.cn`，HTTPS 隧道会自动使用 `wss://`。
+- 穿透页面会自动关闭 Vite HMR 连接，避免代理在异常断线时发送非法的 1006 关闭帧导致 `Invalid WebSocket frame` 报错；本地开发仍保留热更新。
 
 ## 技术栈
 
