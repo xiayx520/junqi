@@ -229,6 +229,20 @@ describe('联机房间状态机', () => {
     expect(room.seats[0]?.name).toBe('新名字')
   })
 
+  it('联机昵称在房间内必须唯一且不区分大小写', () => {
+    const room = createRoom('DUP', TOKENS[0], '同名', 'dark')
+    expect(joinRoom(room, TOKENS[1], '同名').ok).toBe(false)
+    expect(joinRoom(room, TOKENS[1], '另一个').ok).toBe(true)
+    expect(renameSeat(room, TOKENS[1], '同名')).toBe('昵称已被其他玩家使用，请换一个昵称')
+    expect(renameSeat(room, TOKENS[0], '另一个')).toBe('昵称已被其他玩家使用，请换一个昵称')
+    expect(renameSeat(room, TOKENS[1], '新名字')).toBeNull()
+    // 改成自己当前的昵称仍然允许
+    expect(renameSeat(room, TOKENS[1], '新名字')).toBeNull()
+
+    const caseRoom = createRoom('CASE', 'a', 'Alpha', 'dark')
+    expect(joinRoom(caseRoom, 'b', 'alpha').ok).toBe(false)
+  })
+
   it('只有房主可以重开，重开后回到布阵阶段', () => {
     const room = createReadyRoom()
     expect(restartRoom(room, TOKENS[1])).toBe('只有房主可以重新开局')

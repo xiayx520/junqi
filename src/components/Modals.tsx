@@ -384,18 +384,45 @@ export function OnlineModal() {
   const submitted = state.roomSeats.filter((info) => info?.confirmed).length
 
   const createRoom = () => {
+    if (!name.trim()) {
+      state.showToast('请先输入昵称')
+      return
+    }
     setOnlineName(name)
     state.onlineCreate(visibility)
   }
 
   const joinRoom = () => {
+    if (!name.trim()) {
+      state.showToast('请先输入昵称')
+      return
+    }
+    if (!code.trim()) {
+      state.showToast('请输入房间码')
+      return
+    }
     setOnlineName(name)
     state.onlineJoin(code)
   }
 
   const rename = () => {
-    setOnlineName(name)
-    state.onlineRename(name)
+    const trimmed = name.trim()
+    if (!trimmed) {
+      state.showToast('昵称不能为空')
+      return
+    }
+    const taken = state.roomSeats.some(
+      (info) =>
+        info !== null &&
+        info.seat !== state.mySeat &&
+        info.name.trim().toLocaleLowerCase() === trimmed.toLocaleLowerCase(),
+    )
+    if (taken) {
+      state.showToast('昵称已被其他玩家使用，请换一个昵称')
+      return
+    }
+    setOnlineName(trimmed)
+    state.onlineRename(trimmed)
   }
 
   if (!inRoom) {

@@ -57,6 +57,14 @@ const pushLog = (room: JunqiRoom, line: string) => {
 const nameOf = (room: JunqiRoom, seat: Seat): string =>
   room.seats[seat]?.name ?? `${SEAT_NAMES[seat]}玩家`
 
+const nameTaken = (room: JunqiRoom, name: string, exceptSeat: Seat | null = null): boolean => {
+  const normalized = name.trim().toLocaleLowerCase()
+  return SEATS.some((seat) => {
+    if (seat === exceptSeat) return false
+    return room.seats[seat]?.name.trim().toLocaleLowerCase() === normalized
+  })
+}
+
 export const seatOfToken = (room: JunqiRoom, token: string): Seat | null => {
   for (const seat of SEATS) {
     if (room.seats[seat]?.token === token) return seat
@@ -102,12 +110,18 @@ export type JoinResult = { ok: true; seat: Seat } | { ok: false; error: string }
 export const joinRoom = (room: JunqiRoom, token: string, name: string): JoinResult => {
   const existing = seatOfToken(room, token)
   if (existing !== null) {
+    if (nameTaken(room, name, existing)) {
+      return { ok: false, error: '昵称已被其他玩家使用，请换一个昵称' }
+    }
     const slot = room.seats[existing] as SeatSlot
     slot.name = name
     slot.connected = true
     return { ok: true, seat: existing }
   }
   if (room.status !== 'setup') return { ok: false, error: '房间已开局，暂时无法加入' }
+  if (nameTaken(room, name)) {
+    return { ok: false, error: '昵称已被其他玩家使用，请换一个昵称' }
+  }
   const seat = room.seats.findIndex((slot) => slot === null)
   if (seat < 0) return { ok: false, error: '房间已满' }
   room.seats[seat] = { token, name, connected: true }
@@ -166,6 +180,7 @@ export const renameSeat = (room: JunqiRoom, token: string, name: string): string
   const next = name.trim().slice(0, 8)
   if (!next) return '昵称不能为空'
   if (next === slot.name) return null
+  if (nameTaken(room, next, seat)) return '昵称已被其他玩家使用，请换一个昵称'
   const previous = slot.name
   slot.name = next
   pushLog(room, `${previous} 改名为 ${next}`)
