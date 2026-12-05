@@ -1,0 +1,240 @@
+import { describe, expect, it } from 'vitest'
+import { createGame } from '../../src/game/engine'
+import { HIDDEN_PIECE_TYPE, maskGameFor, maskLayoutFor } from '../../src/game/mask'
+import { getAllLegalMoves } from '../../src/game/moves'
+import { createRandomLayouts } from '../../src/game/setup'
+import type { Seat } from '../../src/game/types'
+import {
+  buildSnapshot,
+  cancelLayout,
+  createRoom,
+  joinRoom,
+  renameSeat,
+  requestRoomDraw,
+  restartRoom,
+  roomMove,
+  roomPass,
+  roomSurrender,
+  submitLayout,
+  timeoutRoom,
+  voteRoomDraw,
+} from '../room'
+
+const TOKENS = ['t0', 't1', 't2', 't3']
+const NAMES = ['甲', '乙', '丙', '丁']
+
+const createReadyRoom = () => {
+  const room = createRoom('TEST', TOKENS[0], NAMES[0], 'dark')
+  for (let seat = 1; seat < 4; seat += 1) {
+    expect(joinRoom(room, TOKENS[seat], NAMES[seat]).ok).toBe(true)
+  }
+  // 进入房间即可布阵，完成调度即视为准备
+  const layouts = createRandomLayouts()
+  for (let seat = 0; seat < 4; seat += 1) {
+    expect(submitLayout(room, TOKENS[seat], layouts[seat as Seat])).toBeNull()
+  }
+  expect(room.status).toBe('play')
+  expect(room.game).not.toBeNull()
+  return room
+}
+
+describe('联机信息裁剪', () => {
+  it('四暗模式只保留自己的真实棋种', () => {
+    const game = createGame(createRandomLayouts())
+    const masked = maskGameFor(game, 0, 'dark')
+    for (const [nodeId, piece] of Object.entries(masked.board)) {
+      if (!piece) continue
+      if (piece.owner === 0) {
+        expect(piece.type).toBe(game.board[nodeId]?.type)
+      } else {
+        expect(piece.type).toBe(HIDDEN_PIECE_TYPE)
+      }
+    }
+  })
+
+  it('双明模式保留自己与对家，全明不裁剪', () => {
+    const game = createGame(createRandomLayouts())
+    const partner = maskGameFor(game, 0, 'partner')
+    for (const [nodeId, piece] of Object.entries(partner.board)) {
+      if (!piece) continue
+      if (piece.owner === 1 || piece.owner === 3) {
+        expect(piece.type).toBe(HIDDEN_PIECE_TYPE)
+      } else {
+        expect(piece.type).toBe(game.board[nodeId]?.type)
+      }
+    }
+    const open = maskGameFor(game, 0, 'open')
+    for (const [nodeId, piece] of Object.entries(open.board)) {
+      expect(piece?.type).toBe(game.board[nodeId]?.type)
+    }
+  })
+
+  it('军旗在司令阵亡后公开真实类型', () => {
+    const game = createGame(createRandomLayouts())
+    const flagNode = Object.entries(game.board).find(
+      ([, piece]) => piece?.owner === 1 && piece.type === 'flag',
+    )?.[0]
+    expect(flagNode).toBeTruthy()
+    game.revealedFlags[1] = true
+    const masked = maskGameFor(game, 0, 'dark')
+    expect(masked.board[flagNode as string]?.type).toBe('flag')
+  })
+
+  it('战报中的暗子棋种同样被裁剪', () => {
+    const game = createGame(createRandomLayouts())
+    game.record = {
+      index: 1,
+      seat: 1,
+      from: 'a',
+      to: 'b',
+      pieceType: 'commander',
+      pieceId: 'p',
+      capturedType: 'engineer',
+      capturedOwner: 2,
+      outcome: 'attackerWins',
+    }
+    const masked = maskGameFor(game, 0, 'dark')
+    expect(masked.record?.pieceType).toBe(HIDDEN_PIECE_TYPE)
+    expect(masked.record?.capturedType).toBeNull()
+  })
+
+  it('布阵阶段隐藏其他家的阵型', () => {
+    const layouts = createRandomLayouts()
+    const masked = maskLayoutFor(layouts[1], 1, 0, 'dark')
+    for (const type of Object.values(masked)) {
+      expect(type).toBe(HIDDEN_PIECE_TYPE)
+    }
+    expect(Object.keys(masked).sort()).toEqual(Object.keys(layouts[1]).sort())
+  })
+})
+
+describe('联机房间状态机', () => {
+  it('四人进入房间直接布阵，全部提交后由座位 0 先走', () => {
+    const room = createReadyRoom()
+    expect(room.status).toBe('play')
+    expect(room.game?.turn).toBe(0)
+    expect(room.deadline).toBeGreaterThan(Date.now())
+    const snapshot = buildSnapshot(room, 0)
+    expect(snapshot.you).toBe(0)
+    expect(snapshot.status).toBe('play')
+    expect(snapshot.game).not.toBeNull()
+  })
+
+  it('服务端只接受当前回合玩家的合法走法', () => {
+    const room = createReadyRoom()
+    const moves = getAllLegalMoves(room.game!, 0)
+    expect(moves.length).toBeGreaterThan(0)
+    const move = moves[0]
+    expect(roomMove(room, TOKENS[0], move.from, move.to)).toBeNull()
+    expect(room.game?.moveCount).toBe(1)
+    expect(roomMove(room, TOKENS[0], move.from, move.to)).toBe('还没轮到你行动')
+    const otherMoves = getAllLegalMoves(room.game!, room.game!.turn)
+    if (otherMoves.length) {
+      expect(
+        roomMove(room, TOKENS[room.game!.turn], '__bad__', otherMoves[0].to),
+      ).toBe('只能移动自己的棋子')
+    }
+  })
+
+  it('跳过累计 5 次判负，队友继续', () => {
+    const room = createReadyRoom()
+    for (let count = 1; count <= 4; count += 1) {
+      expect(roomPass(room, TOKENS[0], 'skip')).toBeNull()
+      expect(room.strikes[0]).toBe(count)
+      // 下一回合再让座位 0 行动，需要把回合转回 0 便于测试
+      room.game!.turn = 0
+    }
+    expect(roomPass(room, TOKENS[0], 'skip')).toBeNull()
+    expect(room.game?.eliminated[0]).toBe(true)
+    expect(room.status).toBe('play')
+  })
+
+  it('超时由服务端判定并计入次数', () => {
+    const room = createReadyRoom()
+    room.deadline = Date.now() - 1
+    expect(timeoutRoom(room)).toBe(true)
+    expect(room.strikes[0]).toBe(1)
+  })
+
+  it('其余三家全部同意后判和', () => {
+    const room = createReadyRoom()
+    expect(requestRoomDraw(room, TOKENS[0])).toBeNull()
+    expect(voteRoomDraw(room, TOKENS[1], true)).toBeNull()
+    expect(voteRoomDraw(room, TOKENS[2], true)).toBeNull()
+    expect(voteRoomDraw(room, TOKENS[3], true)).toBeNull()
+    expect(room.status).toBe('end')
+    expect(room.game?.winner).toBe('draw')
+    expect(room.scores).toEqual({ 0: 0, 1: 0, 2: 0, 3: 0 })
+  })
+
+  it('任意一家拒绝求和则请求失效', () => {
+    const room = createReadyRoom()
+    requestRoomDraw(room, TOKENS[0])
+    voteRoomDraw(room, TOKENS[1], true)
+    voteRoomDraw(room, TOKENS[2], false)
+    voteRoomDraw(room, TOKENS[3], true)
+    expect(room.status).toBe('play')
+    expect(room.drawRequester).toBeNull()
+  })
+
+  it('投降者出局，队友继续；同队全灭则对方获胜', () => {
+    const room = createReadyRoom()
+    expect(roomSurrender(room, TOKENS[0])).toBeNull()
+    expect(room.game?.eliminated[0]).toBe(true)
+    expect(room.status).toBe('play')
+    room.game!.turn = 2
+    expect(roomSurrender(room, TOKENS[2])).toBeNull()
+    expect(room.status).toBe('end')
+    expect(room.game?.winner).toBe(1)
+  })
+
+  it('取消调度后恢复可编辑，四家全部提交才开局', () => {
+    const room = createRoom('CANC', TOKENS[0], NAMES[0], 'dark')
+    for (let seat = 1; seat < 4; seat += 1) {
+      joinRoom(room, TOKENS[seat], NAMES[seat])
+    }
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+    expect(room.confirmed[0]).toBe(true)
+    expect(cancelLayout(room, TOKENS[0])).toBeNull()
+    expect(room.confirmed[0]).toBe(false)
+    expect(room.status).toBe('setup')
+    for (let seat = 1; seat < 4; seat += 1) {
+      expect(submitLayout(room, TOKENS[seat], layouts[seat as Seat])).toBeNull()
+    }
+    // 座位 0 已取消调度，四家未全部提交，仍然停留在布阵阶段
+    expect(room.status).toBe('setup')
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+    expect(room.status).toBe('play')
+  })
+
+  it('进入房间即可布阵，开局后拒绝新玩家加入', () => {
+    const room = createRoom('JOIN', TOKENS[0], NAMES[0], 'dark')
+    expect(room.status).toBe('setup')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    const layouts = createRandomLayouts()
+    for (let seat = 0; seat < 4; seat += 1) {
+      if (seat >= 2) expect(joinRoom(room, TOKENS[seat], NAMES[seat]).ok).toBe(true)
+      expect(submitLayout(room, TOKENS[seat], layouts[seat as Seat])).toBeNull()
+    }
+    expect(room.status).toBe('play')
+    const late = joinRoom(room, 't9', '迟到')
+    expect(late.ok).toBe(false)
+  })
+
+  it('改名后快照与其他玩家看到的名字同步', () => {
+    const room = createRoom('NAME', TOKENS[0], NAMES[0], 'dark')
+    expect(renameSeat(room, TOKENS[0], '新名字')).toBeNull()
+    expect(buildSnapshot(room, 0).seats[0]?.name).toBe('新名字')
+    expect(room.seats[0]?.name).toBe('新名字')
+  })
+
+  it('只有房主可以重开，重开后回到布阵阶段', () => {
+    const room = createReadyRoom()
+    expect(restartRoom(room, TOKENS[1])).toBe('只有房主可以重新开局')
+    expect(restartRoom(room, TOKENS[0])).toBeNull()
+    expect(room.status).toBe('setup')
+    expect(room.game).toBeNull()
+    expect(room.confirmed).toEqual({ 0: false, 1: false, 2: false, 3: false })
+  })
+})

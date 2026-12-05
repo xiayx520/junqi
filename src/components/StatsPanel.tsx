@@ -17,7 +17,9 @@ export function StatsPanel() {
         ? null
         : state.settings.mode === 'ai'
           ? HUMAN_SEAT
-          : (state.game?.turn ?? null)
+          : state.settings.mode === 'online'
+            ? state.mySeat
+            : (state.game?.turn ?? null)
   const names = state.profiles.map((item) => item.name)
   const records = state.timeline
     .slice(1, displayIndex + 1)

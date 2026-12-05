@@ -27,20 +27,34 @@ export function TopBar() {
           {visibilityLabel[state.settings.visibility]}
         </span>
         <span className="mode-chip subtle">
-          {state.stage === 'setup'
-            ? state.settings.mode === 'ai'
-              ? '单机布阵'
-              : '布阵阶段'
-            : state.replayIndex !== null
-              ? '复盘'
-              : state.settings.mode === 'ai'
-                ? '单机对战'
-                : '本地四人'}
+          {state.settings.mode === 'online'
+            ? state.roomStatus === 'setup'
+              ? '联机布阵'
+              : state.roomStatus === 'end'
+                ? '联机结算'
+                : state.roomStatus === 'play'
+                  ? '联机对战'
+                  : '联机未连接'
+            : state.stage === 'setup'
+              ? state.settings.mode === 'ai'
+                ? '单机布阵'
+                : '布阵阶段'
+              : state.replayIndex !== null
+                ? '复盘'
+                : state.settings.mode === 'ai'
+                  ? '单机对战'
+                  : '本地四人'}
         </span>
+        {state.settings.mode === 'online' && state.roomId && (
+          <span className="mode-chip room-chip">房间 {state.roomId}</span>
+        )}
         <TurnClock />
       </div>
 
       <div className="topbar-actions">
+        <button type="button" className="top-btn" onClick={() => state.openModal('online')}>
+          {state.settings.mode === 'online' && state.roomId ? '联机房间' : '联机大厅'}
+        </button>
         <button type="button" className="top-btn" onClick={() => state.openModal('layouts')}>
           布局管理
         </button>

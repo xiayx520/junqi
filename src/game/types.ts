@@ -93,7 +93,7 @@ export interface GameState {
 
 export type VisibilityMode = 'open' | 'partner' | 'dark'
 
-export type BattleMode = 'hotseat' | 'ai'
+export type BattleMode = 'hotseat' | 'ai' | 'online'
 
 export interface Settings {
   mode: BattleMode

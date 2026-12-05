@@ -337,6 +337,7 @@ export function Board() {
     stage === 'setup' ? boardFromLayouts(layouts) : (displayGame?.board ?? {})
   const revealedFlags = displayGame?.revealedFlags ?? { 0: false, 1: false, 2: false, 3: false }
   const aiMode = settings.mode === 'ai'
+  const onlineMode = settings.mode === 'online'
   const viewerSeat: Seat | null =
     stage === 'setup'
       ? state.setupSeat
@@ -344,7 +345,9 @@ export function Board() {
         ? null
         : aiMode
           ? HUMAN_SEAT
-          : (displayGame?.turn ?? null)
+          : onlineMode
+            ? state.mySeat
+            : (displayGame?.turn ?? null)
   const turnSeat = stage === 'play' && replayIndex === null ? (displayGame?.turn ?? null) : null
   const live =
     stage === 'play' && replayIndex === null && !state.handoff && displayGame?.winner == null

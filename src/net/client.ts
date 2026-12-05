@@ -1,0 +1,213 @@
+import type { ClientMessage, ServerMessage, Snapshot } from './protocol'
+
+export type NetStatus = 'idle' | 'connecting' | 'open' | 'closed'
+
+interface NetHandlers {
+  onSnapshot: (snapshot: Snapshot) => void
+  onError: (message: string) => void
+  onStatus: (status: NetStatus) => void
+}
+
+const TOKEN_KEY = 'junqi.online.token'
+const ROOM_KEY = 'junqi.online.room'
+const NAME_KEY = 'junqi.online.name'
+
+let handlers: NetHandlers | null = null
+let socket: WebSocket | null = null
+let status: NetStatus = 'idle'
+let queue: ClientMessage[] = []
+let reconnectTimer: number | undefined
+let retryCount = 0
+let shouldReconnect = false
+let currentRoom: { roomId: string; name: string } | null = null
+
+const setStatus = (next: NetStatus) => {
+  if (status === next) return
+  status = next
+  handlers?.onStatus(next)
+}
+
+export const getToken = (): string => {
+  try {
+    const saved = localStorage.getItem(TOKEN_KEY)
+    if (saved) return saved
+    const random =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    localStorage.setItem(TOKEN_KEY, random)
+    return random
+  } catch {
+    return `tmp-${Date.now().toString(36)}`
+  }
+}
+
+// 每位玩家使用独立的联机昵称：默认根据座位令牌生成，避免所有人都是「青衫客」
+export const getOnlineName = (): string => {
+  try {
+    const saved = localStorage.getItem(NAME_KEY)
+    if (saved) return saved
+    const suffix = getToken().replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase()
+    const name = `棋友${suffix || Math.floor(Math.random() * 9000 + 1000)}`
+    localStorage.setItem(NAME_KEY, name)
+    return name
+  } catch {
+    return `棋友${Math.floor(Math.random() * 9000 + 1000)}`
+  }
+}
+
+export const setOnlineName = (name: string) => {
+  const trimmed = name.trim().slice(0, 8)
+  if (!trimmed) return
+  try {
+    localStorage.setItem(NAME_KEY, trimmed)
+  } catch {
+    // 忽略存储失败
+  }
+}
+
+const flush = () => {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return
+  const pending = queue
+  queue = []
+  for (const message of pending) socket.send(JSON.stringify(message))
+}
+
+const scheduleReconnect = () => {
+  if (!shouldReconnect || reconnectTimer !== undefined) return
+  if (retryCount >= 6) {
+    setStatus('closed')
+    return
+  }
+  const delay = Math.min(1000 * (retryCount + 1), 5000)
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = undefined
+    retryCount += 1
+    connect()
+  }, delay)
+}
+
+const handleMessage = (raw: string) => {
+  let message: ServerMessage
+  try {
+    message = JSON.parse(raw) as ServerMessage
+  } catch {
+    handlers?.onError('收到无法解析的服务端消息')
+    return
+  }
+  if (message.type === 'snapshot') {
+    handlers?.onSnapshot(message)
+    return
+  }
+  if (message.type === 'error') handlers?.onError(message.message)
+}
+
+export const connect = () => {
+  if (typeof window === 'undefined') return
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+    return
+  }
+  shouldReconnect = true
+  setStatus('connecting')
+  const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  const next = new WebSocket(`${protocol}://${window.location.host}/ws`)
+  socket = next
+
+  next.onopen = () => {
+    retryCount = 0
+    setStatus('open')
+    flush()
+    if (currentRoom) {
+      next.send(
+        JSON.stringify({
+          type: 'join',
+          roomId: currentRoom.roomId,
+          name: currentRoom.name,
+          token: getToken(),
+        } satisfies ClientMessage),
+      )
+    }
+  }
+  next.onmessage = (event) => handleMessage(String(event.data))
+  next.onclose = () => {
+    if (socket !== next) return
+    socket = null
+    setStatus('closed')
+    scheduleReconnect()
+  }
+  next.onerror = () => {
+    if (socket !== next) return
+    socket = null
+    setStatus('closed')
+    scheduleReconnect()
+  }
+}
+
+export const send = (message: ClientMessage) => {
+  queue.push(message)
+  connect()
+  flush()
+}
+
+export const rememberRoom = (roomId: string, name: string) => {
+  currentRoom = { roomId, name }
+  shouldReconnect = true
+  try {
+    localStorage.setItem(ROOM_KEY, JSON.stringify(currentRoom))
+  } catch {
+    // 忽略隐私模式下的存储失败
+  }
+}
+
+// 切换房间前忘掉旧房间，避免连接建立后又自动 join 回旧房间
+export const forgetRoom = () => {
+  currentRoom = null
+  try {
+    localStorage.removeItem(ROOM_KEY)
+  } catch {
+    // 忽略存储失败
+  }
+}
+
+export const leaveRoom = (notifyServer = true) => {
+  shouldReconnect = false
+  retryCount = 0
+  if (reconnectTimer !== undefined) {
+    window.clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+  }
+  if (notifyServer && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'leave' } satisfies ClientMessage))
+  }
+  queue = []
+  currentRoom = null
+  try {
+    localStorage.removeItem(ROOM_KEY)
+  } catch {
+    // 忽略存储失败
+  }
+  const closing = socket
+  socket = null
+  closing?.close()
+  setStatus('idle')
+}
+
+export const restoreSession = (enabled: boolean) => {
+  if (!enabled) return
+  try {
+    const raw = localStorage.getItem(ROOM_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw) as { roomId?: string; name?: string }
+    if (!saved.roomId || !saved.name) return
+    currentRoom = { roomId: saved.roomId, name: saved.name }
+    connect()
+  } catch {
+    // 忽略损坏的本地记录
+  }
+}
+
+export const setNetHandlers = (next: NetHandlers) => {
+  handlers = next
+}
+
+export const netStatus = (): NetStatus => status

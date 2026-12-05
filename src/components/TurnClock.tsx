@@ -3,7 +3,7 @@ import { useJunqi } from '../store/gameStore'
 
 export const TURN_SECONDS = 30
 
-// 每回合 30 秒倒计时；超时自动跳过并计入跳过/超时次数
+// 每回合 30 秒倒计时；本地/单机由客户端触发超时，联机由服务端判定
 export function TurnClock() {
   const stage = useJunqi((state) => state.stage)
   const game = useJunqi((state) => state.game)
@@ -12,6 +12,8 @@ export function TurnClock() {
   const modal = useJunqi((state) => state.modal)
   const turnStartedAt = useJunqi((state) => state.turnStartedAt)
   const strikes = useJunqi((state) => state.strikes)
+  const online = useJunqi((state) => state.settings.mode === 'online')
+  const deadline = useJunqi((state) => state.turnDeadline)
 
   const turn = game?.turn ?? null
   const winner = game?.winner ?? null
@@ -22,26 +24,34 @@ export function TurnClock() {
     winner === null &&
     replayIndex === null &&
     !handoff &&
-    modal === 'none'
+    (online ? deadline !== null : modal === 'none')
 
   const [remaining, setRemaining] = useState(TURN_SECONDS)
 
   useEffect(() => {
-    setRemaining(TURN_SECONDS)
-  }, [turn, turnStartedAt])
+    if (online) {
+      setRemaining(deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : TURN_SECONDS)
+    } else {
+      setRemaining(TURN_SECONDS)
+    }
+  }, [turn, turnStartedAt, online, deadline])
 
   useEffect(() => {
     if (!active) return
     const timer = window.setInterval(() => {
-      setRemaining((value) => (value > 0 ? value - 1 : 0))
+      if (online) {
+        setRemaining(deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : 0)
+      } else {
+        setRemaining((value) => (value > 0 ? value - 1 : 0))
+      }
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [active, turn, turnStartedAt])
+  }, [active, turn, turnStartedAt, online, deadline])
 
   useEffect(() => {
-    if (!active || remaining > 0) return
+    if (!active || online || remaining > 0) return
     useJunqi.getState().passTurn('timeout')
-  }, [active, remaining])
+  }, [active, online, remaining])
 
   if (!active) return null
 

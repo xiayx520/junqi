@@ -13,11 +13,17 @@ export function PlayerCard({ seat }: { seat: Seat }) {
     !state.handoff &&
     state.game?.winner == null &&
     state.game?.turn === seat
-  const setupActive = state.stage === 'setup' && state.setupSeat === seat
+  const setupActive =
+    state.stage === 'setup' &&
+    state.setupSeat === seat &&
+    (state.settings.mode !== 'online' || state.roomStatus === 'setup')
   const eliminated = Boolean(state.game?.eliminated[seat])
   const currentView = state.perspective === seat
   // 单机模式下除玩家座位外的三家由电脑控制
   const isAi = state.settings.mode === 'ai' && seat !== HUMAN_SEAT
+  const online = state.settings.mode === 'online'
+  const isSelf = online && state.mySeat === seat
+  const disconnected = online && state.roomSeats[seat] !== null && !state.roomSeats[seat]?.connected
   // 视角切换时，角色卡随棋盘一起旋转到对应屏幕方位
   const displayPos = ((seat - state.perspective + 4) % 4) as Seat
 
@@ -34,24 +40,29 @@ export function PlayerCard({ seat }: { seat: Seat }) {
         setupActive ? 'setup-active' : '',
         eliminated ? 'eliminated' : '',
         currentView ? 'current-view' : '',
+        disconnected ? 'offline-player' : '',
       ]
         .filter(Boolean)
         .join(' ')}
     >
       <div className="card-aura" />
       <Avatar variant={profile.avatar} className="card-avatar" />
-      <button
-        type="button"
-        className="view-switch"
-        onClick={() => state.setPerspective(seat)}
-        title={`切换到 ${profile.name} 的视角`}
-      >
-        切换视角
-      </button>
+      {!online && (
+        <button
+          type="button"
+          className="view-switch"
+          onClick={() => state.setPerspective(seat)}
+          title={`切换到 ${profile.name} 的视角`}
+        >
+          切换视角
+        </button>
+      )}
       <div className="card-footer">
         <span className="diamond">◆</span>
         <span className="player-name">{profile.name}</span>
         {isAi && <span className="ai-chip">电脑</span>}
+        {isSelf && <span className="ai-chip self-chip">你</span>}
+        {disconnected && <span className="ai-chip offline-chip">掉线</span>}
         <span className="seat-chip">{SEAT_NAMES[displayPos]}</span>
       </div>
       {(active || setupActive) && (

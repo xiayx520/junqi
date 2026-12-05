@@ -3,8 +3,8 @@ import { HUMAN_SEAT } from '../game/ai'
 import { levelForScore, winRate } from '../game/levels'
 import { SEAT_NAMES } from '../game/pieces'
 import type { Seat, VisibilityMode } from '../game/types'
+import { getOnlineName, setOnlineName } from '../net/client'
 import { useJunqi } from '../store/gameStore'
-
 function ModalShell({
   title,
   subtitle,
@@ -104,6 +104,17 @@ export function SettingsModal() {
             <b>单机对战</b>
             <span>你执下方，其余三方由电脑控制；电脑只使用自己可见的信息决策。</span>
           </button>
+          <button
+            type="button"
+            className={`option-card ${state.settings.mode === 'online' ? 'active' : ''}`}
+            onClick={() => {
+              state.setSettings({ mode: 'online' })
+              state.openModal('online')
+            }}
+          >
+            <b>联机对战</b>
+            <span>创建或输入房间码，四位玩家在各自设备上布阵与行棋。</span>
+          </button>
         </div>
       </section>
 
@@ -122,6 +133,9 @@ export function SettingsModal() {
             </button>
           ))}
         </div>
+        {state.settings.mode === 'online' && (
+          <p className="import-note">联机房间的明暗模式由房主创建房间时决定，对局中不可更改。</p>
+        )}
       </section>
 
       <section className="settings-section">
@@ -347,6 +361,234 @@ export function LayoutsModal() {
   )
 }
 
+export function OnlineModal() {
+  const state = useJunqi()
+  const [code, setCode] = useState('')
+  const [visibility, setVisibility] = useState<VisibilityMode>(state.settings.visibility)
+  const [name, setName] = useState(getOnlineName)
+  const [confirmLeave, setConfirmLeave] = useState(false)
+
+  const inRoom = state.roomId !== null
+  const statusLabel =
+    state.onlineConn === 'open'
+      ? '已连接'
+      : state.onlineConn === 'connecting'
+        ? '连接中…'
+        : state.onlineConn === 'closed'
+          ? '连接已断开'
+          : '未连接'
+  const seatInfos = ([0, 1, 2, 3] as Seat[]).map((seat) => ({
+    seat,
+    info: state.roomSeats[seat] ?? null,
+  }))
+  const submitted = state.roomSeats.filter((info) => info?.confirmed).length
+
+  const createRoom = () => {
+    setOnlineName(name)
+    state.onlineCreate(visibility)
+  }
+
+  const joinRoom = () => {
+    setOnlineName(name)
+    state.onlineJoin(code)
+  }
+
+  const rename = () => {
+    setOnlineName(name)
+    state.onlineRename(name)
+  }
+
+  if (!inRoom) {
+    return (
+      <ModalShell
+        title="联机大厅"
+        subtitle="创建房间后把 4 位房间码发给朋友；进入房间即可布阵，四人完成调度后自动开局"
+        onClose={() => state.closeModal()}
+      >
+        <section className="settings-section">
+          <h3>我的昵称</h3>
+          <div className="online-join online-name">
+            <input
+              value={name}
+              maxLength={8}
+              placeholder="输入昵称"
+              onChange={(event) => setName(event.target.value)}
+            />
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <h3>创建房间</h3>
+          <div className="option-row">
+            {(
+              [
+                { value: 'open' as const, title: '全明', desc: '四家棋子全部可见。' },
+                { value: 'partner' as const, title: '双明', desc: '自己与对家可见。' },
+                { value: 'dark' as const, title: '四暗', desc: '只看见自己的棋子。' },
+              ]
+            ).map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`option-card ${visibility === option.value ? 'active' : ''}`}
+                onClick={() => setVisibility(option.value)}
+              >
+                <b>{option.title}</b>
+                <span>{option.desc}</span>
+              </button>
+            ))}
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="btn btn-green" onClick={createRoom}>
+              创建房间
+            </button>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <h3>加入房间</h3>
+          <div className="online-join">
+            <input
+              value={code}
+              maxLength={4}
+              placeholder="输入 4 位房间码"
+              onChange={(event) => setCode(event.target.value.toUpperCase())}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') joinRoom()
+              }}
+            />
+            <button type="button" className="btn btn-gold" onClick={joinRoom}>
+              加入房间
+            </button>
+          </div>
+        </section>
+
+        <div className="online-status">
+          <span className={`online-dot ${state.onlineConn}`} />
+          {statusLabel}
+          {state.onlineError && <span className="online-error">{state.onlineError}</span>}
+        </div>
+        <p className="import-note">
+          若在局域网联机，请使用 `npm run dev -- --host` 启动，其他设备访问终端提示的地址。
+        </p>
+      </ModalShell>
+    )
+  }
+
+  return (
+    <ModalShell
+      title={`房间 ${state.roomId}`}
+      subtitle={`${state.roomStatus === 'setup' ? '布阵阶段' : state.roomStatus === 'end' ? '对局结束' : '对局进行中'} · ${
+        state.settings.visibility === 'open' ? '全明' : state.settings.visibility === 'partner' ? '双明' : '四暗'
+      }`}
+      onClose={() => state.closeModal()}
+      wide
+    >
+      <div className="room-code">
+        <span>房间码</span>
+        <b>{state.roomId}</b>
+        <span className={`online-dot ${state.onlineConn}`} />
+        {statusLabel}
+      </div>
+
+      <div className="layout-list">
+        {seatInfos.map(({ seat, info }) => (
+          <div className={`layout-row room-seat ${info ? '' : 'empty'}`} key={seat}>
+            <div className="layout-info">
+              <b>
+                {info?.name ?? '空位'}
+                {state.mySeat === seat && <span className="seat-tag">你</span>}
+                {state.hostSeat === seat && <span className="seat-tag host">房主</span>}
+                {info && !info.connected && <span className="seat-tag offline">掉线</span>}
+              </b>
+              <span>{SEAT_NAMES[seat]}</span>
+            </div>
+            <div className="layout-actions">
+              {info && (
+                <span className={`seat-state ${info.confirmed ? 'done' : ''}`}>
+                  {info.confirmed ? '已提交阵型' : '布阵中'}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {state.onlineError && <p className="online-error">{state.onlineError}</p>}
+
+      {state.roomStatus === 'setup' && (
+        <>
+          <div className="online-join online-name room-rename">
+            <input
+              value={name}
+              maxLength={8}
+              placeholder="修改昵称"
+              onChange={(event) => setName(event.target.value)}
+            />
+            <button type="button" className="btn btn-ghost" onClick={rename}>
+              保存昵称
+            </button>
+          </div>
+          <div className="modal-actions">
+            <span className="online-wait">
+              已提交阵型 {submitted}/4，四家完成调度后自动开局
+            </span>
+            <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
+              关闭
+            </button>
+          </div>
+        </>
+      )}
+
+      {state.roomStatus === 'play' && (
+        <div className="modal-actions">
+          <span className="online-wait">
+            {state.mySeat !== null && state.game?.turn === state.mySeat
+              ? '轮到你行动'
+              : '等待其他玩家行动…'}
+          </span>
+          <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
+            关闭
+          </button>
+        </div>
+      )}
+
+      {state.roomStatus === 'end' && (
+        <div className="modal-actions">
+          {state.mySeat !== null && state.hostSeat === state.mySeat && (
+            <button type="button" className="btn btn-gold" onClick={() => state.onlineRestart()}>
+              再来一局
+            </button>
+          )}
+          <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
+            关闭
+          </button>
+        </div>
+      )}
+
+      <div className="modal-actions">
+        <button
+          type="button"
+          className={`btn ${confirmLeave ? 'btn-orange' : 'btn-ghost'}`}
+          onClick={() => {
+            if (!confirmLeave) {
+              setConfirmLeave(true)
+              return
+            }
+            state.onlineLeave()
+          }}
+        >
+          {confirmLeave ? '再次点击确认退出房间' : '退出房间'}
+        </button>
+      </div>
+      <p className="import-note">
+        退出房间会释放座位并回到本地模式；如果对局已经结束，退出前可以先保存复盘。
+      </p>
+    </ModalShell>
+  )
+}
+
+
 export function DrawModal() {
   const state = useJunqi()
   const requester = state.drawRequester
@@ -360,6 +602,67 @@ export function DrawModal() {
   useEffect(() => {
     setVotes({ 0: null, 1: null, 2: null, 3: null })
   }, [requester])
+
+  if (state.settings.mode === 'online') {
+    if (requester === null || !state.game) return null
+    const requesterName = state.profiles.find((item) => item.seat === requester)?.name ?? '玩家'
+    const you = state.mySeat
+    const isRequester = you === requester
+    const youEliminated = you !== null && Boolean(state.game.eliminated[you])
+    const myVote = you !== null ? state.onlineVotes[you] : null
+    const voters = ([0, 1, 2, 3] as Seat[]).filter(
+      (seat) => seat !== requester && !state.game?.eliminated[seat],
+    )
+
+    return (
+      <ModalShell
+        title="求和请求"
+        subtitle={`${requesterName} 请求本局和棋，需要其余玩家全部同意`}
+        onClose={() => state.closeModal()}
+      >
+        <div className="layout-list">
+          {voters.map((seat) => {
+            const profile = state.profiles.find((item) => item.seat === seat)
+            const vote = state.onlineVotes[seat]
+            return (
+              <div className="layout-row" key={seat}>
+                <div className="layout-info">
+                  <b>
+                    {profile?.name ?? SEAT_NAMES[seat]}
+                    {seat === you && <span className="seat-tag">你</span>}
+                  </b>
+                  <span>{SEAT_NAMES[seat]}</span>
+                </div>
+                <div className="layout-actions">
+                  <span className={`seat-state ${vote === true ? 'done' : vote === false ? 'rejected' : ''}`}>
+                    {vote === null ? '待回应' : vote ? '已同意' : '已拒绝'}
+                  </span>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        {isRequester ? (
+          <p className="import-note">已发出求和请求，等待其他玩家回应…</p>
+        ) : youEliminated ? (
+          <p className="import-note">你已出局，本轮求和由仍在场的玩家决定。</p>
+        ) : myVote !== null ? (
+          <p className="import-note">{myVote ? '你已同意求和，等待其他玩家。' : '你已拒绝求和。'}</p>
+        ) : (
+          <div className="modal-actions">
+            <button type="button" className="btn btn-green" onClick={() => state.onlineVote(true)}>
+              同意
+            </button>
+            <button type="button" className="btn btn-orange" onClick={() => state.onlineVote(false)}>
+              拒绝
+            </button>
+          </div>
+        )}
+        <p className="import-note">其余三家全部同意后本局判和；任意一家拒绝则求和失败。</p>
+      </ModalShell>
+    )
+  }
 
   if (requester === null || !state.game) return null
 
@@ -427,21 +730,29 @@ export function DrawModal() {
 export function SaveLayoutModal() {
   const state = useJunqi()
   const seats: Seat[] = [0, 1, 2, 3]
+  const online = state.settings.mode === 'online'
   // 调入的复盘没有原始布阵数据，改从首帧快照判断各家是否有阵型
   const initialBoard = state.replayOrigin === 'import' ? state.timeline[0]?.board : null
 
   return (
     <ModalShell
       title="保存布局"
-      subtitle="选择要保存的阵型，文件会下载到本机并收录到布局管理"
+      subtitle={
+        online
+          ? '联机模式下只能保存自己的阵型，文件会下载到本机并收录到布局管理'
+          : '选择要保存的阵型，文件会下载到本机并收录到布局管理'
+      }
       onClose={() => state.closeModal()}
     >
       <div className="layout-list">
         {seats.map((seat) => {
           const profile = state.profiles.find((item) => item.seat === seat)
-          const hasLayout = initialBoard
-            ? Object.values(initialBoard).some((piece) => piece?.owner === seat)
-            : Object.keys(state.layouts[seat] ?? {}).length > 0
+          const otherOnline = online && seat !== state.mySeat
+          const hasLayout =
+            !otherOnline &&
+            (initialBoard
+              ? Object.values(initialBoard).some((piece) => piece?.owner === seat)
+              : Object.keys(state.layouts[seat] ?? {}).length > 0)
           const isAi = state.settings.mode === 'ai' && seat !== HUMAN_SEAT
           return (
             <div className="layout-row" key={seat}>
@@ -451,7 +762,7 @@ export function SaveLayoutModal() {
                   {isAi ? ' · 电脑' : ''}
                 </b>
                 <span>
-                  {SEAT_NAMES[seat]} · {hasLayout ? '可保存' : '暂无布局'}
+                  {SEAT_NAMES[seat]} · {otherOnline ? '联机中不可保存' : hasLayout ? '可保存' : '暂无布局'}
                 </span>
               </div>
               <div className="layout-actions">
@@ -631,6 +942,7 @@ export function Modals() {
   if (modal === 'layouts') return <LayoutsModal />
   if (modal === 'saveLayout') return <SaveLayoutModal />
   if (modal === 'draw') return <DrawModal />
+  if (modal === 'online') return <OnlineModal />
   if (modal === 'result') return <ResultModal />
   if (modal === 'importLayout') return <ImportModal mode="layout" />
   if (modal === 'importReplay') return <ImportModal mode="replay" />

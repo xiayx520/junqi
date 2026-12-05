@@ -10,6 +10,101 @@ export function SideActions() {
     setConfirmSurrender(false)
   }, [state.game?.turn, state.stage])
 
+  if (state.settings.mode === 'online') {
+    if (state.stage === 'setup') {
+      if (state.mySeat !== null && state.confirmed[state.mySeat]) {
+        return (
+          <div className="side-actions">
+            <span className="online-wait-chip">已提交阵型，等待其他玩家…</span>
+            <button type="button" className="btn btn-orange" onClick={() => state.cancelDispatch()}>
+              取消调度
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => state.openModal('online')}>
+              房间 {state.roomId}
+            </button>
+          </div>
+        )
+      }
+      return (
+        <div className="side-actions">
+          <button type="button" className="btn btn-orange" onClick={() => state.completeSetup()}>
+            完成调度
+          </button>
+          <button
+            type="button"
+            className="btn btn-orange"
+            onClick={() => state.openModal('importLayout')}
+          >
+            调入布局
+          </button>
+          <button type="button" className="btn btn-orange" onClick={() => state.saveLayoutToFile()}>
+            保存布局
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => state.openModal('online')}>
+            房间 {state.roomId}
+          </button>
+        </div>
+      )
+    }
+
+    if (state.stage === 'play') {
+      if (
+        state.roomStatus !== 'play' ||
+        state.mySeat === null ||
+        state.game?.turn !== state.mySeat ||
+        state.game?.winner != null
+      ) {
+        return null
+      }
+      return (
+        <div className="side-actions play-actions">
+          <button type="button" className="btn btn-gold" onClick={() => state.passTurn('skip')}>
+            跳过
+          </button>
+          <button type="button" className="btn btn-green" onClick={() => state.requestDraw()}>
+            求和
+          </button>
+          <button
+            type="button"
+            className="btn btn-orange"
+            onClick={() => {
+              if (!confirmSurrender) {
+                setConfirmSurrender(true)
+                return
+              }
+              state.surrender()
+            }}
+          >
+            {confirmSurrender ? '确认投降' : '投降'}
+          </button>
+        </div>
+      )
+    }
+
+    return (
+      <div className="side-actions">
+        <button type="button" className="btn btn-orange" onClick={() => state.openModal('online')}>
+          联机房间
+        </button>
+        <button type="button" className="btn btn-orange" onClick={() => state.openModal('saveLayout')}>
+          保存布局
+        </button>
+        <button
+          type="button"
+          className={`btn btn-gold ${state.autoPlay ? 'is-on' : ''}`}
+          onClick={() => state.toggleAutoPlay()}
+        >
+          {state.autoPlay ? '暂停播放' : '自动播放'}
+        </button>
+        {state.replayIndex !== null && (
+          <button type="button" className="btn btn-green" onClick={() => state.exitReplay()}>
+            返回对局
+          </button>
+        )}
+      </div>
+    )
+  }
+
   if (state.stage === 'setup') {
     // 完成调度后进入交接等待，四个调度功能隐藏，只保留取消调度
     if (state.handoff?.kind === 'setup') {

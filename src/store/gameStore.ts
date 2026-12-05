@@ -28,6 +28,7 @@ import type {
   Seat,
   Settings,
   SetupValidationError,
+  VisibilityMode,
 } from '../game/types'
 import {
   downloadJson,
@@ -43,6 +44,18 @@ import {
 } from '../lib/storage'
 import { playSound, type SoundKind } from '../lib/sound'
 import { nodesById } from '../game/board'
+import {
+  forgetRoom,
+  getOnlineName,
+  getToken,
+  leaveRoom as leaveNetRoom,
+  rememberRoom,
+  restoreSession,
+  send as sendNet,
+  setNetHandlers,
+  type NetStatus,
+} from '../net/client'
+import type { RoomStatus, SeatInfo, Snapshot } from '../net/protocol'
 
 export type Stage = 'setup' | 'play' | 'end'
 export type ModalKind =
@@ -55,6 +68,7 @@ export type ModalKind =
   | 'importReplay'
   | 'saveLayout'
   | 'draw'
+  | 'online'
 export type ReplayOrigin = 'live' | 'import'
 export interface HandoffState {
   seat: Seat
@@ -96,6 +110,15 @@ interface JunqiStore {
   lastScoreNote: string | null
   savedLayouts: SavedLayout[]
   systemLogs: string[]
+  onlineConn: NetStatus
+  onlineError: string | null
+  roomId: string | null
+  roomStatus: RoomStatus | null
+  roomSeats: Array<SeatInfo | null>
+  mySeat: Seat | null
+  hostSeat: Seat | null
+  turnDeadline: number | null
+  onlineVotes: Record<Seat, boolean | null>
 
   newGame: () => void
   randomizeSetup: () => void
@@ -131,15 +154,26 @@ interface JunqiStore {
   importFile: (file: File, mode?: 'layout' | 'replay') => Promise<void>
   exportReplay: () => void
   addComment: (index: number, text: string) => void
+  onlineCreate: (visibility: VisibilityMode) => void
+  onlineJoin: (roomId: string) => void
+  onlineLeave: () => void
+  onlineRename: (name: string) => void
+  onlineVote: (agree: boolean) => void
+  onlineRestart: () => void
+  applyNetSnapshot: (snapshot: Snapshot) => void
 }
 
 const emptyConfirmed = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
 const emptyStrikes = (): Record<Seat, number> => ({ 0: 0, 1: 0, 2: 0, 3: 0 })
+const emptyVotes = (): Record<Seat, boolean | null> => ({ 0: null, 1: null, 2: null, 3: null })
+const emptyRoomSeats = (): Array<SeatInfo | null> => [null, null, null, null]
 const allConfirmed = (confirmed: Record<Seat, boolean>) =>
   confirmed[0] && confirmed[1] && confirmed[2] && confirmed[3]
 
 const playHandoffFor = (settings: Settings, seat: Seat): HandoffState | null =>
-  settings.mode === 'ai' || settings.visibility === 'open' ? null : { seat, kind: 'play' }
+  settings.mode === 'ai' || settings.mode === 'online' || settings.visibility === 'open'
+    ? null
+    : { seat, kind: 'play' }
 
 // 单机模式下电脑执其余三家，已在开局时自动布阵并确认
 const setupConfirmedFor = (settings: Settings): Record<Seat, boolean> =>
@@ -281,8 +315,21 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   lastScoreNote: null,
   savedLayouts: loadSavedLayouts(),
   systemLogs: ['欢迎来到四国军棋 · 角色版', '新的一局开始，请依次布阵'],
+  onlineConn: 'idle',
+  onlineError: null,
+  roomId: null,
+  roomStatus: null,
+  roomSeats: emptyRoomSeats(),
+  mySeat: null,
+  hostSeat: null,
+  turnDeadline: null,
+  onlineVotes: emptyVotes(),
 
   newGame: () => {
+    if (get().settings.mode === 'online') {
+      get().onlineRestart()
+      return
+    }
     const layouts = createRandomLayouts()
     const settings = get().settings
     const aiMode = settings.mode === 'ai'
@@ -317,13 +364,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   randomizeSetup: () => {
-    const { setupSeat, layouts } = get()
+    const { setupSeat, layouts, settings, mySeat, roomStatus, confirmed } = get()
+    if (settings.mode === 'online') {
+      if (roomStatus !== 'setup' || mySeat === null || mySeat !== setupSeat || confirmed[mySeat]) {
+        return
+      }
+    }
     set({
       layouts: { ...layouts, [setupSeat]: createRandomLayout(setupSeat) },
       setupSelected: null,
       setupErrors: [],
     })
-    playSound('move', get().settings.sound)
+    playSound('move', settings.sound)
   },
 
   randomizeAllAndStart: () => {
@@ -342,6 +394,17 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (!node || node.seat !== setupSeat) return
     // 单机模式下只允许调整玩家自己的阵型
     if (settings.mode === 'ai' && setupSeat !== HUMAN_SEAT) return
+    if (settings.mode === 'online') {
+      const online = get()
+      if (
+        online.roomStatus !== 'setup' ||
+        online.mySeat === null ||
+        online.mySeat !== setupSeat ||
+        online.confirmed[online.mySeat]
+      ) {
+        return
+      }
+    }
     const layout = layouts[setupSeat]
     if (!layout[nodeId]) return
     if (!setupSelected) {
@@ -365,7 +428,26 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   completeSetup: () => {
-    const { setupSeat, layouts, confirmed, settings, profiles, systemLogs, perspective } = get()
+    const current = get()
+    if (current.settings.mode === 'online') {
+      const { mySeat, roomStatus, confirmed, layouts } = current
+      if (roomStatus !== 'setup' || mySeat === null || confirmed[mySeat]) return
+      const onlineErrors = validateLayout(mySeat, layouts[mySeat])
+      if (onlineErrors.length) {
+        set({ setupErrors: onlineErrors })
+        get().showToast(onlineErrors[0].message)
+        return
+      }
+      sendNet({ type: 'layout', layout: layouts[mySeat] })
+      set({
+        confirmed: { ...confirmed, [mySeat]: true },
+        setupSelected: null,
+        setupErrors: [],
+      })
+      get().showToast('阵型已提交，等待其他玩家')
+      return
+    }
+    const { setupSeat, layouts, confirmed, settings, profiles, systemLogs, perspective } = current
     if (settings.mode === 'ai' && setupSeat !== HUMAN_SEAT) return
     const errors = validateLayout(setupSeat, layouts[setupSeat])
     if (errors.length) {
@@ -396,7 +478,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   cancelDispatch: () => {
-    const { stage, lastDispatchSeat, confirmed, settings, perspective, profiles, systemLogs } = get()
+    const current = get()
+    if (current.settings.mode === 'online') {
+      if (
+        current.roomStatus !== 'setup' ||
+        current.mySeat === null ||
+        !current.confirmed[current.mySeat]
+      ) {
+        return
+      }
+      sendNet({ type: 'cancel-layout' })
+      return
+    }
+    const { stage, lastDispatchSeat, confirmed, settings, perspective, profiles, systemLogs } = current
     if (stage !== 'setup' || lastDispatchSeat === null) return
     const seat = lastDispatchSeat
     set({
@@ -417,6 +511,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (stage !== 'play' || !game || replayIndex !== null || handoff || game.winner !== null) return
     // 电脑回合锁定玩家输入
     if (settings.mode === 'ai' && game.turn !== HUMAN_SEAT) return
+    if (settings.mode === 'online') {
+      const online = get()
+      if (online.roomStatus !== 'play' || online.mySeat === null || game.turn !== online.mySeat) {
+        return
+      }
+    }
 
     if (selected && legalTargets.includes(nodeId)) {
       get().performMove(nodeId)
@@ -443,6 +543,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const { game, selected, replayIndex, settings, profiles, timeline, systemLogs } = state
     if (!game || !selected || replayIndex !== null) return
     if (!state.legalTargets.includes(to)) return
+
+    // 联机模式只发送走子意图，由服务端权威校验并广播新局面
+    if (settings.mode === 'online') {
+      if (state.roomStatus !== 'play' || state.mySeat === null || game.turn !== state.mySeat) {
+        return
+      }
+      sendNet({ type: 'move', from: selected, to })
+      set({ selected: null, legalTargets: [] })
+      return
+    }
 
     const path = findMovePath(game, selected, to)
     const result = applyMove(game, { from: selected, to, path })
@@ -536,6 +646,21 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   passTurn: (reason) => {
     const state = get()
+    if (state.settings.mode === 'online') {
+      // 联机倒计时由服务端执行，客户端不重复触发超时
+      if (reason === 'timeout') return
+      if (
+        state.roomStatus !== 'play' ||
+        !state.game ||
+        state.mySeat === null ||
+        state.game.turn !== state.mySeat ||
+        state.game.winner !== null
+      ) {
+        return
+      }
+      sendNet({ type: 'pass' })
+      return
+    }
     const {
       stage,
       game,
@@ -634,6 +759,20 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   requestDraw: () => {
     const state = get()
+    if (state.settings.mode === 'online') {
+      if (
+        state.roomStatus !== 'play' ||
+        !state.game ||
+        state.mySeat === null ||
+        state.game.eliminated[state.mySeat] ||
+        state.game.winner !== null ||
+        state.drawRequester !== null
+      ) {
+        return
+      }
+      sendNet({ type: 'draw' })
+      return
+    }
     const { stage, game, replayIndex, handoff, modal, settings, profiles, timeline, systemLogs } =
       state
     if (
@@ -695,6 +834,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   surrender: () => {
     const state = get()
+    if (state.settings.mode === 'online') {
+      if (
+        state.roomStatus !== 'play' ||
+        !state.game ||
+        state.mySeat === null ||
+        state.game.turn !== state.mySeat ||
+        state.game.winner !== null
+      ) {
+        return
+      }
+      sendNet({ type: 'surrender' })
+      return
+    }
     const { stage, game, replayIndex, handoff, modal, settings, profiles, timeline, systemLogs } =
       state
     if (
@@ -848,8 +1000,58 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     saveSettings(next)
     const { game, stage, handoff, perspective } = current
     const modeChanged = next.mode !== current.settings.mode
+
+    // 离开联机模式时断开房间，并回到本地布阵
+    if (modeChanged && current.settings.mode === 'online' && next.mode !== 'online') {
+      leaveNetRoom()
+      const layouts = createRandomLayouts()
+      set({
+        settings: next,
+        stage: 'setup',
+        layouts,
+        confirmed: setupConfirmedFor(next),
+        setupSeat: HUMAN_SEAT,
+        setupSelected: null,
+        setupErrors: [],
+        lastDispatchSeat: null,
+        game: null,
+        timeline: [],
+        replayIndex: null,
+        replayOrigin: null,
+        selected: null,
+        legalTargets: [],
+        perspective: HUMAN_SEAT,
+        handoff: null,
+        strikes: emptyStrikes(),
+        turnStartedAt: Date.now(),
+        drawRequester: null,
+        modal: 'none',
+        effect: null,
+        autoPlay: false,
+        lastScores: null,
+        lastScoreNote: null,
+        onlineConn: 'idle',
+        onlineError: null,
+        roomId: null,
+        roomStatus: null,
+        roomSeats: emptyRoomSeats(),
+        mySeat: null,
+        hostSeat: null,
+        turnDeadline: null,
+        onlineVotes: emptyVotes(),
+        systemLogs: [...current.systemLogs, '已退出联机房间'],
+      })
+      return
+    }
+
+    // 切换到联机模式时打开联机大厅，不重置本地布阵
+    if (modeChanged && next.mode === 'online') {
+      set({ settings: next, modal: 'online', onlineError: null })
+      return
+    }
+
     const nextHandoff =
-      next.mode === 'ai' || next.visibility === 'open'
+      next.mode === 'ai' || next.mode === 'online' || next.visibility === 'open'
         ? null
         : stage === 'play' && game && game.winner === null && !handoff
           ? ({ seat: game.turn, kind: 'play' } as HandoffState)
@@ -863,7 +1065,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       stage === 'play' &&
       game &&
       next.visibility !== 'open' &&
-      next.mode !== 'ai'
+      next.mode !== 'ai' &&
+      next.mode !== 'online'
     ) {
       nextPerspective = game.turn
     }
@@ -915,6 +1118,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   saveLayoutToFile: (targetSeat) => {
     const state = get()
     const seat = targetSeat ?? (state.stage === 'setup' ? state.setupSeat : state.perspective)
+    if (state.settings.mode === 'online' && seat !== state.mySeat) {
+      get().showToast('联机模式下只能保存自己的阵型')
+      return
+    }
     const layout: Layout = {}
     if (state.replayOrigin === 'import' && state.timeline[0]) {
       // 调入的复盘没有原始布阵数据，从首帧快照还原该家的阵型
@@ -972,6 +1179,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (state.stage !== 'setup') {
       get().showToast('请在布阵阶段应用布局')
       return
+    }
+    if (state.settings.mode === 'online') {
+      if (
+        state.roomStatus !== 'setup' ||
+        state.mySeat === null ||
+        state.confirmed[state.mySeat]
+      ) {
+        get().showToast('阵型已提交，不能继续修改')
+        return
+      }
     }
     const saved = state.savedLayouts.find((item) => item.id === id)
     if (!saved) return
@@ -1037,6 +1254,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         get().showToast('请选择复盘文件（kind: replay）')
         return
       }
+      if (get().settings.mode === 'online') {
+        get().showToast('联机模式下不能调入复盘')
+        return
+      }
       // 复盘只记录已结束的历史对局，对局进行中不提供复盘入口
       if (get().stage === 'play') {
         get().showToast('对局进行中不能调入复盘')
@@ -1090,7 +1311,279 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   addComment: (index, text) => {
     set({ comments: { ...get().comments, [index]: text } })
   },
+
+  onlineCreate: (visibility) => {
+    const state = get()
+    const name = getOnlineName()
+    forgetRoom()
+    leaveNetRoom(false)
+    const settings = { ...state.settings, mode: 'online' as const, visibility }
+    saveSettings(settings)
+    set({
+      settings,
+      onlineConn: 'connecting',
+      onlineError: null,
+      modal: 'online',
+      roomId: null,
+      roomStatus: null,
+      roomSeats: emptyRoomSeats(),
+      mySeat: null,
+      hostSeat: null,
+      turnDeadline: null,
+      onlineVotes: emptyVotes(),
+      drawRequester: null,
+    })
+    sendNet({ type: 'create', name, visibility, token: getToken() })
+  },
+
+  onlineJoin: (roomId) => {
+    const id = roomId.trim().toUpperCase()
+    if (!id) return
+    const state = get()
+    const name = getOnlineName()
+    forgetRoom()
+    leaveNetRoom(false)
+    const settings = { ...state.settings, mode: 'online' as const }
+    saveSettings(settings)
+    set({
+      settings,
+      onlineConn: 'connecting',
+      onlineError: null,
+      modal: 'online',
+      roomId: null,
+      roomStatus: null,
+      roomSeats: emptyRoomSeats(),
+      mySeat: null,
+      hostSeat: null,
+      turnDeadline: null,
+      onlineVotes: emptyVotes(),
+      drawRequester: null,
+    })
+    sendNet({ type: 'join', roomId: id, name, token: getToken() })
+  },
+
+  onlineLeave: () => {
+    const state = get()
+    leaveNetRoom()
+    const settings = { ...state.settings, mode: 'hotseat' as const }
+    saveSettings(settings)
+    const layouts = createRandomLayouts()
+    set({
+      settings,
+      stage: 'setup',
+      layouts,
+      confirmed: emptyConfirmed(),
+      setupSeat: 0,
+      setupSelected: null,
+      setupErrors: [],
+      lastDispatchSeat: null,
+      game: null,
+      timeline: [],
+      replayIndex: null,
+      replayOrigin: null,
+      selected: null,
+      legalTargets: [],
+      perspective: 0,
+      handoff: null,
+      strikes: emptyStrikes(),
+      turnStartedAt: Date.now(),
+      drawRequester: null,
+      modal: 'none',
+      toast: null,
+      effect: null,
+      autoPlay: false,
+      lastScores: null,
+      lastScoreNote: null,
+      onlineConn: 'idle',
+      onlineError: null,
+      roomId: null,
+      roomStatus: null,
+      roomSeats: emptyRoomSeats(),
+      mySeat: null,
+      hostSeat: null,
+      turnDeadline: null,
+      onlineVotes: emptyVotes(),
+      systemLogs: [...state.systemLogs, '已退出联机房间'],
+    })
+  },
+
+  onlineRename: (name) => {
+    const trimmed = name.trim().slice(0, 8)
+    if (!trimmed) return
+    if (get().roomId === null) return
+    sendNet({ type: 'rename', name: trimmed })
+  },
+
+  onlineVote: (agree) => {
+    if (get().drawRequester === null) return
+    sendNet({ type: 'draw-vote', agree })
+  },
+
+  onlineRestart: () => {
+    const state = get()
+    if (state.mySeat === null || state.hostSeat !== state.mySeat) {
+      get().showToast('只有房主可以重新开局')
+      return
+    }
+    sendNet({ type: 'restart' })
+  },
+
+  applyNetSnapshot: (snapshot) => {
+    const state = get()
+    const you = snapshot.you
+    const profiles = state.profiles.map((profile) => {
+      const info = snapshot.seats[profile.seat]
+      return info && info.name !== profile.name ? { ...profile, name: info.name } : profile
+    })
+    rememberRoom(snapshot.roomId, seatName(profiles, you))
+
+    const base = {
+      settings: { ...state.settings, mode: 'online' as const, visibility: snapshot.visibility },
+      onlineConn: 'open' as NetStatus,
+      onlineError: null,
+      roomId: snapshot.roomId,
+      roomStatus: snapshot.status,
+      roomSeats: snapshot.seats,
+      mySeat: you,
+      hostSeat: snapshot.host,
+      turnDeadline: snapshot.deadline,
+      onlineVotes: snapshot.drawVotes,
+      strikes: snapshot.strikes,
+      drawRequester: snapshot.drawRequester,
+      perspective: state.mySeat === you ? state.perspective : you,
+      profiles,
+      systemLogs: snapshot.logs,
+    }
+
+    if (snapshot.status === 'setup') {
+      // 轮询快照里未提交的自家阵型为空，保留本地正在调整的阵型，避免被其他玩家提交时重置
+      const localMine = state.layouts[you]
+      const snapshotMine = snapshot.layouts[you] ?? {}
+      const mine =
+        Object.keys(snapshotMine).length > 0
+          ? snapshotMine
+          : state.roomStatus === 'setup' && Object.keys(localMine ?? {}).length > 0
+            ? localMine
+            : createRandomLayout(you)
+      const layouts = { ...snapshot.layouts, [you]: mine }
+      set({
+        ...base,
+        stage: 'setup',
+        layouts,
+        confirmed: snapshot.confirmed,
+        setupSeat: you,
+        setupSelected: null,
+        setupErrors: [],
+        lastDispatchSeat: null,
+        game: null,
+        timeline: [],
+        replayIndex: null,
+        replayOrigin: null,
+        handoff: null,
+        selected: null,
+        legalTargets: [],
+        effect: null,
+        autoPlay: false,
+        lastScores: null,
+        lastScoreNote: null,
+        modal:
+          state.modal === 'result' || state.modal === 'draw' ? 'none' : state.modal,
+      })
+      return
+    }
+
+    const incoming = snapshot.game
+    if (!incoming) return
+
+    let timeline = state.timeline
+    if (snapshot.timeline) {
+      timeline = snapshot.timeline
+    } else if (state.stage !== 'play' || timeline.length === 0) {
+      timeline = [cloneGame(incoming)]
+    } else {
+      const last = timeline[timeline.length - 1]
+      const eliminatedChanged = ([0, 1, 2, 3] as const).some(
+        (seat) => incoming.eliminated[seat] !== last.eliminated[seat],
+      )
+      const changed =
+        incoming.moveCount !== last.moveCount ||
+        incoming.turn !== last.turn ||
+        incoming.winner !== last.winner ||
+        eliminatedChanged
+      timeline = changed
+        ? [...timeline, cloneGame(incoming)]
+        : [...timeline.slice(0, -1), cloneGame(incoming)]
+    }
+
+    const previousRecordIndex = state.game?.record?.index ?? 0
+    let effect = state.effect
+    if (incoming.record && incoming.record.index !== previousRecordIndex) {
+      effect = {
+        id: (effectCounter += 1),
+        kind: effectForOutcome(incoming.record),
+        nodeId: incoming.record.to,
+      }
+      playSound(soundForOutcome(incoming.record), state.settings.sound)
+      if (effectTimer) window.clearTimeout(effectTimer)
+      const effectId = effect.id
+      effectTimer = window.setTimeout(() => {
+        if (get().effect?.id === effectId) set({ effect: null })
+      }, 900)
+    }
+
+    const finished = snapshot.status === 'end' || incoming.winner !== null
+    const modal: ModalKind = finished
+      ? 'result'
+      : snapshot.drawRequester !== null
+        ? 'draw'
+        : state.modal === 'draw' || state.modal === 'result'
+          ? 'none'
+          : state.modal
+
+    set({
+      ...base,
+      stage: finished ? 'end' : 'play',
+      game: incoming,
+      timeline,
+      replayIndex: null,
+      replayOrigin: null,
+      handoff: null,
+      selected: null,
+      legalTargets: [],
+      effect,
+      modal,
+      lastScores: snapshot.scores,
+      lastScoreNote: snapshot.scoreNote,
+    })
+
+    if (finished) {
+      window.setTimeout(
+        () => playSound(incoming.winner === 'draw' ? 'lose' : 'win', state.settings.sound),
+        360,
+      )
+    }
+  },
 }))
+
+setNetHandlers({
+  onSnapshot: (snapshot) => useJunqi.getState().applyNetSnapshot(snapshot),
+  onError: (message) => {
+    const state = useJunqi.getState()
+    useJunqi.setState({
+      onlineError: message,
+      ...(state.roomId === null && state.settings.mode === 'online' ? { modal: 'online' } : {}),
+    })
+    state.showToast(message)
+  },
+  onStatus: (status) => {
+    useJunqi.setState({ onlineConn: status })
+    if (status === 'closed' && useJunqi.getState().roomId) {
+      useJunqi.getState().showToast('联机连接已断开，正在尝试重连')
+    }
+  },
+})
+
+restoreSession(initialSettings.mode === 'online')
 
 export const visibleLayoutErrorNodes = (errors: SetupValidationError[]) =>
   layoutErrorsForNodes(errors)
