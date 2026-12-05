@@ -1,6 +1,12 @@
 import { create } from 'zustand'
 import { chooseAiMove, HUMAN_SEAT } from '../game/ai'
-import { applyMove, cloneGame, createGame } from '../game/engine'
+import {
+  advanceTurnFrom,
+  applyMove,
+  cloneGame,
+  createGame,
+  eliminateSeat,
+} from '../game/engine'
 import { computeScores } from '../game/levels'
 import { findMovePath, getLegalMoves } from '../game/moves'
 import { teamOf } from '../game/pieces'
@@ -48,6 +54,7 @@ export type ModalKind =
   | 'importLayout'
   | 'importReplay'
   | 'saveLayout'
+  | 'draw'
 export type ReplayOrigin = 'live' | 'import'
 export interface HandoffState {
   seat: Seat
@@ -77,6 +84,9 @@ interface JunqiStore {
   legalTargets: string[]
   perspective: Seat
   handoff: HandoffState | null
+  strikes: Record<Seat, number>
+  turnStartedAt: number
+  drawRequester: Seat | null
   modal: ModalKind
   toast: string | null
   comments: Record<number, string>
@@ -96,6 +106,11 @@ interface JunqiStore {
   selectBoardNode: (nodeId: string) => void
   performMove: (to: string) => void
   runAiTurn: () => void
+  passTurn: (reason: 'skip' | 'timeout') => void
+  requestDraw: () => void
+  acceptDraw: () => void
+  declineDraw: () => void
+  surrender: () => void
   dismissHandoff: () => void
   setPerspective: (seat: Seat) => void
   startReplay: () => void
@@ -119,8 +134,12 @@ interface JunqiStore {
 }
 
 const emptyConfirmed = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
+const emptyStrikes = (): Record<Seat, number> => ({ 0: 0, 1: 0, 2: 0, 3: 0 })
 const allConfirmed = (confirmed: Record<Seat, boolean>) =>
   confirmed[0] && confirmed[1] && confirmed[2] && confirmed[3]
+
+const playHandoffFor = (settings: Settings, seat: Seat): HandoffState | null =>
+  settings.mode === 'ai' || settings.visibility === 'open' ? null : { seat, kind: 'play' }
 
 // 单机模式下电脑执其余三家，已在开局时自动布阵并确认
 const setupConfirmedFor = (settings: Settings): Record<Seat, boolean> =>
@@ -151,10 +170,7 @@ const startPartial = (
     timeline: [cloneGame(game)],
     stage: 'play' as Stage,
     confirmed: { 0: true, 1: true, 2: true, 3: true } as Record<Seat, boolean>,
-    handoff:
-      settings.mode === 'ai' || settings.visibility === 'open'
-        ? null
-        : ({ seat: 0, kind: 'play' } as HandoffState),
+    handoff: playHandoffFor(settings, 0),
     perspective: 0 as Seat,
     lastDispatchSeat: null,
     replayIndex: null,
@@ -163,6 +179,9 @@ const startPartial = (
     legalTargets: [] as string[],
     setupSelected: null,
     setupErrors: [] as SetupValidationError[],
+    strikes: emptyStrikes(),
+    turnStartedAt: Date.now(),
+    drawRequester: null,
     modal: 'none' as ModalKind,
     lastScores: null,
     lastScoreNote: null,
@@ -174,6 +193,46 @@ const winnerLabel = (winner: 0 | 1 | 'draw', profiles: PlayerProfile[]) => {
   if (winner === 'draw') return '连续70步无吃子，判和棋'
   const names = winner === 0 ? [0, 2] : [1, 3]
   return `${seatName(profiles, names[0] as Seat)}、${seatName(profiles, names[1] as Seat)} 一方获胜`
+}
+
+// 对局结束后的公共状态：计分、战绩、结算弹窗与最终时间线
+const finishedState = (
+  next: GameState,
+  profiles: PlayerProfile[],
+  logs: string[],
+  nextTimeline: GameState[],
+) => {
+  const winner = next.winner
+  if (winner === null) return {}
+  const { scores, note } = computeScores(winner, next.moveCount)
+  const nextProfiles = profiles.map((profile) => {
+    const isWinnerTeam = winner !== 'draw' && teamOf(profile.seat) === winner
+    return {
+      ...profile,
+      score: profile.score + scores[profile.seat],
+      games: profile.games + 1,
+      wins: profile.wins + (isWinnerTeam ? 1 : 0),
+    }
+  })
+  saveProfiles(nextProfiles)
+  return {
+    game: next,
+    timeline: nextTimeline,
+    profiles: nextProfiles,
+    stage: 'end' as Stage,
+    selected: null,
+    legalTargets: [] as string[],
+    handoff: null,
+    effect: null,
+    modal: 'result' as ModalKind,
+    lastScores: scores,
+    lastScoreNote: note,
+    systemLogs: [
+      ...logs,
+      `${winner === 'draw' ? '本局和棋' : winnerLabel(winner, nextProfiles)}。${note}`,
+    ],
+    drawRequester: null,
+  }
 }
 
 const soundForOutcome = (record: MoveRecord | null): SoundKind => {
@@ -210,6 +269,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   legalTargets: [],
   perspective: 0,
   handoff: null,
+  strikes: emptyStrikes(),
+  turnStartedAt: Date.now(),
+  drawRequester: null,
   modal: 'none',
   toast: null,
   comments: {},
@@ -240,6 +302,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       legalTargets: [],
       perspective: 0,
       handoff: null,
+      strikes: emptyStrikes(),
+      turnStartedAt: Date.now(),
+      drawRequester: null,
       modal: 'none',
       comments: {},
       effect: null,
@@ -430,10 +495,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         selected: null,
         legalTargets: [],
         effect,
-        handoff:
-          settings.mode === 'ai' || settings.visibility === 'open'
-            ? null
-            : ({ seat: next.turn, kind: 'play' } as HandoffState),
+        handoff: playHandoffFor(settings, next.turn),
+        turnStartedAt: Date.now(),
         systemLogs: baseLogs,
       })
       playSound(soundForOutcome(next.record), settings.sound)
@@ -463,11 +526,216 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (!handoff) return
     set({
       handoff: null,
+      turnStartedAt: Date.now(),
       perspective: settings.autoRotate ? handoff.seat : perspective,
       effect: null,
       selected: null,
       legalTargets: [],
     })
+  },
+
+  passTurn: (reason) => {
+    const state = get()
+    const {
+      stage,
+      game,
+      replayIndex,
+      handoff,
+      modal,
+      settings,
+      profiles,
+      timeline,
+      systemLogs,
+      strikes,
+    } = state
+    if (
+      stage !== 'play' ||
+      !game ||
+      replayIndex !== null ||
+      handoff ||
+      modal !== 'none' ||
+      game.winner !== null
+    ) {
+      return
+    }
+    if (settings.mode === 'ai' && game.turn !== HUMAN_SEAT) return
+
+    const seat = game.turn
+    const count = (strikes[seat] ?? 0) + 1
+    const nextStrikes = { ...strikes, [seat]: count }
+    const name = seatName(profiles, seat)
+    const reasonLabel = reason === 'timeout' ? '超时' : '跳过'
+    const othersEliminatedSince = (next: GameState) =>
+      ([0, 1, 2, 3] as const)
+        .filter((item) => item !== seat && next.eliminated[item] && !game.eliminated[item])
+        .map((item) => `${seatName(profiles, item)} 出局`)
+
+    // 跳过与超时共用次数，累计达到 5 次判负
+    if (count >= 5) {
+      const next = eliminateSeat(game, seat)
+      const nextTimeline = [...timeline, cloneGame(next)]
+      const logs = [
+        ...systemLogs,
+        `${name} ${reasonLabel}累计达到 5 次，判负`,
+        ...othersEliminatedSince(next),
+      ]
+      if (next.winner !== null) {
+        set({ ...finishedState(next, profiles, logs, nextTimeline), strikes: nextStrikes })
+        playSound('lose', settings.sound)
+        return
+      }
+      set({
+        game: next,
+        timeline: nextTimeline,
+        strikes: nextStrikes,
+        handoff: playHandoffFor(settings, next.turn),
+        turnStartedAt: Date.now(),
+        selected: null,
+        legalTargets: [],
+        effect: null,
+        systemLogs: logs,
+      })
+      get().showToast(`${name} 跳过/超时累计 5 次，判负`)
+      playSound('lose', settings.sound)
+      return
+    }
+
+    const next = advanceTurnFrom(game, seat)
+    const changed =
+      next.winner !== null ||
+      ([0, 1, 2, 3] as const).some(
+        (item) => next.eliminated[item] && !game.eliminated[item],
+      )
+    const nextTimeline = changed ? [...timeline, cloneGame(next)] : timeline
+    const logs = [
+      ...systemLogs,
+      `${name} ${reason === 'timeout' ? '超时未行动' : '选择跳过'}（${count}/5）`,
+      ...othersEliminatedSince(next),
+    ]
+    if (next.winner !== null) {
+      set({ ...finishedState(next, profiles, logs, nextTimeline), strikes: nextStrikes })
+      playSound('lose', settings.sound)
+      return
+    }
+    set({
+      game: next,
+      timeline: nextTimeline,
+      strikes: nextStrikes,
+      handoff: playHandoffFor(settings, next.turn),
+      turnStartedAt: Date.now(),
+      selected: null,
+      legalTargets: [],
+      effect: null,
+      systemLogs: logs,
+    })
+    get().showToast(reason === 'timeout' ? '思考超时，本回合已跳过' : '已跳过本回合')
+    playSound('select', settings.sound)
+  },
+
+  requestDraw: () => {
+    const state = get()
+    const { stage, game, replayIndex, handoff, modal, settings, profiles, timeline, systemLogs } =
+      state
+    if (
+      stage !== 'play' ||
+      !game ||
+      replayIndex !== null ||
+      handoff ||
+      modal !== 'none' ||
+      game.winner !== null
+    ) {
+      return
+    }
+    if (settings.mode === 'ai' && game.turn !== HUMAN_SEAT) return
+
+    const seat = game.turn
+    const name = seatName(profiles, seat)
+    // 单机模式其余三家都是电脑，默认同意求和
+    if (settings.mode === 'ai') {
+      const next = cloneGame(game)
+      next.winner = 'draw'
+      const nextTimeline = [...timeline, cloneGame(next)]
+      const logs = [...systemLogs, `${name} 请求求和，其他三家电脑均同意`]
+      set(finishedState(next, profiles, logs, nextTimeline))
+      get().showToast('其他三家已同意，本局和棋')
+      playSound('lose', settings.sound)
+      return
+    }
+
+    set({
+      modal: 'draw',
+      drawRequester: seat,
+      systemLogs: [...systemLogs, `${name} 请求求和`],
+    })
+    playSound('select', settings.sound)
+  },
+
+  acceptDraw: () => {
+    const state = get()
+    if (state.drawRequester === null || !state.game || state.game.winner !== null) return
+    const next = cloneGame(state.game)
+    next.winner = 'draw'
+    const nextTimeline = [...state.timeline, cloneGame(next)]
+    const logs = [...state.systemLogs, '其他玩家均同意求和，本局和棋']
+    set(finishedState(next, state.profiles, logs, nextTimeline))
+    playSound('lose', state.settings.sound)
+  },
+
+  declineDraw: () => {
+    const state = get()
+    if (state.drawRequester === null) return
+    set({
+      modal: 'none',
+      drawRequester: null,
+      systemLogs: [...state.systemLogs, '求和请求被拒绝'],
+    })
+    get().showToast('求和请求被拒绝')
+    playSound('select', state.settings.sound)
+  },
+
+  surrender: () => {
+    const state = get()
+    const { stage, game, replayIndex, handoff, modal, settings, profiles, timeline, systemLogs } =
+      state
+    if (
+      stage !== 'play' ||
+      !game ||
+      replayIndex !== null ||
+      handoff ||
+      modal !== 'none' ||
+      game.winner !== null
+    ) {
+      return
+    }
+    if (settings.mode === 'ai' && game.turn !== HUMAN_SEAT) return
+
+    const seat = game.turn
+    const name = seatName(profiles, seat)
+    const next = eliminateSeat(game, seat)
+    const nextTimeline = [...timeline, cloneGame(next)]
+    const extraLogs = ([0, 1, 2, 3] as const)
+      .filter((item) => item !== seat && next.eliminated[item] && !game.eliminated[item])
+      .map((item) => `${seatName(profiles, item)} 出局`)
+    const logs = [...systemLogs, `${name} 投降，退出本局`, ...extraLogs]
+
+    if (next.winner !== null) {
+      set(finishedState(next, profiles, logs, nextTimeline))
+      playSound('lose', settings.sound)
+      return
+    }
+
+    set({
+      game: next,
+      timeline: nextTimeline,
+      handoff: playHandoffFor(settings, next.turn),
+      turnStartedAt: Date.now(),
+      selected: null,
+      legalTargets: [],
+      effect: null,
+      systemLogs: logs,
+    })
+    get().showToast(`${name} 已投降`)
+    playSound('lose', settings.sound)
   },
 
   setPerspective: (seat) => set({ perspective: seat }),

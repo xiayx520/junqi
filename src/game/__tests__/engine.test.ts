@@ -11,7 +11,13 @@ import {
   roadAdjacency,
   seatNodeIds,
 } from '../board'
-import { createGame, applyMove, resolveCombat } from '../engine'
+import {
+  advanceTurnFrom,
+  applyMove,
+  createGame,
+  eliminateSeat,
+  resolveCombat,
+} from '../engine'
 import { computeScores } from '../levels'
 import { findMovePath, getLegalMoves, hasAnyLegalMove } from '../moves'
 import { createRandomLayouts, validateLayout } from '../setup'
@@ -362,6 +368,49 @@ describe('战斗与胜负', () => {
     const result = applyMove(state, { from: 'h0-5-2', to: 'h0-5-1' })
     expect(result.state.turn).toBe(1)
     expect(hasAnyLegalMove(result.state, 1)).toBe(true)
+  })
+})
+
+describe('投降与判负', () => {
+  it('投降只撤走该家棋子，队友继续作战', () => {
+    const state = emptyState()
+    put(state, 'h0-5-2', 'companyCommander', 0)
+    put(state, 'h1-5-2', 'companyCommander', 1)
+    put(state, 'h2-5-2', 'companyCommander', 2)
+    put(state, 'h3-5-2', 'companyCommander', 3)
+
+    const next = eliminateSeat(state, 1)
+    expect(next.eliminated[1]).toBe(true)
+    expect(next.board['h1-5-2']).toBeNull()
+    expect(next.eliminated[3]).toBe(false)
+    expect(next.winner).toBeNull()
+    expect(next.turn).toBe(2)
+  })
+
+  it('同队两家都出局后，另一队获胜', () => {
+    const state = emptyState()
+    put(state, 'h0-5-2', 'companyCommander', 0)
+    put(state, 'h1-5-2', 'companyCommander', 1)
+    put(state, 'h2-5-2', 'companyCommander', 2)
+    put(state, 'h3-5-2', 'companyCommander', 3)
+
+    const first = eliminateSeat(state, 1)
+    const second = eliminateSeat(first, 3)
+    expect(second.eliminated[1]).toBe(true)
+    expect(second.eliminated[3]).toBe(true)
+    expect(second.winner).toBe(0)
+  })
+
+  it('跳过回合会跳过已出局与无棋可走的玩家', () => {
+    const state = emptyState()
+    put(state, 'h0-5-2', 'companyCommander', 0)
+    put(state, 'h3-5-2', 'companyCommander', 3)
+    state.eliminated[1] = true
+
+    const next = advanceTurnFrom(state, 0)
+    expect(next.eliminated[2]).toBe(true)
+    expect(next.turn).toBe(3)
+    expect(next.winner).toBeNull()
   })
 })
 

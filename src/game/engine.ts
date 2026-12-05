@@ -123,6 +123,26 @@ export const resolveCombat = (
 
 export const cloneGame = (state: GameState): GameState => structuredClone(state)
 
+// 投降或跳过/超时累计达 5 次：该家判负撤子，队友继续作战
+export const eliminateSeat = (state: GameState, seat: Seat): GameState => {
+  const next = cloneGame(state)
+  if (next.eliminated[seat]) return next
+  eliminatePlayer(next, seat)
+  if (next.winner === null) {
+    next.turn = seat
+    settleTurn(next)
+  }
+  return next
+}
+
+// 当前玩家跳过本回合：轮到下一家，并顺带处理无棋可走的玩家
+export const advanceTurnFrom = (state: GameState, seat: Seat): GameState => {
+  const next = cloneGame(state)
+  next.turn = seat
+  settleTurn(next)
+  return next
+}
+
 export const applyMove = (state: GameState, move: Move): ApplyResult => {
   const next: GameState = cloneGame(state)
   const board = next.board

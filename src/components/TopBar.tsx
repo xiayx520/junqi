@@ -1,4 +1,5 @@
 import { useJunqi } from '../store/gameStore'
+import { TurnClock } from './TurnClock'
 
 const visibilityLabel = { open: '全明', partner: '双明', dark: '四暗' } as const
 
@@ -36,6 +37,7 @@ export function TopBar() {
                 ? '单机对战'
                 : '本地四人'}
         </span>
+        <TurnClock />
       </div>
 
       <div className="topbar-actions">

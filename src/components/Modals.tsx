@@ -243,8 +243,10 @@ export function HelpModal() {
           </p>
           <h3>胜负</h3>
           <ul>
-            <li>夺下军旗，或轮到某家时无子可走，该家出局并撤走全部棋子。</li>
-            <li>一队两家都出局，另一队获胜。</li>
+            <li>每回合思考时间 30 秒，超时自动跳过并计入跳过/超时次数。</li>
+            <li>军旗被夺、无棋可走、投降，或跳过/超时累计 5 次，该家判负并撤走棋子；队友继续作战。</li>
+            <li>一队两家都出局，最后幸存的一队获胜。</li>
+            <li>任意玩家可请求求和，其余三家全部同意则本局和棋；单机模式电脑默认同意。</li>
             <li>四家合计连续 70 步没有吃子，判和棋。</li>
             <li>司令阵亡后，该方军旗位置对所有人亮明。</li>
           </ul>
@@ -341,6 +343,83 @@ export function LayoutsModal() {
           </div>
         ))}
       </div>
+    </ModalShell>
+  )
+}
+
+export function DrawModal() {
+  const state = useJunqi()
+  const requester = state.drawRequester
+  const [votes, setVotes] = useState<Record<Seat, boolean | null>>({
+    0: null,
+    1: null,
+    2: null,
+    3: null,
+  })
+
+  useEffect(() => {
+    setVotes({ 0: null, 1: null, 2: null, 3: null })
+  }, [requester])
+
+  if (requester === null || !state.game) return null
+
+  const seats = ([0, 1, 2, 3] as Seat[]).filter(
+    (seat) => seat !== requester && !state.game?.eliminated[seat],
+  )
+  const allDecided = seats.every((seat) => votes[seat] !== null)
+  const approveAll = seats.every((seat) => votes[seat] === true)
+  const requesterName = state.profiles.find((item) => item.seat === requester)?.name ?? '玩家'
+
+  return (
+    <ModalShell
+      title="求和请求"
+      subtitle={`${requesterName} 请求本局和棋，需要其余玩家同意`}
+      onClose={() => state.declineDraw()}
+    >
+      <div className="layout-list">
+        {seats.map((seat) => {
+          const profile = state.profiles.find((item) => item.seat === seat)
+          const vote = votes[seat]
+          return (
+            <div className="layout-row" key={seat}>
+              <div className="layout-info">
+                <b>{profile?.name ?? SEAT_NAMES[seat]}</b>
+                <span>{SEAT_NAMES[seat]}</span>
+              </div>
+              <div className="layout-actions">
+                <button
+                  type="button"
+                  className={`btn btn-mini ${vote === true ? 'btn-green' : 'btn-ghost'}`}
+                  onClick={() => setVotes((current) => ({ ...current, [seat]: true }))}
+                >
+                  同意
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-mini ${vote === false ? 'btn-orange' : 'btn-ghost'}`}
+                  onClick={() => setVotes((current) => ({ ...current, [seat]: false }))}
+                >
+                  拒绝
+                </button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      <div className="modal-actions">
+        <button
+          type="button"
+          className="btn btn-green"
+          disabled={!allDecided}
+          onClick={() => (approveAll ? state.acceptDraw() : state.declineDraw())}
+        >
+          提交结果
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => state.declineDraw()}>
+          取消
+        </button>
+      </div>
+      <p className="import-note">任意一家拒绝则求和失败；单机模式下电脑默认同意。</p>
     </ModalShell>
   )
 }
@@ -551,6 +630,7 @@ export function Modals() {
   if (modal === 'help') return <HelpModal />
   if (modal === 'layouts') return <LayoutsModal />
   if (modal === 'saveLayout') return <SaveLayoutModal />
+  if (modal === 'draw') return <DrawModal />
   if (modal === 'result') return <ResultModal />
   if (modal === 'importLayout') return <ImportModal mode="layout" />
   if (modal === 'importReplay') return <ImportModal mode="replay" />

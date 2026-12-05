@@ -15,7 +15,7 @@ import type {
 
 // 单机模式：玩家固定执下方，其余三方由电脑控制
 export const HUMAN_SEAT: Seat = 0
-export const AI_MOVE_DELAY_MS = 760
+export const AI_MOVE_DELAY_MS = 1500
 
 const SAMPLE_COUNT = 8
 

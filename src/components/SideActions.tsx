@@ -1,7 +1,14 @@
+import { useEffect, useState } from 'react'
+import { HUMAN_SEAT } from '../game/ai'
 import { useJunqi } from '../store/gameStore'
 
 export function SideActions() {
   const state = useJunqi()
+  const [confirmSurrender, setConfirmSurrender] = useState(false)
+
+  useEffect(() => {
+    setConfirmSurrender(false)
+  }, [state.game?.turn, state.stage])
 
   if (state.stage === 'setup') {
     // 完成调度后进入交接等待，四个调度功能隐藏，只保留取消调度
@@ -32,8 +39,33 @@ export function SideActions() {
     )
   }
 
-  // 对局进行中不提供复盘入口，结束后才显示
-  if (state.stage === 'play') return null
+  if (state.stage === 'play') {
+    if (state.handoff || state.replayIndex !== null || state.game?.winner != null) return null
+    if (state.settings.mode === 'ai' && state.game?.turn !== HUMAN_SEAT) return null
+    return (
+      <div className="side-actions play-actions">
+        <button type="button" className="btn btn-gold" onClick={() => state.passTurn('skip')}>
+          跳过
+        </button>
+        <button type="button" className="btn btn-green" onClick={() => state.requestDraw()}>
+          求和
+        </button>
+        <button
+          type="button"
+          className="btn btn-orange"
+          onClick={() => {
+            if (!confirmSurrender) {
+              setConfirmSurrender(true)
+              return
+            }
+            state.surrender()
+          }}
+        >
+          {confirmSurrender ? '确认投降' : '投降'}
+        </button>
+      </div>
+    )
+  }
 
   const canReplay = state.timeline.length > 1
   return (
