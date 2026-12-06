@@ -660,7 +660,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (stage !== 'play' || !game || replayIndex !== null || handoff) return
     if (settings.mode !== 'ai' || game.turn === HUMAN_SEAT || game.winner !== null) return
 
-    const move = chooseAiMove(game, game.turn, settings.visibility)
+    const move = chooseAiMove(game, game.turn, settings.visibility, {
+      difficulty: settings.aiDifficulty,
+      history: state.timeline,
+      timeBudgetMs: settings.aiTimeBudgetMs,
+    })
     if (!move) return
     const targets = getLegalMoves(game, move.from).map((item) => item.to)
     set({ selected: move.from, legalTargets: targets })

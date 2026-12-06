@@ -97,12 +97,16 @@ export type VisibilityMode = 'open' | 'partner' | 'dark'
 
 export type BattleMode = 'hotseat' | 'ai' | 'online'
 
+export type AiDifficulty = 'random' | 'heuristic' | 'search' | 'mcts'
+
 export interface Settings {
   mode: BattleMode
   visibility: VisibilityMode
   wordMode: 'two' | 'one'
   sound: boolean
   autoRotate: boolean
+  aiDifficulty: AiDifficulty
+  aiTimeBudgetMs: number
 }
 
 export interface PlayerProfile {

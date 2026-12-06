@@ -11,6 +11,8 @@ export const DEFAULT_SETTINGS: Settings = {
   wordMode: 'two',
   sound: true,
   autoRotate: true,
+  aiDifficulty: 'heuristic',
+  aiTimeBudgetMs: 800,
 }
 
 export const DEFAULT_PLAYERS: PlayerProfile[] = [

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { chooseAiMove } from '../ai'
+import { buildBelief, sampleBoardFromBelief } from '../aiBelief'
+import { homeNodeId, hqNodeIds, nodesById } from '../board'
 import { applyMove, createGame } from '../engine'
 import { getAllLegalMoves } from '../moves'
+import { PIECE_DEFS } from '../pieces'
 import { createRandomLayouts, mulberry32 } from '../setup'
 import type { GameState, Layout, PieceType, Seat } from '../types'
 
@@ -72,5 +75,89 @@ describe('单机 AI', () => {
       game = applyMove(game, move).state
     }
     expect(game.moveCount).toBeGreaterThan(0)
+  })
+
+  it('四种难度都能返回合法着法', () => {
+    const game = createGame(createRandomLayouts(mulberry32(7)))
+    const legal = getAllLegalMoves(game, game.turn)
+    expect(legal.length).toBeGreaterThan(0)
+    for (const difficulty of ['random', 'heuristic', 'search', 'mcts'] as const) {
+      const move = chooseAiMove(game, game.turn, 'dark', {
+        difficulty,
+        rng: mulberry32(100),
+        timeBudgetMs: 30,
+      })
+      expect(move).not.toBeNull()
+      expect(legal.some((item) => item.from === move?.from && item.to === move?.to)).toBe(true)
+    }
+  })
+
+  it('暗子信念：军旗只落在大本营，移动过的棋子不会是军旗或地雷', () => {
+    const hq = hqNodeIds.find((nodeId) => nodesById[nodeId].seat === 1)
+    expect(hq).toBeTruthy()
+    const normal = homeNodeId(1, 2, 0)
+    const moved = homeNodeId(1, 3, 0)
+    const game = stateWith([
+      [hq as string, 'flag', 1],
+      [normal, 'mine', 1],
+      [moved, 'bomb', 1],
+      [homeNodeId(0, 5, 2), 'platoonCommander', 0],
+    ])
+    const movedPiece = game.board[moved]
+    expect(movedPiece).not.toBeNull()
+    game.record = {
+      index: 1,
+      seat: 1,
+      from: moved,
+      to: normal,
+      pieceType: 'platoonCommander',
+      pieceId: movedPiece!.id,
+      capturedType: null,
+      capturedOwner: null,
+      outcome: 'move',
+    }
+
+    const belief = buildBelief(game, 0, 'dark', [])
+    const rng = mulberry32(5)
+    for (let i = 0; i < 40; i += 1) {
+      const board = sampleBoardFromBelief(game, belief, rng)
+      const flags = [hq as string, normal, moved].filter(
+        (nodeId) => board[nodeId]?.type === 'flag',
+      )
+      expect(flags.length).toBeLessThanOrEqual(1)
+      for (const nodeId of flags) expect(nodesById[nodeId].kind).toBe('hq')
+      expect(board[moved]?.type).not.toBe('flag')
+      expect(board[moved]?.type).not.toBe('mine')
+    }
+  })
+
+  it('根据战报推断：击败我方连长的暗子不可能是更小的棋种', () => {
+    const ourNode = homeNodeId(0, 4, 2)
+    const enemyNode = homeNodeId(1, 4, 2)
+    const game = stateWith([
+      [ourNode, 'companyCommander', 0],
+      [enemyNode, 'commander', 1],
+    ])
+    const ourPiece = game.board[ourNode]
+    game.record = {
+      index: 3,
+      seat: 0,
+      from: ourNode,
+      to: enemyNode,
+      pieceType: 'companyCommander',
+      pieceId: ourPiece!.id,
+      capturedType: null,
+      capturedOwner: null,
+      outcome: 'defenderWins',
+    }
+
+    const belief = buildBelief(game, 0, 'dark', [])
+    const rng = mulberry32(11)
+    for (let i = 0; i < 30; i += 1) {
+      const board = sampleBoardFromBelief(game, belief, rng)
+      const type = board[enemyNode]?.type as PieceType
+      const beatsCompany = type === 'mine' || PIECE_DEFS[type].rank > 3
+      expect(beatsCompany).toBe(true)
+    }
   })
 })

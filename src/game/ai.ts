@@ -1,9 +1,11 @@
-import { nodesById } from './board'
-import { resolveCombat } from './engine'
-import { getAllLegalMoves } from './moves'
-import { PIECE_DEFS, teamOf } from './pieces'
-import { canSeePiece } from './view'
+import { nodesById } from './board.ts'
+import { findMovePath, getAllLegalMoves } from './moves.ts'
+import { teamOf } from './pieces.ts'
+import { resolveCombat } from './engine.ts'
+import { buildBelief, sampleBoardFromBelief, type BeliefModel } from './aiBelief.ts'
+import { chooseMcts } from './aiSearch.ts'
 import type {
+  AiDifficulty,
   Board,
   GameState,
   Move,
@@ -11,13 +13,24 @@ import type {
   PieceType,
   Seat,
   VisibilityMode,
-} from './types'
+} from './types.ts'
 
 // 单机模式：玩家固定执下方，其余三方由电脑控制
 export const HUMAN_SEAT: Seat = 0
 export const AI_MOVE_DELAY_MS = 1500
 
 const SAMPLE_COUNT = 8
+const SHALLOW_SAMPLE_COUNT = 6
+const SHALLOW_TOP_MOVES = 10
+const SHALLOW_REPLIES = 12
+
+export interface AiMoveOptions {
+  difficulty?: AiDifficulty
+  rng?: () => number
+  // 历史局面用于战报推断；默认只使用当前局面
+  history?: GameState[]
+  timeBudgetMs?: number
+}
 
 const PIECE_VALUE: Record<PieceType, number> = {
   flag: 0,
@@ -36,80 +49,17 @@ const PIECE_VALUE: Record<PieceType, number> = {
 
 type Rng = () => number
 
-const shuffle = <T,>(items: T[], rng: Rng): T[] => {
-  const result = [...items]
-  for (let i = result.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(rng() * (i + 1))
-    ;[result[i], result[j]] = [result[j], result[i]]
-  }
-  return result
-}
+const teamOfSeat = (game: GameState, seat: Seat) => game.teams?.[seat] ?? teamOf(seat)
 
-// 找出 AI 在当前明暗模式下看不见的棋子，按所属座位分组
-const collectHidden = (
-  game: GameState,
-  viewer: Seat,
-  visibility: VisibilityMode,
-): Map<Seat, string[]> => {
-  const hidden = new Map<Seat, string[]>()
-  for (const [nodeId, piece] of Object.entries(game.board)) {
-    if (!piece) continue
-    if (canSeePiece(piece, viewer, visibility, game.revealedFlags)) continue
-    const list = hidden.get(piece.owner) ?? []
-    list.push(nodeId)
-    hidden.set(piece.owner, list)
-  }
-  return hidden
-}
+const opponentsOf = (game: GameState, seat: Seat): Seat[] =>
+  ([0, 1, 2, 3] as Seat[]).filter(
+    (item) => !game.eliminated[item] && teamOfSeat(game, item) !== teamOfSeat(game, seat),
+  )
 
-// 用公开的棋子总数减去已确认的棋子，得到暗子的候选棋种池
-const buildPool = (game: GameState, seat: Seat, hidden: Set<string>): PieceType[] => {
-  const known: Record<string, number> = {}
-  for (const [nodeId, piece] of Object.entries(game.board)) {
-    if (!piece || piece.owner !== seat || hidden.has(nodeId)) continue
-    known[piece.type] = (known[piece.type] ?? 0) + 1
-  }
-  const pool: PieceType[] = []
-  for (const type of Object.keys(PIECE_DEFS) as PieceType[]) {
-    const remaining = PIECE_DEFS[type].count - (known[type] ?? 0)
-    for (let i = 0; i < remaining; i += 1) pool.push(type)
-  }
-  return pool
-}
-
-// 随机补全一个“可能的真实局面”，AI 只在这个局面里推演，不读取暗子真实棋种
-const sampleBoard = (
-  game: GameState,
-  hidden: Map<Seat, string[]>,
-  rng: Rng,
-): Board => {
-  const board: Board = { ...game.board }
-  for (const [seat, nodeIds] of hidden) {
-    const nodeSet = new Set(nodeIds)
-    const pool = shuffle(buildPool(game, seat, nodeSet), rng)
-    // 军旗不可移动，只可能在大本营；暗棋抽样时把它约束到隐藏的大本营，
-    // 避免把前沿任意一枚暗子误判成军旗而盲目进攻
-    const flagIndex = pool.indexOf('flag')
-    let flagNode: string | null = null
-    if (flagIndex >= 0) {
-      pool.splice(flagIndex, 1)
-      const hq = nodeIds.filter((nodeId) => nodesById[nodeId]?.kind === 'hq')
-      const candidates = hq.length ? hq : nodeIds
-      flagNode = candidates[Math.floor(rng() * candidates.length)] ?? null
-      if (flagNode) {
-        board[flagNode] = { ...(game.board[flagNode] as Piece), type: 'flag' }
-      }
-    }
-    const rest = flagNode ? nodeIds.filter((nodeId) => nodeId !== flagNode) : nodeIds
-    rest.forEach((nodeId, index) => {
-      const piece = game.board[nodeId] as Piece
-      const sampled =
-        pool[index] ?? pool[Math.floor(rng() * Math.max(pool.length, 1))] ?? 'engineer'
-      board[nodeId] = { ...piece, type: sampled }
-    })
-  }
-  return board
-}
+const teammatesOf = (game: GameState, seat: Seat): Seat[] =>
+  ([0, 1, 2, 3] as Seat[]).filter(
+    (item) => item !== seat && !game.eliminated[item] && teamOfSeat(game, item) === teamOfSeat(game, seat),
+  )
 
 interface Simulation {
   board: Board
@@ -161,33 +111,90 @@ const evaluateBoard = (board: Board, seat: Seat, flagCaptured: boolean): number 
   return score
 }
 
-/**
- * 为指定座位选择一步棋。
- *
- * 暗棋不会被直接读取：对不可见棋子按公开剩余棋种随机抽样，
- * 在多个可能局面中分别推演候选着法，再取平均分最高的着法。
- */
-export const chooseAiMove = (
+interface TeammateIntent {
+  target: string
+  attackerValue: number
+  path: string[]
+}
+
+interface CoordinationInfo {
+  intents: TeammateIntent[]
+  // 正在威胁队友的敌子位置
+  threats: Set<string>
+}
+
+// 队友意图共享：在信念抽样局面上推断队友的最佳吃子目标与路线，以及威胁队友的敌子
+const buildCoordination = (
   game: GameState,
   seat: Seat,
-  visibility: VisibilityMode,
-  rng: Rng = Math.random,
-): Move | null => {
-  if (game.winner !== null) return null
-  const moves = getAllLegalMoves(game, seat)
-  if (moves.length === 0) return null
+  board: Board,
+): CoordinationInfo => {
+  const state: GameState = { ...game, board }
+  const intents: TeammateIntent[] = []
+  const threats = new Set<string>()
 
-  const hidden = collectHidden(game, seat, visibility)
-  const sampleCount = hidden.size > 0 ? SAMPLE_COUNT : 1
-  const samples: Board[] = []
-  for (let i = 0; i < sampleCount; i += 1) {
-    samples.push(sampleBoard(game, hidden, rng))
+  for (const teammate of teammatesOf(game, seat)) {
+    const moves = getAllLegalMoves(state, teammate)
+    let best: { move: Move; value: number } | null = null
+    for (const move of moves) {
+      const defender = board[move.to]
+      if (!defender || teamOfSeat(game, defender.owner) === teamOfSeat(game, seat)) continue
+      const value = PIECE_VALUE[defender.type]
+      if (!best || value > best.value) best = { move, value }
+    }
+    if (!best) continue
+    const attacker = board[best.move.from] as Piece
+    intents.push({
+      target: best.move.to,
+      attackerValue: PIECE_VALUE[attacker.type],
+      path: findMovePath(state, best.move.from, best.move.to) ?? [],
+    })
   }
 
-  let bestScore = -Infinity
-  let bestMoves: Move[] = []
+  for (const enemy of opponentsOf(game, seat)) {
+    for (const move of getAllLegalMoves(state, enemy)) {
+      const defender = board[move.to]
+      if (!defender || teamOfSeat(game, defender.owner) !== teamOfSeat(game, seat)) continue
+      // 只关心正在威胁队友的敌子，自己受到的威胁交给常规评估
+      if (defender.owner === seat) continue
+      if (PIECE_VALUE[defender.type] >= 9) threats.add(move.from)
+    }
+  }
 
-  for (const move of moves) {
+  return { intents, threats }
+}
+
+// 队友协同评分：抢队友目标、挡住队友路线扣分；吃掉威胁队友的敌子加分
+const coordinationAdjust = (
+  move: Move,
+  board: Board,
+  info: CoordinationInfo,
+): number => {
+  const attacker = board[move.from]
+  if (!attacker) return 0
+  const attackerValue = PIECE_VALUE[attacker.type]
+  let score = 0
+  for (const intent of info.intents) {
+    if (move.to === intent.target) {
+      // 队友也能吃掉同一目标时，用更便宜的棋子抢攻更划算
+      score += attackerValue < intent.attackerValue ? 2 : -6
+    } else if (intent.path.includes(move.to)) {
+      score -= 8
+    }
+  }
+  if (info.threats.has(move.to)) score += 5
+  return score
+}
+
+const heuristicScores = (
+  game: GameState,
+  seat: Seat,
+  moves: Move[],
+  samples: Board[],
+  rng: Rng,
+  coordination: CoordinationInfo,
+): number[] =>
+  moves.map((move) => {
     let total = 0
     for (const sample of samples) {
       const simulation = simulateMove(sample, move)
@@ -206,16 +213,121 @@ export const chooseAiMove = (
     }
     if (nodesById[move.to]?.kind === 'camp') score += 3
     if (nodesById[move.to]?.kind === 'center') score += 0.6
+    score += coordinationAdjust(move, samples[0] ?? game.board, coordination)
     // 近似着法之间保留少量随机性，避免每局完全相同的走法
     score += rng() * 0.8
+    return score
+  })
 
-    if (score > bestScore) {
-      bestScore = score
+const chooseBest = (moves: Move[], scores: number[], rng: Rng): Move => {
+  let best = -Infinity
+  let bestMoves: Move[] = []
+  moves.forEach((move, index) => {
+    const score = scores[index]
+    if (score > best) {
+      best = score
       bestMoves = [move]
-    } else if (Math.abs(score - bestScore) < 1e-9) {
+    } else if (Math.abs(score - best) < 1e-9) {
       bestMoves.push(move)
     }
+  })
+  return bestMoves[Math.floor(rng() * bestMoves.length)] ?? moves[0]
+}
+
+// 浅层搜索：对启发式排名靠前的着法，额外推演对手一步最佳应手
+const chooseShallow = (
+  game: GameState,
+  seat: Seat,
+  moves: Move[],
+  samples: Board[],
+  rng: Rng,
+  coordination: CoordinationInfo,
+): Move => {
+  const base = heuristicScores(game, seat, moves, samples, rng, coordination)
+  const ranked = moves
+    .map((move, index) => ({ move, index, score: base[index] }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, SHALLOW_TOP_MOVES)
+  const enemies = opponentsOf(game, seat)
+  const searchSamples = samples.slice(0, 3)
+
+  let bestMove = ranked[0]?.move ?? moves[0]
+  let bestScore = -Infinity
+  for (const candidate of ranked) {
+    const { move } = candidate
+    let worst = Infinity
+    let flagWin = false
+    for (const sample of searchSamples) {
+      const after = simulateMove(sample, move)
+      if (after.flagCaptured) {
+        flagWin = true
+        break
+      }
+      let value = evaluateBoard(after.board, seat, false)
+      const replyState: GameState = { ...game, board: after.board }
+      for (const enemy of enemies) {
+        const replies = getAllLegalMoves(replyState, enemy)
+        const limit = Math.min(replies.length, SHALLOW_REPLIES)
+        for (let i = 0; i < limit; i += 1) {
+          const reply = replies[Math.floor(rng() * replies.length)]
+          const simulation = simulateMove(after.board, reply)
+          value = Math.min(value, evaluateBoard(simulation.board, seat, simulation.flagCaptured))
+        }
+      }
+      worst = Math.min(worst, value)
+    }
+    const score = flagWin ? 1_000_000 : candidate.score * 0.35 + (worst === Infinity ? 0 : worst) * 0.65
+    if (score > bestScore) {
+      bestScore = score
+      bestMove = move
+    }
+  }
+  return bestMove
+}
+
+/**
+ * 为指定座位选择一步棋。
+ *
+ * 暗棋不会被直接读取：先根据可见局面与历史战报构建信念（记牌、军旗 / 地雷 / 炸弹约束），
+ * 再从信念中抽样多个可能局面，按难度分别使用随机、启发式、浅层搜索或 MCTS 决策。
+ */
+export const chooseAiMove = (
+  game: GameState,
+  seat: Seat,
+  visibility: VisibilityMode,
+  rngOrOptions: Rng | AiMoveOptions = Math.random,
+): Move | null => {
+  if (game.winner !== null) return null
+  const moves = getAllLegalMoves(game, seat)
+  if (moves.length === 0) return null
+
+  const options: AiMoveOptions =
+    typeof rngOrOptions === 'function' ? { rng: rngOrOptions } : rngOrOptions
+  const rng = options.rng ?? Math.random
+  const difficulty: AiDifficulty = options.difficulty ?? 'heuristic'
+
+  if (difficulty === 'random') {
+    return moves[Math.floor(rng() * moves.length)] ?? moves[0]
   }
 
-  return bestMoves[Math.floor(rng() * bestMoves.length)] ?? moves[0]
+  const belief: BeliefModel = buildBelief(game, seat, visibility, options.history ?? [])
+  if (difficulty === 'mcts') {
+    return chooseMcts(game, seat, belief, rng, options.timeBudgetMs ?? 800)
+  }
+
+  const sampleCount = difficulty === 'search' ? SHALLOW_SAMPLE_COUNT : SAMPLE_COUNT
+  const samples: Board[] = []
+  for (let i = 0; i < sampleCount; i += 1) {
+    samples.push(sampleBoardFromBelief(game, belief, rng))
+  }
+  const coordination = buildCoordination(game, seat, samples[0] ?? game.board)
+
+  if (difficulty === 'search') {
+    return chooseShallow(game, seat, moves, samples, rng, coordination)
+  }
+  return chooseBest(
+    moves,
+    heuristicScores(game, seat, moves, samples, rng, coordination),
+    rng,
+  )
 }

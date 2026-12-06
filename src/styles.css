@@ -2254,6 +2254,14 @@
   gap: 8px;
 }
 
+.option-row.four {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.ai-budget {
+  margin-top: 10px;
+}
+
 .option-card {
   display: flex;
   flex-direction: column;

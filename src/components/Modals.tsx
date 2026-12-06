@@ -119,6 +119,71 @@ export function SettingsModal() {
         </div>
       </section>
 
+      {state.settings.mode === 'ai' && (
+        <section className="settings-section">
+          <h3>电脑难度</h3>
+          <div className="option-row four">
+            {(
+              [
+                {
+                  value: 'random' as const,
+                  title: '随机',
+                  desc: '随机选择一个合法走法，适合轻松对局。',
+                },
+                {
+                  value: 'heuristic' as const,
+                  title: '启发式',
+                  desc: '评估子力、行营与站位，结合暗子信念和队友协同。',
+                },
+                {
+                  value: 'search' as const,
+                  title: '浅层搜索',
+                  desc: '在启发式基础上额外推演对手一步最佳应手。',
+                },
+                {
+                  value: 'mcts' as const,
+                  title: '深度搜索',
+                  desc: '确定化 MCTS（UCT），在时间预算内反复推演。',
+                },
+              ]
+            ).map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`option-card ${
+                  state.settings.aiDifficulty === option.value ? 'active' : ''
+                }`}
+                onClick={() => state.setSettings({ aiDifficulty: option.value })}
+              >
+                <b>{option.title}</b>
+                <span>{option.desc}</span>
+              </button>
+            ))}
+          </div>
+          {state.settings.aiDifficulty === 'mcts' && (
+            <div className="segmented ai-budget">
+              {[
+                { value: 300, label: '快速' },
+                { value: 800, label: '标准' },
+                { value: 1600, label: '深思' },
+              ].map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={state.settings.aiTimeBudgetMs === option.value ? 'active' : ''}
+                  onClick={() => state.setSettings({ aiTimeBudgetMs: option.value })}
+                >
+                  {option.label} {option.value}ms
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="import-note">
+            电脑只使用自己可见的信息与公开战报决策，不会读取暗子真实棋种；深度搜索会按时间预算占用少量思考时间。
+          </p>
+        </section>
+      )}
+
       <section className="settings-section">
         <h3>明暗模式</h3>
         <div className="option-row">
