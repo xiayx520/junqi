@@ -3660,11 +3660,23 @@
 }
 
 .scene.mobile .quick-chat-panel {
-  left: auto;
-  right: 0;
-  bottom: 38px;
-  width: min(320px, calc(100vw - 32px));
+  position: fixed;
+  left: 50%;
+  right: auto;
+  top: auto;
+  bottom: calc(env(safe-area-inset-bottom) + 70px);
+  transform: translateX(-50%);
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100dvh - 180px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   z-index: 280;
+}
+
+.scene.mobile .quick-chat-head,
+.scene.mobile .quick-emoji-row {
+  flex: none;
 }
 
 .scene.mobile .quick-emoji-row button {
@@ -3673,7 +3685,10 @@
 }
 
 .scene.mobile .quick-phrase-list {
-  max-height: 46dvh;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
 }
 
 .scene.mobile .quick-phrase-list button {
