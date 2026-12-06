@@ -61,8 +61,8 @@ const pieceNodeWeight = (type: PieceType, nodeId: string): number => {
 
 /**
  * 规则化 AI 阵型：
- * 军旗固定大本营，优先用相邻地雷封口；
- * 炸弹放在中后场或铁路附近，避免第一排；
+ * 军旗固定大本营，另一个大本营只放地雷或排长；
+ * 军旗附近优先用地雷封口，炸弹放在中后场或铁路附近；
  * 工兵靠铁路，司令 / 军长放中后场，低阶棋子承担前场。
  */
 export const createAiLayout = (seat: Seat, rng: Rng = Math.random): Layout => {
@@ -71,6 +71,15 @@ export const createAiLayout = (seat: Seat, rng: Rng = Math.random): Layout => {
   const hqs = hqNodeIds.filter((nodeId) => nodesById[nodeId].seat === seat)
   const flagNode = pickWeighted(hqs, () => 1, rng)
   layout[flagNode] = 'flag'
+
+  // 另一个大本营只允许放地雷或排长
+  const otherHq = hqs.find((nodeId) => nodeId !== flagNode)
+  const otherHqIsMine = Boolean(otherHq) && rng() < 0.5
+  let mineCount = 0
+  if (otherHq) {
+    layout[otherHq] = otherHqIsMine ? 'mine' : 'platoonCommander'
+    if (otherHqIsMine) mineCount += 1
+  }
 
   // 优先把地雷放在军旗相邻路口，再用剩余地雷封住后两排
   const flagNeighbors = roadAdjacency[flagNode] ?? []
@@ -81,7 +90,6 @@ export const createAiLayout = (seat: Seat, rng: Rng = Math.random): Layout => {
     mineCandidates.filter((nodeId) => flagNeighbors.includes(nodeId)),
     rng,
   )
-  let mineCount = 0
   for (const nodeId of nearFlag) {
     if (mineCount >= 2) break
     layout[nodeId] = 'mine'
@@ -97,10 +105,10 @@ export const createAiLayout = (seat: Seat, rng: Rng = Math.random): Layout => {
     mineCount += 1
   }
 
-  // 炸弹优先铁路和中后场，避免第一排
+  // 炸弹优先铁路和中后场，避免第一排，也不进入大本营
   for (let index = 0; index < PIECE_DEFS.bomb.count; index += 1) {
     const candidates = seatNodes.filter(
-      (nodeId) => !layout[nodeId] && nodesById[nodeId].r <= 4,
+      (nodeId) => !layout[nodeId] && nodesById[nodeId].r <= 4 && nodesById[nodeId].kind !== 'hq',
     )
     if (candidates.length === 0) break
     const nodeId = pickWeighted(
@@ -110,7 +118,6 @@ export const createAiLayout = (seat: Seat, rng: Rng = Math.random): Layout => {
         let weight = 1
         if (railNodeIds.has(id)) weight += 4
         if (node.r >= 2 && node.r <= 3) weight += 2
-        if (node.r <= 1) weight -= 0.5
         return weight
       },
       rng,
@@ -119,14 +126,31 @@ export const createAiLayout = (seat: Seat, rng: Rng = Math.random): Layout => {
   }
 
   const pieces = remainingPieces()
+  if (otherHq && !otherHqIsMine) {
+    const platoonIndex = pieces.indexOf('platoonCommander')
+    if (platoonIndex >= 0) pieces.splice(platoonIndex, 1)
+  }
   for (const type of pieces) {
-    const candidates = seatNodes.filter((nodeId) => !layout[nodeId])
+    const candidates = seatNodes.filter(
+      (nodeId) => !layout[nodeId] && nodesById[nodeId].kind !== 'hq',
+    )
     if (candidates.length === 0) break
     const nodeId = pickWeighted(candidates, (id) => pieceNodeWeight(type, id), rng)
     layout[nodeId] = type
   }
   return layout
 }
+
+// 保留玩家座位阵型，只替换三家电脑座位
+export const replaceAiSeats = (
+  layouts: Record<Seat, Layout>,
+  rng: Rng = Math.random,
+): Record<Seat, Layout> => ({
+  ...layouts,
+  1: createAiLayout(1, rng),
+  2: createAiLayout(2, rng),
+  3: createAiLayout(3, rng),
+})
 
 // 单机模式：玩家座位保持随机，电脑三家使用规则化阵型
 export const createAiGameLayouts = (rng: Rng = Math.random): Record<Seat, Layout> => ({

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { createAiGameLayouts, createAiLayout } from '../aiLayout'
-import { nodesById, roadAdjacency } from '../board'
-import { mulberry32, validateLayout } from '../setup'
+import { createAiGameLayouts, createAiLayout, replaceAiSeats } from '../aiLayout'
+import { hqNodeIds, nodesById, roadAdjacency } from '../board'
+import { createRandomLayouts, mulberry32, validateLayout } from '../setup'
 import type { Seat } from '../types'
 
 const findPieceNode = (layout: Record<string, string>, type: string): string | undefined =>
@@ -33,6 +33,16 @@ describe('规则化 AI 布阵', () => {
       const commanderNode = findPieceNode(layout, 'commander')
       expect(commanderNode).toBeTruthy()
       if (commanderNode) expect(nodesById[commanderNode].kind).not.toBe('hq')
+
+      // 两个大本营：一个是军旗，另一个只能是地雷或排长
+      const hqTypes = hqNodeIds
+        .filter((nodeId) => nodesById[nodeId].seat === seat)
+        .map((nodeId) => layout[nodeId])
+      expect(hqTypes).toHaveLength(2)
+      expect(hqTypes.filter((type) => type === 'flag')).toHaveLength(1)
+      const otherHqType = hqTypes.find((type) => type !== 'flag')
+      expect(['mine', 'platoonCommander']).toContain(otherHqType)
+      expect(hqTypes).not.toContain('bomb')
     }
   })
 
@@ -40,6 +50,22 @@ describe('规则化 AI 布阵', () => {
     const layouts = createAiGameLayouts(mulberry32(99))
     for (const seat of [0, 1, 2, 3] as Seat[]) {
       expect(validateLayout(seat, layouts[seat])).toEqual([])
+    }
+  })
+
+  it('切换 AI 模式时保留玩家阵型，只替换电脑三家', () => {
+    const layouts = createRandomLayouts(mulberry32(31))
+    const next = replaceAiSeats(layouts, mulberry32(32))
+    expect(next[0]).toEqual(layouts[0])
+    for (const seat of [1, 2, 3] as Seat[]) {
+      expect(validateLayout(seat, next[seat])).toEqual([])
+      const hqTypes = hqNodeIds
+        .filter((nodeId) => nodesById[nodeId].seat === seat)
+        .map((nodeId) => next[seat][nodeId])
+      expect(hqTypes.filter((type) => type === 'flag')).toHaveLength(1)
+      expect(['mine', 'platoonCommander']).toContain(
+        hqTypes.find((type) => type !== 'flag'),
+      )
     }
   })
 })

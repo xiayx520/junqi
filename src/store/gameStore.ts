@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { HUMAN_SEAT } from '../game/ai'
 import { chooseAiMoveAsync } from '../game/aiClient'
-import { createAiGameLayouts } from '../game/aiLayout'
+import { createAiGameLayouts, replaceAiSeats } from '../game/aiLayout'
 import {
   advanceTurnFrom,
   applyMove,
@@ -222,9 +222,10 @@ let effectCounter = 0
 let toastTimer: number | undefined
 let effectTimer: number | undefined
 
-const initialLayouts = createRandomLayouts()
 const initialProfiles = loadProfiles()
 const initialSettings = loadSettings()
+const initialLayouts =
+  initialSettings.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
 
 const startPartial = (
   layouts: Record<Seat, Layout>,
@@ -1147,7 +1148,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     // 离开联机模式时断开房间，并回到本地布阵
     if (modeChanged && current.settings.mode === 'online' && next.mode !== 'online') {
       leaveNetRoom()
-      const layouts = createRandomLayouts()
+      const layouts = next.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
       set({
         settings: next,
         stage: 'setup',
@@ -1233,6 +1234,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             setupSeat: HUMAN_SEAT,
             setupSelected: null,
             setupErrors: [] as SetupValidationError[],
+            ...(next.mode === 'ai' ? { layouts: replaceAiSeats(current.layouts) } : {}),
           }
         : {}
 
