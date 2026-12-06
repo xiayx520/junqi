@@ -50,7 +50,9 @@ const gatherRecords = (game: GameState, history: GameState[]): MoveRecord[] => {
     if (state.record) byIndex.set(state.record.index, state.record)
   }
   if (game.record) byIndex.set(game.record.index, game.record)
-  return [...byIndex.values()].sort((a, b) => a.index - b.index)
+  const records: MoveRecord[] = []
+  byIndex.forEach((record) => records.push(record))
+  return records.sort((a, b) => a.index - b.index)
 }
 
 const emptyCounts = (): TypeCounts => {
@@ -92,7 +94,7 @@ export const buildBelief = (
   }
 
   const seats = new Map<Seat, HiddenSeatBelief>()
-  for (const [owner, nodeIds] of hidden) {
+  hidden.forEach((nodeIds, owner) => {
     const nodeSet = new Set(nodeIds)
     const counts = emptyCounts()
     for (const [nodeId, piece] of Object.entries(game.board)) {
@@ -158,7 +160,7 @@ export const buildBelief = (
       (allowed.get(nodeId) ?? []).includes('flag'),
     )
     seats.set(owner, { nodes: nodeIds, counts, allowed, flagNodes: finalFlagNodes })
-  }
+  })
 
   return { hidden, seats }
 }
@@ -182,9 +184,9 @@ export const sampleBoardFromBelief = (
   rng: () => number,
 ): Board => {
   const board: Board = { ...game.board }
-  for (const [owner, nodeIds] of belief.hidden) {
+  belief.hidden.forEach((nodeIds, owner) => {
     const seatBelief = belief.seats.get(owner)
-    if (!seatBelief) continue
+    if (!seatBelief) return
     const remaining: TypeCounts = { ...seatBelief.counts }
     const pending = [...nodeIds]
 
@@ -214,6 +216,6 @@ export const sampleBoardFromBelief = (
       const piece = game.board[nodeId] as Piece
       board[nodeId] = { ...piece, type }
     }
-  }
+  })
   return board
 }

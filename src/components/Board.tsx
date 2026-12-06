@@ -468,7 +468,7 @@ export function Board() {
           )
         })}
 
-      {[...legalTargets].map((nodeId) => {
+      {Array.from(legalTargets).map((nodeId) => {
         const p = positions[nodeId]
         const occupied = Boolean(displayBoard[nodeId])
         const vertical = occupied && isVerticalNode(nodeId)

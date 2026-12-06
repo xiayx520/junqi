@@ -1,5 +1,5 @@
-import { nodesById } from './board'
-import { PIECE_DEFS, SEAT_NAMES, partnerOf, teamOf } from './pieces'
+import { nodesById } from './board.ts'
+import { PIECE_DEFS, SEAT_NAMES, partnerOf, teamOf } from './pieces.ts'
 import type { MoveRecord, Piece, Seat, Team, VisibilityMode } from './types'
 
 export interface VisibilityContext {

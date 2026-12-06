@@ -181,7 +181,9 @@ export const getLegalMoves = (state: GameState, from: string): Move[] => {  cons
     else normalRailMoves(state, from, piece, result)
   }
 
-  return [...result].map((to) => ({ from, to }))
+  const moves: Move[] = []
+  result.forEach((to) => moves.push({ from, to }))
+  return moves
 }
 
 export const getAllLegalMoves = (state: GameState, seat: Seat): Move[] => {
