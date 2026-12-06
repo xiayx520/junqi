@@ -15,12 +15,14 @@ import {
   markConnected,
   markReconnected,
   markSpectatorConnected,
+  normalizeRestoredRoom,
   removeSpectator,
   renameSeat,
   requestRoomDraw,
   requestSwap,
   respondSwap,
   restartRoom,
+  resumeRoomAfterRestore,
   rotateRoomTokens,
   rotateSeatToken,
   roomMove,
@@ -174,6 +176,33 @@ describe('联机房间状态机', () => {
         roomMove(room, TOKENS[room.game!.turn], '__bad__', otherMoves[0].to),
       ).toBe('只能移动自己的棋子')
     }
+  })
+
+  it('服务重启后重建时间线并重置运行时状态', () => {
+    const room = createReadyRoom()
+    const move = getAllLegalMoves(room.game!, 0)[0]
+    expect(roomMove(room, TOKENS[0], move.from, move.to)).toBeNull()
+    room.deadline = Date.now() + 1000
+    room.drawRequester = 0
+    room.seats[0]!.connected = true
+
+    const restored = JSON.parse(JSON.stringify(room)) as typeof room
+    restored.timeline = []
+    expect(normalizeRestoredRoom(restored)).toBe(true)
+    expect(restored.seats[0]?.connected).toBe(false)
+    expect(restored.deadline).toBeNull()
+    expect(restored.drawRequester).toBeNull()
+    expect(restored.timeline).toHaveLength(1)
+    expect(restored.timeline[0]?.moveCount).toBe(restored.game?.moveCount)
+    expect(restored.logs.some((line) => line.includes('服务已重启'))).toBe(true)
+  })
+
+  it('服务重启后首个玩家进入才恢复回合计时', () => {
+    const room = createReadyRoom()
+    room.deadline = null
+    resumeRoomAfterRestore(room)
+    expect(room.deadline).toBeGreaterThan(Date.now())
+    expect((room.deadline ?? 0) - Date.now()).toBeGreaterThan(DISCONNECT_TURN_MS - 1000)
   })
 
   it('跳过累计 5 次判负，队友继续', () => {

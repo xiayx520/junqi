@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# 联机房间与积分 SQLite 数据
+server/data/
+
 # Trae HTML share packages
 .trae-html-share-packages
 

@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
+import { resolve } from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import { RULES_VERSION, type ClientMessage, type ErrorMessage } from '../src/net/protocol.ts'
 import {
@@ -7,12 +8,15 @@ import {
   cancelLayout,
   createRoom,
   ensureHost,
+  exportRatings,
+  importRatings,
   joinRoom,
   joinSpectator,
   leaveRoom,
   markConnected,
   markReconnected,
   markSpectatorConnected,
+  normalizeRestoredRoom,
   recordSecurityEvent,
   removeSpectator,
   renameSeat,
@@ -20,6 +24,7 @@ import {
   requestSwap,
   respondSwap,
   restartRoom,
+  resumeRoomAfterRestore,
   rotateRoomTokens,
   rotateSeatToken,
   roomMove,
@@ -37,10 +42,13 @@ import {
   voteRoomDraw,
   type JunqiRoom,
 } from './room.ts'
+import { PERSIST_SCHEMA_VERSION, Persistence, type PersistedState } from './persist.ts'
 import { SlidingWindowLimiter } from './rateLimit.ts'
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const ROOM_CLEANUP_MS = 60_000
+// 服务重启后给房间更长的恢复时间，避免玩家还没打开页面就被清理
+const RESTORED_ROOM_GRACE_MS = 10 * 60_000
 // 掉线玩家开启 AI 代管后，稍微停顿再代走，避免瞬间连续行动
 const TAKEOVER_DELAY_MS = 1200
 
@@ -55,10 +63,31 @@ const turnTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const takeoverTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const takeoverKeys = new Map<string, string>()
 const cleanupTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const restoredCleanupTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const connectionState = new WeakMap<WebSocket, ConnState>()
 const actionLimiter = new SlidingWindowLimiter(12, 1000)
 const rateLoggedAt = new Map<string, number>()
 let wss: WebSocketServer | null = null
+let persistence: Persistence | null = null
+let stateRestored = false
+let shutdownHooked = false
+
+const getPersistence = (): Persistence => {
+  if (!persistence) {
+    persistence = new Persistence(resolve(process.cwd(), 'server', 'data'))
+  }
+  return persistence
+}
+
+const buildPersistedState = (): PersistedState => ({
+  schemaVersion: PERSIST_SCHEMA_VERSION,
+  rulesVersion: RULES_VERSION,
+  rooms: Array.from(rooms.values()),
+  ratings: exportRatings(),
+})
+
+const persistSoon = () => getPersistence().scheduleSave(buildPersistedState)
+const persistNow = () => getPersistence().saveNow(buildPersistedState)
 
 const sanitizeName = (name: unknown, fallback: string): string => {
   const text = typeof name === 'string' ? name.trim().slice(0, 8) : ''
@@ -118,6 +147,19 @@ const scheduleTurnTimer = (room: JunqiRoom) => {  const existing = turnTimers.ge
   turnTimers.set(room.id, timer)
 }
 
+const deleteRoom = (roomId: string) => {
+  if (!rooms.has(roomId)) return
+  rooms.delete(roomId)
+  const timerStores = [turnTimers, takeoverTimers, cleanupTimers, restoredCleanupTimers]
+  timerStores.forEach((store) => {
+    const timer = store.get(roomId)
+    if (timer) clearTimeout(timer)
+    store.delete(roomId)
+  })
+  takeoverKeys.delete(roomId)
+  persistNow()
+}
+
 const scheduleRoomCleanup = (room: JunqiRoom) => {
   const existing = cleanupTimers.get(room.id)
   if (existing) clearTimeout(existing)
@@ -126,17 +168,52 @@ const scheduleRoomCleanup = (room: JunqiRoom) => {
   const timer = setTimeout(() => {
     cleanupTimers.delete(room.id)
     if (roomSockets(room.id).length > 0) return
-    rooms.delete(room.id)
-    const turnTimer = turnTimers.get(room.id)
-    if (turnTimer) clearTimeout(turnTimer)
-    turnTimers.delete(room.id)
-    const takeoverTimer = takeoverTimers.get(room.id)
-    if (takeoverTimer) clearTimeout(takeoverTimer)
-    takeoverTimers.delete(room.id)
-    takeoverKeys.delete(room.id)
+    deleteRoom(room.id)
   }, ROOM_CLEANUP_MS)
   timer.unref?.()
   cleanupTimers.set(room.id, timer)
+}
+
+const scheduleRestoredCleanup = (room: JunqiRoom) => {
+  const existing = restoredCleanupTimers.get(room.id)
+  if (existing) clearTimeout(existing)
+  const timer = setTimeout(() => {
+    restoredCleanupTimers.delete(room.id)
+    if (roomSockets(room.id).length > 0) return
+    deleteRoom(room.id)
+  }, RESTORED_ROOM_GRACE_MS)
+  timer.unref?.()
+  restoredCleanupTimers.set(room.id, timer)
+}
+
+const cancelRestoredCleanup = (roomId: string) => {
+  const timer = restoredCleanupTimers.get(roomId)
+  if (timer) clearTimeout(timer)
+  restoredCleanupTimers.delete(roomId)
+}
+
+const restorePersistedState = () => {
+  if (stateRestored) return
+  stateRestored = true
+  const loaded = getPersistence().load()
+  if (!loaded) return
+  if (loaded.schemaVersion !== PERSIST_SCHEMA_VERSION) return
+  importRatings(loaded.ratings)
+  if (loaded.rulesVersion !== RULES_VERSION) {
+    console.warn('[junqi] 联机规则版本已变化，旧房间不再恢复，联机积分已保留')
+    // 清理掉不再兼容的旧房间，只保留积分
+    persistNow()
+    return
+  }
+  let restored = 0
+  loaded.rooms.forEach((room) => {
+    if (rooms.has(room.id)) return
+    if (!normalizeRestoredRoom(room)) return
+    rooms.set(room.id, room)
+    scheduleRestoredCleanup(room)
+    restored += 1
+  })
+  if (restored > 0) console.log(`[junqi] 已恢复 ${restored} 个联机房间`)
 }
 
 const scheduleTakeoverTimer = (room: JunqiRoom) => {
@@ -175,6 +252,8 @@ const applyPendingTokenRotation = (room: JunqiRoom) => {
   }
   const rotation = rotateRoomTokens(room, activeTokens)
   room.pendingTokenRotation = false
+  // 新令牌必须在下发快照前落盘，避免重启后客户端持有一份服务端不认识的令牌
+  persistNow()
   for (const client of roomSockets(room.id)) {
     const state = connectionState.get(client)
     if (!state) continue
@@ -199,6 +278,9 @@ export const broadcast = (room: JunqiRoom) => {
   scheduleTurnTimer(room)
   scheduleTakeoverTimer(room)
   scheduleRoomCleanup(room)
+  persistSoon()
+  // 结算会立即改变积分，必须同步落盘
+  if (room.status === 'end') persistNow()
 }
 
 const currentRoom = (state: ConnState): JunqiRoom | null =>
@@ -253,6 +335,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       rooms.set(roomId, room)
       state.roomId = roomId
       state.token = room.seats[0]?.token ?? ''
+      persistNow()
       broadcast(room)
       return
     }
@@ -303,6 +386,10 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         } else {
           state.token = token
         }
+        cancelRestoredCleanup(roomId)
+        resumeRoomAfterRestore(room)
+        // 新令牌 / 新座位必须在下发快照前落盘
+        persistNow()
       }
       broadcast(room)
       return
@@ -315,6 +402,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         if (state.spectating) removeSpectator(room, state.token)
         else leaveRoom(room, state.token)
         broadcast(room)
+        persistNow()
       }
       state.spectating = false
       return
@@ -426,6 +514,7 @@ const handleConnection = (ws: WebSocket) => {
 }
 
 export const attachJunqiServer = (httpServer: HttpServer | Http2SecureServer) => {
+  restorePersistedState()
   if (!wss) {
     wss = new WebSocketServer({ noServer: true })
     wss.on('connection', handleConnection)
@@ -433,6 +522,12 @@ export const attachJunqiServer = (httpServer: HttpServer | Http2SecureServer) =>
   const server = httpServer as unknown as HttpServer & { __junqiWsAttached?: boolean }
   if (server.__junqiWsAttached) return
   server.__junqiWsAttached = true
+  // Vite 重启开发服务器时先刷盘，再让新进程 / 新模块从 SQLite 恢复
+  server.on('close', () => persistence?.flush())
+  if (!shutdownHooked) {
+    shutdownHooked = true
+    process.once('exit', () => persistence?.flush())
+  }
   server.on('upgrade', (request, socket, head) => {
     let pathname = ''
     try {

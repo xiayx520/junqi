@@ -37,8 +37,25 @@ export interface SeatSlot {
   score: number
 }
 
-// 按座位令牌跨房间累计联机积分；服务重启后清空
+// 按座位令牌跨房间累计联机积分；持久化时由 exportRatings / importRatings 读写
 const playerRatings = new Map<string, number>()
+
+export const exportRatings = (): Record<string, number> => {
+  const result: Record<string, number> = {}
+  playerRatings.forEach((score, token) => {
+    result[token] = score
+  })
+  return result
+}
+
+export const importRatings = (ratings: Record<string, number>) => {
+  playerRatings.clear()
+  Object.entries(ratings).forEach(([token, score]) => {
+    if (!token || token === '__proto__' || token === 'constructor' || token === 'prototype') return
+    if (typeof score !== 'number' || !Number.isFinite(score)) return
+    playerRatings.set(token, Math.trunc(score))
+  })
+}
 
 export interface SpectatorSlot {
   token: string
@@ -696,47 +713,158 @@ export const cancelLayout = (room: JunqiRoom, token: string): string | null => {
   return null
 }
 
-export const verifyRoomReplay = (room: JunqiRoom): string | null => {
+type RoomReplay = { replay: GameState; timeline: GameState[] }
+
+const replayRoomActions = (room: JunqiRoom): RoomReplay | { error: string } => {
   const game = room.game
-  if (!game) return null
-  if (!room.matchLayouts) return '缺少初始布阵，无法回放'
+  if (!game) return { error: '对局不存在' }
+  if (!room.matchLayouts) return { error: '缺少初始布阵，无法回放' }
   let replay = createGame(room.matchLayouts, game.teams)
   if (room.duel) {
     for (const seat of SEATS) {
       if (!room.seats[seat]) replay.eliminated[seat] = true
     }
   }
+  const timeline: GameState[] = []
   try {
     for (const action of room.actionLog) {
       if (action.kind === 'move') {
-        if (replay.winner !== null) return '终局后仍存在走子记录'
+        if (replay.winner !== null) return { error: '终局后仍存在走子记录' }
         const path = findMovePath(replay, action.from, action.to)
         replay = applyMove(replay, { from: action.from, to: action.to, path }).state
       } else if (action.kind === 'pass') {
         replay = advanceTurnFrom(replay, action.seat)
       } else if (action.kind === 'eliminate') {
         replay = eliminateSeat(replay, action.seat)
+      } else {
+        // escape 为人工结束，不参与规则回放
+        continue
       }
-      // escape 为人工结束，不参与规则回放
+      timeline.push(cloneGame(replay))
     }
   } catch {
-    return '操作序列无法重放'
+    return { error: '操作序列无法重放' }
   }
+  return { replay, timeline }
+}
+
+const compareReplayBoard = (replay: GameState, game: GameState): string | null => {
   if (replay.moveCount > game.moveCount) return '步数超出记录范围'
-  for (const nodeId of new Set([...Object.keys(replay.board), ...Object.keys(game.board)])) {
+  for (const nodeId of Object.keys({ ...replay.board, ...game.board })) {
     const a = replay.board[nodeId]
     const b = game.board[nodeId]
     if (Boolean(a) !== Boolean(b)) return '棋盘棋子数量不一致'
     if (!a || !b) continue
     if (a.owner !== b.owner || a.type !== b.type) return '棋盘棋子状态不一致'
   }
+  return null
+}
+
+export const verifyRoomReplay = (room: JunqiRoom): string | null => {
+  const game = room.game
+  if (!game) return null
+  const result = replayRoomActions(room)
+  if ('error' in result) return result.error
+  const boardError = compareReplayBoard(result.replay, game)
+  if (boardError) return boardError
   if (!room.manualFinish) {
     for (const seat of SEATS) {
-      if (replay.eliminated[seat] !== game.eliminated[seat]) return '出局状态不一致'
+      if (result.replay.eliminated[seat] !== game.eliminated[seat]) return '出局状态不一致'
     }
-    if (replay.winner !== game.winner) return '胜负判定不一致'
+    if (result.replay.winner !== game.winner) return '胜负判定不一致'
   }
   return null
+}
+
+// 从初始布阵与操作序列重建复盘时间线，避免把整张大时间线写入数据库
+export const rebuildTimeline = (room: JunqiRoom): string | null => {
+  const game = room.game
+  if (!game) {
+    room.timeline = []
+    return null
+  }
+  const result = replayRoomActions(room)
+  if ('error' in result) {
+    room.timeline = [cloneGame(game)]
+    return result.error
+  }
+  const boardError = compareReplayBoard(result.replay, game)
+  if (boardError) {
+    room.timeline = [cloneGame(game)]
+    return boardError
+  }
+  if (!room.manualFinish) {
+    for (const seat of SEATS) {
+      if (result.replay.eliminated[seat] !== game.eliminated[seat]) {
+        room.timeline = [cloneGame(game)]
+        return '出局状态不一致'
+      }
+    }
+    // 和棋由终局状态直接写入，无法从操作序列推导
+    if (result.replay.winner !== game.winner && game.winner !== 'draw') {
+      room.timeline = [cloneGame(game)]
+      return '胜负判定不一致'
+    }
+  }
+  const timeline = result.timeline
+  const last = timeline[timeline.length - 1]
+  // 和棋、逃跑等人工终局补上最终局面
+  if (!last || last.winner !== game.winner) timeline.push(cloneGame(game))
+  room.timeline = timeline
+  return null
+}
+
+// 服务重启后恢复房间：所有连接都已断开，等待玩家重新加入
+export const normalizeRestoredRoom = (room: JunqiRoom): boolean => {
+  if (!room || typeof room.id !== 'string' || !Array.isArray(room.seats)) return false
+  if (room.seats.length !== 4) return false
+  if (room.status !== 'setup' && room.status !== 'play' && room.status !== 'end') return false
+  if (room.status === 'play' && !room.game) return false
+
+  let occupied = 0
+  for (const seat of SEATS) {
+    const slot = room.seats[seat]
+    if (!slot) continue
+    if (typeof slot.token !== 'string' || typeof slot.name !== 'string') return false
+    slot.connected = false
+    const rating = playerRatings.get(slot.token)
+    slot.score = rating ?? (Number.isFinite(slot.score) ? slot.score : 0)
+    occupied += 1
+  }
+  if (occupied === 0) return false
+  if (!room.hostToken || seatOfToken(room, room.hostToken) === null) {
+    const first = room.seats.find((slot) => slot !== null)
+    room.hostToken = first?.token ?? ''
+  }
+
+  room.spectators = []
+  room.pendingTokenRotation = false
+  room.deadline = null
+  room.drawRequester = null
+  room.drawVotes = emptyVotes()
+  room.drawDeadline = null
+  room.turnRemainingMs = null
+  room.replaying = emptyReplaying()
+  room.restartVotes = emptyRestartVotes()
+  room.takeover = emptyTakeover()
+  room.swapRequest = null
+  if (!Array.isArray(room.actionLog)) room.actionLog = []
+  if (!Array.isArray(room.chat)) room.chat = []
+  if (!Array.isArray(room.logs)) room.logs = []
+  if (!Array.isArray(room.timeline)) room.timeline = []
+
+  const replayError = rebuildTimeline(room)
+  pushLog(room, '服务已重启，房间已恢复，请重新连接')
+  if (replayError) pushLog(room, `【恢复】复盘时间线重建失败：${replayError}`)
+  return true
+}
+
+// 恢复后的第一个玩家进入房间时再启动回合计时，避免停服期间被判超时
+export const resumeRoomAfterRestore = (room: JunqiRoom) => {
+  if (room.status !== 'play' || !room.game || room.game.winner !== null) return
+  if (room.deadline !== null || room.drawRequester !== null) return
+  room.deadline = Date.now() + DISCONNECT_TURN_MS
+  pushLog(room, '服务重启后玩家已重新进入，本回合等待行动玩家重连（60 秒）')
 }
 
 const finishRoom = (room: JunqiRoom) => {
