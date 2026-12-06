@@ -5,6 +5,7 @@ import { ChatPanel } from './components/ChatPanel'
 import { HandoffOverlay } from './components/HandoffOverlay'
 import { Modals } from './components/Modals'
 import { PlayerCard } from './components/PlayerCard'
+import { QuickChat } from './components/QuickChat'
 import { ScoreBanner } from './components/ScoreBanner'
 import { SetupBar } from './components/SetupBar'
 import { SideActions } from './components/SideActions'
@@ -56,6 +57,7 @@ export default function App() {
           <SideActions />
           <StepPanel />
           <ChatPanel />
+          <QuickChat />
           <SetupBar />
           <HandoffOverlay />
           <AiController />
