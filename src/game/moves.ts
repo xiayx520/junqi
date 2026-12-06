@@ -4,7 +4,7 @@ import {
   railIncidence,
   railTransition,
   roadAdjacency,
-} from './board'
+} from './board.ts'
 import type { GameState, Move, Piece, Seat } from './types'
 
 // 阵营以对局 teams 为准：双人对战中对位两家会从默认队友改为敌人

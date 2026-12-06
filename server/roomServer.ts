@@ -1,7 +1,7 @@
 import type { Server as HttpServer } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
 import { WebSocket, WebSocketServer } from 'ws'
-import { RULES_VERSION, type ClientMessage, type ErrorMessage } from '../src/net/protocol'
+import { RULES_VERSION, type ClientMessage, type ErrorMessage } from '../src/net/protocol.ts'
 import {
   buildSnapshot,
   cancelLayout,
@@ -23,7 +23,7 @@ import {
   timeoutRoom,
   voteRoomDraw,
   type JunqiRoom,
-} from './room'
+} from './room.ts'
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const ROOM_CLEANUP_MS = 5 * 60_000

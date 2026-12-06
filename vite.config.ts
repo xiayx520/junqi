@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import type { Server as HttpServer } from 'node:http'
 import { defineConfig, type Plugin } from 'vite'
-import { attachJunqiServer } from './server/roomServer'
+import { attachJunqiServer } from './server/roomServer.ts'
 
 const TUNNEL_SUFFIXES = ['.cpolar.top', '.cpolar.cn']
 

@@ -1,5 +1,5 @@
-import { ALL_PIECES, PIECE_DEFS } from './pieces'
-import { homeNodeId, hqNodeIds, nodesById, nonCampNodeIds } from './board'
+import { ALL_PIECES, PIECE_DEFS } from './pieces.ts'
+import { homeNodeId, hqNodeIds, nodesById, nonCampNodeIds } from './board.ts'
 import type { Layout, PieceType, Seat, SetupValidationError } from './types'
 
 export type Rng = () => number

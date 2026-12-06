@@ -1,4 +1,4 @@
-import { teamOf } from './pieces'
+import { teamOf } from './pieces.ts'
 import type { PlayerProfile, Seat, Team } from './types'
 
 export const LEVELS: Array<{ min: number; name: string }> = [

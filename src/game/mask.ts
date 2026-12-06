@@ -1,4 +1,4 @@
-import { partnerOf } from './pieces'
+import { partnerOf } from './pieces.ts'
 import type { GameState, Layout, PieceType, Seat, VisibilityMode } from './types'
 
 // 暗子使用一个合法的占位棋种，客户端 face-up 判定为 false 时不会渲染其文字；

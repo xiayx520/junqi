@@ -4,14 +4,14 @@ import {
   cloneGame,
   createGame,
   eliminateSeat,
-} from '../src/game/engine'
-import { findMovePath, getLegalMoves } from '../src/game/moves'
-import { maskGameFor, maskLayoutFor } from '../src/game/mask'
-import { SEAT_NAMES, teamOf } from '../src/game/pieces'
-import { fromRelativeLayout, toRelativeLayout, validateLayout } from '../src/game/setup'
-import { computeScores } from '../src/game/levels'
+} from '../src/game/engine.ts'
+import { findMovePath, getLegalMoves } from '../src/game/moves.ts'
+import { maskGameFor, maskLayoutFor } from '../src/game/mask.ts'
+import { SEAT_NAMES, teamOf } from '../src/game/pieces.ts'
+import { fromRelativeLayout, toRelativeLayout, validateLayout } from '../src/game/setup.ts'
+import { computeScores } from '../src/game/levels.ts'
 import type { GameState, Layout, Seat, Team, VisibilityMode } from '../src/game/types'
-import { RULES_VERSION, type RoomStatus, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol'
+import { RULES_VERSION, type RoomStatus, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol.ts'
 
 export const TURN_MS = 30_000
 const MAX_LOGS = 200

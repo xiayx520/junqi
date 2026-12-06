@@ -1,6 +1,6 @@
-import { boardFromLayouts, nodesById } from './board'
-import { partnerOf, teamOf } from './pieces'
-import { hasAnyLegalMove } from './moves'
+import { boardFromLayouts, nodesById } from './board.ts'
+import { partnerOf, teamOf } from './pieces.ts'
+import { hasAnyLegalMove } from './moves.ts'
 import type {
   Board,
   CombatOutcome,
