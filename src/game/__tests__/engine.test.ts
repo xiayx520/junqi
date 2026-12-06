@@ -360,10 +360,10 @@ describe('战斗与胜负', () => {
     expect(computeScores('draw', 80).scores).toEqual({ 0: 0, 1: 0, 2: 0, 3: 0 })
   })
 
-  it('双人对战 30 步以内结束胜方不得分，30 步起正常计分', () => {
+  it('双人对战 30 步以内结束胜方不得分，30 步起按 +1 / -1 计分', () => {
     const teams = { 0: 0, 1: 0, 2: 1, 3: 0 } as const
-    expect(computeScores(0, 29, teams, [0, 2]).scores).toEqual({ 0: 0, 1: 0, 2: -2, 3: 0 })
-    expect(computeScores(0, 30, teams, [0, 2]).scores).toEqual({ 0: 2, 1: 0, 2: -2, 3: 0 })
+    expect(computeScores(0, 29, teams, [0, 2]).scores).toEqual({ 0: 0, 1: 0, 2: -1, 3: 0 })
+    expect(computeScores(0, 30, teams, [0, 2]).scores).toEqual({ 0: 1, 1: 0, 2: -1, 3: 0 })
   })
 
   it('高分玩家对手中有低分玩家时，胜方不增加积分', () => {

@@ -1,38 +1,13 @@
 import { getAllLegalMoves } from './moves.ts'
 import { resolveCombat, teamOfSeat } from './engine.ts'
-import type { GameState, Move, PieceType, Seat, Team } from './types.ts'
+import { materialEval, quickMoveScore } from './aiEval.ts'
+import type { GameState, Move, Seat, Team } from './types.ts'
 import type { BeliefModel } from './aiBelief.ts'
 import { sampleBoardFromBelief } from './aiBelief.ts'
 
 type Rng = () => number
 
-const PIECE_VALUE: Record<PieceType, number> = {
-  flag: 0,
-  commander: 90,
-  armyCommander: 70,
-  divisionCommander: 50,
-  brigadeCommander: 38,
-  regimentCommander: 28,
-  battalionCommander: 20,
-  companyCommander: 14,
-  platoonCommander: 9,
-  engineer: 10,
-  mine: 22,
-  bomb: 35,
-}
-
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
-
-const materialScore = (state: GameState, seat: Seat): number => {
-  const team = teamOfSeat(state, seat)
-  let score = 0
-  for (const piece of Object.values(state.board)) {
-    if (!piece) continue
-    const sign = teamOfSeat(state, piece.owner) === team ? 1 : -1
-    score += sign * PIECE_VALUE[piece.type]
-  }
-  return score
-}
 
 const nextAliveTurn = (turn: Seat, eliminated: Record<Seat, boolean>): Seat => {
   for (let step = 1; step <= 4; step += 1) {
@@ -122,41 +97,61 @@ const applyFast = (state: GameState, move: Move): GameState => {
     next.revealedFlags = flags
   }
 
+  if (next.winner === null && next.noCaptureMoves >= 70) next.winner = 'draw'
   next.turn = nextAliveTurn(state.turn, next.eliminated)
   return next
 }
 
-// 随机走子到限定深度；终局按队伍胜负，未终局按队伍子力评估
+// 推演策略：以较高概率走快速评估最好的着法，保留少量随机探索
+const rolloutMove = (state: GameState, rng: Rng): Move | null => {
+  const moves = getAllLegalMoves(state, state.turn)
+  if (moves.length === 0) return null
+  if (rng() < 0.9) {
+    let best = moves[0]
+    let bestScore = -Infinity
+    for (const move of moves) {
+      const score = quickMoveScore(state.board, move, rng)
+      if (score > bestScore) {
+        bestScore = score
+        best = move
+      }
+    }
+    return best
+  }
+  return moves[Math.floor(rng() * moves.length)]
+}
+
+// 启发式引导的推演：终局按队伍胜负，未终局按静态评估
 const rollout = (start: GameState, seat: Seat, rng: Rng, depth: number): number => {
   const team = teamOfSeat(start, seat)
   let state = start
   for (let step = 0; step < depth; step += 1) {
     if (state.winner !== null) break
-    const moves = getAllLegalMoves(state, state.turn)
-    if (moves.length === 0) {
+    const move = rolloutMove(state, rng)
+    if (!move) {
       state = eliminateFast(state, state.turn)
       if (state.winner !== null) break
       continue
     }
-    const move = moves[Math.floor(rng() * moves.length)]
     state = applyFast(state, move)
   }
-  if (state.winner !== null) {
-    if (state.winner === 'draw') return 0
-    return state.winner === team ? 1 : -1
-  }
-  return Math.tanh(materialScore(state, seat) / 60)
+  if (state.winner === 'draw') return 0
+  if (state.winner !== null) return state.winner === team ? 100_000 : -100_000
+  return materialEval(state.board, seat)
 }
 
 interface RootStat {
   visits: number
   value: number
+  prior: number
 }
 
 /**
  * 确定化 UCT / MCTS：
- * 每轮从暗子信念中抽样一个可能局面，在根节点用 UCB1 选择候选着法，
- * 再随机推演到限定深度；时间预算耗尽后取访问次数最多的着法。
+ * - 用启发式先验引导未访问着法的探索顺序
+ * - 每轮从暗子信念抽样一个可能局面
+ * - 推演不再纯随机，而是按快速评估做贪心带噪走子
+ * - 时间预算耗尽后取访问次数最多的着法
  */
 export const chooseMcts = (
   game: GameState,
@@ -169,10 +164,29 @@ export const chooseMcts = (
   const moves = getAllLegalMoves(game, seat)
   if (moves.length === 0) return null
 
-  const determinizations = Array.from({ length: 8 }, () =>
+  // 启发式先验：在信念抽样局面上用快速评估预排候选
+  const priorBoards = Array.from({ length: 6 }, () =>
     sampleBoardFromBelief(game, belief, rng),
   )
-  const stats: RootStat[] = moves.map(() => ({ visits: 0, value: 0 }))
+  const priors = moves.map((move) => {
+    let total = 0
+    for (const board of priorBoards) total += quickMoveScore(board, move, () => 0)
+    return total / priorBoards.length
+  })
+  const minPrior = Math.min(...priors)
+  const offset = minPrior < 0 ? -minPrior + 1 : 1
+  const sum = priors.reduce((acc, value) => acc + value + offset, 0) || 1
+  const priorNorm = priors.map((value) => ((value + offset) / sum) * moves.length)
+
+  const determinizations = Array.from({ length: 24 }, () =>
+    sampleBoardFromBelief(game, belief, rng),
+  )
+  const stats: RootStat[] = moves.map((_, index) => ({
+    visits: 0,
+    value: 0,
+    prior: priorNorm[index],
+  }))
+
   const budget = Math.max(20, Math.min(timeBudgetMs, 3000))
   const deadline = now() + budget
   let iterations = 0
@@ -180,13 +194,22 @@ export const chooseMcts = (
 
   while (iterations < maxIterations && now() < deadline) {
     const board = determinizations[iterations % determinizations.length]
-    let index = stats.findIndex((item) => item.visits === 0)
+    let index = -1
+    let bestPrior = -Infinity
+    stats.forEach((stat, itemIndex) => {
+      if (stat.visits === 0 && stat.prior > bestPrior) {
+        bestPrior = stat.prior
+        index = itemIndex
+      }
+    })
     if (index < 0) {
       const logN = Math.log(totalVisits + 1)
       let best = -Infinity
-      index = 0
-      stats.forEach((item, itemIndex) => {
-        const ucb = item.value / item.visits + 1.2 * Math.sqrt(logN / item.visits)
+      stats.forEach((stat, itemIndex) => {
+        const q = stat.value / stat.visits
+        const explore = 130 * Math.sqrt(logN / stat.visits)
+        const priorTerm = (2.2 * stat.prior) / (1 + stat.visits)
+        const ucb = q + explore + priorTerm
         if (ucb > best) {
           best = ucb
           index = itemIndex
@@ -195,7 +218,7 @@ export const chooseMcts = (
     }
 
     const rootState: GameState = { ...game, board }
-    const value = rollout(applyFast(rootState, moves[index]), seat, rng, 24)
+    const value = rollout(applyFast(rootState, moves[index]), seat, rng, 16)
     stats[index].visits += 1
     stats[index].value += value
     totalVisits += 1
@@ -205,10 +228,10 @@ export const chooseMcts = (
   let bestIndex = 0
   let bestVisits = -1
   let bestAverage = -Infinity
-  stats.forEach((item, index) => {
-    const average = item.visits ? item.value / item.visits : -Infinity
-    if (item.visits > bestVisits || (item.visits === bestVisits && average > bestAverage)) {
-      bestVisits = item.visits
+  stats.forEach((stat, index) => {
+    const average = stat.visits ? stat.value / stat.visits : -Infinity
+    if (stat.visits > bestVisits || (stat.visits === bestVisits && average > bestAverage)) {
+      bestVisits = stat.visits
       bestAverage = average
       bestIndex = index
     }

@@ -53,6 +53,7 @@ import {
   restoreSession,
   send as sendNet,
   setNetHandlers,
+  setToken,
   type NetStatus,
 } from '../net/client'
 import {
@@ -134,6 +135,7 @@ interface JunqiStore {
   roomDuel: boolean
   swapRequest: SwapRequest | null
   restartVotes: Record<Seat, boolean>
+  takeover: Record<Seat, boolean>
   roomList: RoomSummary[]
   roomSpectators: SpectatorInfo[]
   chatMessages: ChatMessage[]
@@ -183,6 +185,7 @@ interface JunqiStore {
   onlineSwap: (targetSeat: Seat) => void
   onlineSwapRespond: (accept: boolean) => void
   onlineVote: (agree: boolean) => void
+  onlineTakeover: (seat: Seat, enabled: boolean) => void
   onlineRestart: () => void
   applyNetSnapshot: (snapshot: Snapshot) => void
 }
@@ -355,6 +358,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   roomDuel: false,
   swapRequest: null,
   restartVotes: emptyReady(),
+  takeover: emptyReady(),
   roomList: [],
   roomSpectators: [],
   chatMessages: [],
@@ -1107,6 +1111,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         roomDuel: false,
         swapRequest: null,
         restartVotes: emptyReady(),
+        takeover: emptyReady(),
         roomSpectators: [],
         chatMessages: [],
         spectating: false,
@@ -1406,6 +1411,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomDuel: false,
       swapRequest: null,
       restartVotes: emptyReady(),
+      takeover: emptyReady(),
       roomSpectators: [],
       chatMessages: [],
       spectating: false,
@@ -1439,6 +1445,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomDuel: false,
       swapRequest: null,
       restartVotes: emptyReady(),
+      takeover: emptyReady(),
       roomSpectators: [],
       chatMessages: [],
       spectating: false,
@@ -1472,6 +1479,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomDuel: false,
       swapRequest: null,
       restartVotes: emptyReady(),
+      takeover: emptyReady(),
       roomSpectators: [],
       chatMessages: [],
       spectating: false,
@@ -1546,6 +1554,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomDuel: false,
       swapRequest: null,
       restartVotes: emptyReady(),
+      takeover: emptyReady(),
       roomSpectators: [],
       chatMessages: [],
       spectating: false,
@@ -1577,6 +1586,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     sendNet({ type: 'draw-vote', agree })
   },
 
+  onlineTakeover: (seat, enabled) => {
+    const state = get()
+    if (state.mySeat === null || state.spectating) return
+    sendNet({ type: 'takeover', seat, enabled })
+  },
+
   onlineRestart: () => {
     const state = get()
     if (state.mySeat === null) return
@@ -1599,6 +1614,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
     const state = get()
     const you = snapshot.you
+    // 服务端轮换后的座位令牌只通过快照下发，客户端持久化用于重连
+    if (snapshot.yourToken) setToken(snapshot.yourToken)
     const profiles = state.profiles.map((profile) => {
       const info = snapshot.seats[profile.seat]
       return info && info.name !== profile.name ? { ...profile, name: info.name } : profile
@@ -1626,6 +1643,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomDuel: Boolean(snapshot.duel),
       swapRequest: snapshot.swapRequest ?? null,
       restartVotes: snapshot.restartVotes ?? emptyReady(),
+      takeover: snapshot.takeover ?? emptyReady(),
       chatMessages: snapshot.chat ?? [],
       strikes: snapshot.strikes,
       drawRequester: snapshot.drawRequester,

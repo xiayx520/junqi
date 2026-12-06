@@ -162,8 +162,10 @@ export const findMovePath = (state: GameState, from: string, to: string): string
   return [from, to]
 }
 
-export const getLegalMoves = (state: GameState, from: string): Move[] => {
-  const piece = state.board[from]
+// 公路相邻点查询：用于军旗守卫、威胁判断等评估
+export const roadNeighbors = (nodeId: string): string[] => roadAdjacency[nodeId] ?? []
+
+export const getLegalMoves = (state: GameState, from: string): Move[] => {  const piece = state.board[from]
   if (!piece) return []
   if (piece.type === 'flag' || piece.type === 'mine') return []
   if (nodesById[from].kind === 'hq') return []

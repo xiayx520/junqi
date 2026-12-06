@@ -353,6 +353,35 @@
     0 10px 24px rgba(0, 0, 0, 0.5);
 }
 
+.card-takeover,
+.card-swap {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 4;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid #8f9d56;
+  background: linear-gradient(180deg, #66733b, #3c4a20);
+  color: #f0ebc9;
+  font-size: 10px;
+  letter-spacing: 1px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 2px 5px rgba(0, 0, 0, 0.45);
+}
+
+.card-takeover:hover,
+.card-swap:hover {
+  filter: brightness(1.18);
+}
+
+.card-takeover.is-on {
+  border-color: #e3bd6a;
+  color: #ffe9a8;
+  background: linear-gradient(180deg, #8a6a2a, #5a4018);
+}
+
 .player-card.seat-1 {
   --seat-glow: rgba(99, 177, 232, 0.26);
 }
@@ -2469,6 +2498,36 @@
 
 .help-grid h3 {
   margin-top: 10px;
+}
+
+.level-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px 12px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(150, 165, 94, 0.28);
+  background: rgba(20, 30, 11, 0.4);
+}
+
+.level-grid span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #b7c28d;
+}
+
+.level-grid b {
+  font-weight: 600;
+  color: #e4e8c9;
+}
+
+.level-grid i {
+  font-style: normal;
+  color: #d8c98c;
 }
 
 .help-source {

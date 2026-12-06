@@ -49,6 +49,16 @@ export const getToken = (): string => {
   }
 }
 
+export const setToken = (token: string) => {
+  const next = token.trim()
+  if (!next) return
+  try {
+    if (localStorage.getItem(TOKEN_KEY) !== next) localStorage.setItem(TOKEN_KEY, next)
+  } catch {
+    // 忽略隐私模式下的存储失败
+  }
+}
+
 // 每位玩家使用独立的联机昵称：默认根据座位令牌生成，避免所有人都是「青衫客」
 export const getOnlineName = (): string => {
   try {

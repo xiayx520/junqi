@@ -50,14 +50,37 @@ export function SideActions() {
     }
 
     if (state.stage === 'play') {
-      if (
-        state.roomStatus !== 'play' ||
-        state.mySeat === null ||
-        state.game?.turn !== state.mySeat ||
-        state.game?.winner != null
-      ) {
+      if (state.roomStatus !== 'play' || state.mySeat === null || state.game?.winner != null) {
         return null
       }
+      const turnSeat = state.game?.turn ?? null
+      const turnInfo = turnSeat === null ? null : state.roomSeats[turnSeat]
+      // 轮到他家行动时，如果对方掉线，直接给出 AI 代管入口
+      if (
+        turnSeat !== null &&
+        turnSeat !== state.mySeat &&
+        turnInfo !== null &&
+        !turnInfo.connected &&
+        !state.game?.eliminated[turnSeat] &&
+        !state.game?.eliminated[state.mySeat] &&
+        (state.roomDuel || turnSeat % 2 === state.mySeat % 2)
+      ) {
+        return (
+          <div className="side-actions">
+            <span className="online-wait-chip">
+              {turnInfo.name} 掉线，等待重连或开启 AI 代管
+            </span>
+            <button
+              type="button"
+              className={`btn ${state.takeover[turnSeat] ? 'btn-orange' : 'btn-green'}`}
+              onClick={() => state.onlineTakeover(turnSeat, !state.takeover[turnSeat])}
+            >
+              {state.takeover[turnSeat] ? '取消 AI 代管' : '开启 AI 代管'}
+            </button>
+          </div>
+        )
+      }
+      if (turnSeat !== state.mySeat) return null
       return (
         <div className="side-actions play-actions">
           <button type="button" className="btn btn-gold" onClick={() => state.passTurn('skip')}>

@@ -4,13 +4,13 @@ import { teamOf } from './pieces.ts'
 import { resolveCombat } from './engine.ts'
 import { buildBelief, sampleBoardFromBelief, type BeliefModel } from './aiBelief.ts'
 import { chooseMcts } from './aiSearch.ts'
+import { materialEval, PIECE_VALUE, quickMoveScore } from './aiEval.ts'
 import type {
   AiDifficulty,
   Board,
   GameState,
   Move,
   Piece,
-  PieceType,
   Seat,
   VisibilityMode,
 } from './types.ts'
@@ -20,9 +20,9 @@ export const HUMAN_SEAT: Seat = 0
 export const AI_MOVE_DELAY_MS = 1500
 
 const SAMPLE_COUNT = 8
-const SHALLOW_SAMPLE_COUNT = 6
-const SHALLOW_TOP_MOVES = 10
-const SHALLOW_REPLIES = 12
+const SHALLOW_SAMPLE_COUNT = 5
+const SHALLOW_TOP_MOVES = 8
+const SHALLOW_REPLIES = 4
 
 export interface AiMoveOptions {
   difficulty?: AiDifficulty
@@ -30,21 +30,6 @@ export interface AiMoveOptions {
   // 历史局面用于战报推断；默认只使用当前局面
   history?: GameState[]
   timeBudgetMs?: number
-}
-
-const PIECE_VALUE: Record<PieceType, number> = {
-  flag: 0,
-  commander: 90,
-  armyCommander: 70,
-  divisionCommander: 50,
-  brigadeCommander: 38,
-  regimentCommander: 28,
-  battalionCommander: 20,
-  companyCommander: 14,
-  platoonCommander: 9,
-  engineer: 10,
-  mine: 22,
-  bomb: 35,
 }
 
 type Rng = () => number
@@ -97,19 +82,9 @@ const simulateMove = (board: Board, move: Move): Simulation => {
   return { board: next, flagCaptured: false }
 }
 
-const evaluateBoard = (board: Board, seat: Seat, flagCaptured: boolean): number => {
-  if (flagCaptured) return 1_000_000
-  const team = teamOf(seat)
-  let score = 0
-  for (const [nodeId, piece] of Object.entries(board)) {
-    if (!piece) continue
-    const sign = teamOf(piece.owner) === team ? 1 : -1
-    score += sign * PIECE_VALUE[piece.type]
-    // 行营是安全岛，鼓励己方棋子占住行营，也避免随意离开
-    if (nodesById[nodeId]?.kind === 'camp') score += sign * 4
-  }
-  return score
-}
+// 静态局面评估升级：子力 + 行营 + 司令存活 + 军旗守卫
+const evaluateBoard = (board: Board, seat: Seat, flagCaptured: boolean): number =>
+  flagCaptured ? 1_000_000 : materialEval(board, seat)
 
 interface TeammateIntent {
   target: string
@@ -193,13 +168,39 @@ const heuristicScores = (
   samples: Board[],
   rng: Rng,
   coordination: CoordinationInfo,
-): number[] =>
-  moves.map((move) => {
+): number[] => {
+  // 预计算每个抽样局面中对手的合法着法，用于“走完是否会被吃”的威胁检查
+  const enemyReplies = samples.map((sample) => {
+    const state: GameState = { ...game, board: sample }
+    const replies: Move[] = []
+    for (const enemy of opponentsOf(game, seat)) {
+      replies.push(...getAllLegalMoves(state, enemy))
+    }
+    return replies
+  })
+
+  return moves.map((move) => {
     let total = 0
-    for (const sample of samples) {
+    samples.forEach((sample, sampleIndex) => {
       const simulation = simulateMove(sample, move)
       total += evaluateBoard(simulation.board, seat, simulation.flagCaptured)
-    }
+      // 我方走到的棋子若会被对手立即吃掉，扣除该棋子大部分价值
+      const moved = simulation.board[move.to]
+      if (
+        moved &&
+        teamOfSeat(game, moved.owner) === teamOfSeat(game, seat) &&
+        PIECE_VALUE[moved.type] > 0
+      ) {
+        const threatened = enemyReplies[sampleIndex].some((reply) => {
+          if (reply.to !== move.to) return false
+          const attacker = simulation.board[reply.from]
+          if (!attacker || teamOfSeat(game, attacker.owner) === teamOfSeat(game, seat)) return false
+          const result = resolveCombat(attacker, moved)
+          return result.outcome === 'attackerWins' || result.outcome === 'bothDie'
+        })
+        if (threatened) total -= PIECE_VALUE[moved.type] * 0.7
+      }
+    })
     let score = total / samples.length
 
     // 避免同一枚棋子在原地反复折返
@@ -218,6 +219,7 @@ const heuristicScores = (
     score += rng() * 0.8
     return score
   })
+}
 
 const chooseBest = (moves: Move[], scores: number[], rng: Rng): Move => {
   let best = -Infinity
@@ -234,7 +236,7 @@ const chooseBest = (moves: Move[], scores: number[], rng: Rng): Move => {
   return bestMoves[Math.floor(rng() * bestMoves.length)] ?? moves[0]
 }
 
-// 浅层搜索：对启发式排名靠前的着法，额外推演对手一步最佳应手
+// 浅层搜索：对启发式排名靠前的着法，推演对手最有威胁的几步应手
 const chooseShallow = (
   game: GameState,
   seat: Seat,
@@ -249,7 +251,7 @@ const chooseShallow = (
     .sort((a, b) => b.score - a.score)
     .slice(0, SHALLOW_TOP_MOVES)
   const enemies = opponentsOf(game, seat)
-  const searchSamples = samples.slice(0, 3)
+  const searchSamples = samples.slice(0, 2)
 
   let bestMove = ranked[0]?.move ?? moves[0]
   let bestScore = -Infinity
@@ -266,17 +268,26 @@ const chooseShallow = (
       let value = evaluateBoard(after.board, seat, false)
       const replyState: GameState = { ...game, board: after.board }
       for (const enemy of enemies) {
+        // 按快速评估挑出对手威胁最大的应手，再逐一计算最坏局面
         const replies = getAllLegalMoves(replyState, enemy)
-        const limit = Math.min(replies.length, SHALLOW_REPLIES)
-        for (let i = 0; i < limit; i += 1) {
-          const reply = replies[Math.floor(rng() * replies.length)]
+          .map((reply) => ({ reply, threat: quickMoveScore(after.board, reply, rng) }))
+          .sort((a, b) => b.threat - a.threat)
+          .slice(0, SHALLOW_REPLIES)
+        for (const { reply } of replies) {
           const simulation = simulateMove(after.board, reply)
-          value = Math.min(value, evaluateBoard(simulation.board, seat, simulation.flagCaptured))
+          value = Math.min(
+            value,
+            simulation.flagCaptured
+              ? -1_000_000
+              : evaluateBoard(simulation.board, seat, false),
+          )
         }
       }
       worst = Math.min(worst, value)
     }
-    const score = flagWin ? 1_000_000 : candidate.score * 0.35 + (worst === Infinity ? 0 : worst) * 0.65
+    const score = flagWin
+      ? 1_000_000
+      : candidate.score * 0.3 + (worst === Infinity ? 0 : worst) * 0.7
     if (score > bestScore) {
       bestScore = score
       bestMove = move

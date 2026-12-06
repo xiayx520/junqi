@@ -62,18 +62,20 @@ export const computeScores = (
   const loserSeats = activeSeats.filter((seat) => teamOfSeat(seat) !== winner)
   // 双人对战 30 步、四人对战 40 步以内结束，胜方不得分
   const requiredMoves = activeSeats.length === 2 ? 30 : 40
+  // 双人对战胜方 +1 / 负方 -1，四国大战胜方 +2 / 负方 -2
+  const point = activeSeats.length === 2 ? 1 : 2
   const winnerGetsPoint = moveCount >= requiredMoves
   let protectedCount = 0
   for (const seat of winnerSeats) {
     const blocked = protect ? protect(seat) : false
     if (blocked) protectedCount += 1
-    scores[seat] = winnerGetsPoint && !blocked ? 2 : 0
+    scores[seat] = winnerGetsPoint && !blocked ? point : 0
   }
-  for (const seat of loserSeats) scores[seat] = -2
+  for (const seat of loserSeats) scores[seat] = -point
   const note = !winnerGetsPoint
-    ? `不足${requiredMoves}步结束，胜方不得分，负方 -2`
+    ? `不足${requiredMoves}步结束，胜方不得分，负方 -${point}`
     : protectedCount > 0
-      ? '胜方 +2，负方 -2；高分玩家对手中有低分玩家，不增加积分'
-      : '胜方 +2，负方 -2'
+      ? `胜方 +${point}，负方 -${point}；高分玩家对手中有低分玩家，不增加积分`
+      : `胜方 +${point}，负方 -${point}`
   return { scores, note }
 }

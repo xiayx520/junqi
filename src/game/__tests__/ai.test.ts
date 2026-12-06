@@ -31,6 +31,35 @@ describe('单机 AI', () => {
     expect(move).toEqual({ from: 'h0-5-2', to: 'k2-1' })
   })
 
+  it('深度搜索同样能抓住可吃掉的军旗', () => {
+    const game = stateWith([
+      ['h0-5-2', 'commander', 0],
+      ['k2-1', 'flag', 1],
+    ])
+    const move = chooseAiMove(game, 0, 'open', {
+      difficulty: 'mcts',
+      rng: mulberry32(1),
+      timeBudgetMs: 120,
+    })
+    expect(move).toEqual({ from: 'h0-5-2', to: 'k2-1' })
+  })
+
+  it('启发式评估会避开明显会被吃掉的落点', () => {
+    // 我方排长前方相邻是敌方师长：全明模式下不应走上去送子
+    const game = stateWith([
+      ['h0-4-2', 'platoonCommander', 0],
+      ['h0-4-0', 'battalionCommander', 0],
+      ['k1-0', 'divisionCommander', 1],
+    ])
+    const move = chooseAiMove(game, 0, 'open', {
+      difficulty: 'heuristic',
+      rng: mulberry32(3),
+    })
+    expect(move).not.toBeNull()
+    // k1-0 与 h0-4-2 相邻，走上去会被师长吃掉，应该被避开
+    expect(move).not.toEqual({ from: 'h0-4-2', to: 'k1-0' })
+  })
+
   it('暗棋局面下不读取敌方真实棋种', () => {
     const make = (hidden: [PieceType, PieceType]) =>
       stateWith([

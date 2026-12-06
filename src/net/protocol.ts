@@ -1,7 +1,7 @@
 import type { GameState, Layout, Seat, VisibilityMode } from '../game/types'
 
 // 规则或协议变更时递增，用于拒绝仍在运行旧代码的联机客户端
-export const RULES_VERSION = 6
+export const RULES_VERSION = 7
 
 export const DRAW_SECONDS = 15
 
@@ -67,6 +67,7 @@ export type ClientMessage =
   | { type: 'draw' }
   | { type: 'draw-vote'; agree: boolean }
   | { type: 'replay-status'; active: boolean }
+  | { type: 'takeover'; seat: Seat; enabled: boolean }
   | { type: 'restart' }
 
 export interface Snapshot {
@@ -92,6 +93,10 @@ export interface Snapshot {
   drawVotes: Record<Seat, boolean | null>
   drawDeadline: number | null
   restartVotes: Record<Seat, boolean>
+  // 掉线座位是否由 AI 代管
+  takeover: Record<Seat, boolean>
+  // 服务端下发的最新座位令牌；客户端持久化后用于重连
+  yourToken: string | null
   chat: ChatMessage[]
   logs: string[]
   scores: Record<Seat, number> | null

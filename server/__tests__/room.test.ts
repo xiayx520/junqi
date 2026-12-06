@@ -5,6 +5,7 @@ import { getAllLegalMoves } from '../../src/game/moves'
 import { createRandomLayouts } from '../../src/game/setup'
 import type { Seat } from '../../src/game/types'
 import {
+  DISCONNECT_TURN_MS,
   buildSnapshot,
   cancelLayout,
   createRoom,
@@ -12,6 +13,7 @@ import {
   joinSpectator,
   leaveRoom,
   markConnected,
+  markReconnected,
   markSpectatorConnected,
   removeSpectator,
   renameSeat,
@@ -19,14 +21,20 @@ import {
   requestSwap,
   respondSwap,
   restartRoom,
+  rotateRoomTokens,
+  rotateSeatToken,
   roomMove,
   roomPass,
   roomSurrender,
+  runTakeoverMove,
+  seatOfToken,
   sendChat,
   setReplayStatus,
+  setTakeover,
   submitLayout,
   summarizeRoom,
   timeoutRoom,
+  verifyRoomReplay,
   voteRoomDraw,
 } from '../room'
 
@@ -323,7 +331,7 @@ describe('联机房间状态机', () => {
     expect(roomSurrender(room, TOKENS[0])).toBeNull()
     expect(room.status).toBe('end')
     expect(room.game?.winner).toBe(1)
-    expect(room.scores).toEqual({ 0: -2, 1: 0, 2: 0, 3: 0 })
+    expect(room.scores).toEqual({ 0: -1, 1: 0, 2: 0, 3: 0 })
   })
 
   it('相邻两人即使都完成调度也不会进入双人局', () => {
@@ -491,7 +499,7 @@ describe('主动退出房间', () => {
     leaveRoom(room, TOKENS[1])
     expect(room.status).toBe('end')
     expect(room.game?.winner).toBe(0)
-    expect(room.scores?.[2]).toBe(-2)
+    expect(room.scores?.[2]).toBe(-1)
     expect(room.seats[2]).toBeNull()
   })
 
@@ -534,7 +542,7 @@ describe('主动退出房间', () => {
     expect(roomSurrender(room, TOKENS[1])).toBeNull()
     expect(room.game?.winner).toBe(0)
     expect(room.scores?.[0]).toBe(0)
-    expect(room.scores?.[2]).toBe(-2)
+    expect(room.scores?.[2]).toBe(-1)
     expect(room.seats[0]!.score).toBe(60)
   })
 
@@ -595,5 +603,77 @@ describe('布阵阶段的阵型可见性', () => {
     }
     expect(room.status).toBe('play')
     expect(buildSnapshot(room, 1).layouts[0]).toEqual(layouts[0])
+  })
+})
+
+describe('断线托管与安全校验', () => {
+  it('当前行动玩家掉线后回合延长到 60 秒，重连后恢复 30 秒', () => {
+    const room = createReadyRoom()
+    room.game!.turn = 0
+    room.deadline = Date.now() + 5_000
+    markConnected(room, TOKENS[0], false)
+    expect((room.deadline as number) - Date.now()).toBeGreaterThan(DISCONNECT_TURN_MS - 2_000)
+    markReconnected(room, 0)
+    expect((room.deadline as number) - Date.now()).toBeLessThanOrEqual(30_000)
+    expect((room.deadline as number) - Date.now()).toBeGreaterThan(25_000)
+  })
+
+  it('队友可为掉线玩家开启 AI 代管，敌方不能；代管可自动行棋', () => {
+    const room = createReadyRoom()
+    room.game!.turn = 0
+    markConnected(room, TOKENS[0], false)
+    expect(setTakeover(room, TOKENS[1], 0, true)).toBe('只有队友可以决定是否开启 AI 代管')
+    expect(setTakeover(room, TOKENS[2], 0, true)).toBeNull()
+    expect(room.takeover[0]).toBe(true)
+    const before = room.game!.moveCount
+    expect(runTakeoverMove(room, 60)).toBe(true)
+    expect(room.game!.moveCount).toBeGreaterThan(before)
+    markReconnected(room, 0)
+    expect(room.takeover[0]).toBe(false)
+  })
+
+  it('双人局由敌方决定是否开启 AI 代管', () => {
+    const room = createRoom('TAKE', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    expect(requestSwap(room, TOKENS[1], 2)).toBeNull()
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+    expect(submitLayout(room, TOKENS[1], layouts[2])).toBeNull()
+    expect(room.duel).toBe(true)
+    markConnected(room, TOKENS[0], false)
+    expect(setTakeover(room, TOKENS[1], 0, true)).toBeNull()
+    expect(room.takeover[0]).toBe(true)
+  })
+
+  it('对局开始与重连会轮换令牌，旧令牌立即失效', () => {
+    const room = createReadyRoom()
+    const oldZero = room.seats[0]!.token
+    const rotation = rotateRoomTokens(room)
+    expect(rotation.get(oldZero)).not.toBe(oldZero)
+    expect(seatOfToken(room, oldZero)).toBeNull()
+    expect(room.seats[0]!.token).toBe(rotation.get(oldZero))
+    expect(room.hostToken).toBe(room.seats[0]!.token)
+
+    const oldReconnect = room.seats[2]!.token
+    const next = rotateSeatToken(room, 2)
+    expect(next).not.toBe(oldReconnect)
+    expect(seatOfToken(room, oldReconnect)).toBeNull()
+    expect(seatOfToken(room, next)).toBe(2)
+  })
+
+  it('结算回放校验能发现棋盘状态被篡改', () => {
+    const room = createReadyRoom()
+    const move = getAllLegalMoves(room.game!, 0)[0]
+    expect(move).toBeTruthy()
+    expect(roomMove(room, TOKENS[0], move.from, move.to)).toBeNull()
+    expect(verifyRoomReplay(room)).toBeNull()
+
+    const ownNode = Object.keys(room.game!.board).find(
+      (nodeId) => room.game!.board[nodeId]?.owner === 0,
+    )
+    expect(ownNode).toBeTruthy()
+    const piece = room.game!.board[ownNode as string]!
+    room.game!.board[ownNode as string] = { ...piece, type: 'bomb' }
+    expect(verifyRoomReplay(room)).not.toBeNull()
   })
 })

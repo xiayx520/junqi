@@ -291,60 +291,101 @@ export function HelpModal() {
   return (
     <ModalShell
       title="四国军棋 · 规则速查"
-      subtitle="四人分占四角，对家结盟；下 → 右 → 上 → 左轮流行棋"
+      subtitle="两人对拼 / 四国大战 · 对位两家结盟"
       onClose={() => state.closeModal()}
       wide
     >
       <div className="help-grid">
         <section>
-          <h3>棋盘</h3>
+          <h3>游戏介绍</h3>
           <p>
-            全盘 129 个落点：每家 30 个（23 兵站、5 行营、2 大本营），中央九宫 9 个兵站。
-            行营与周围八个方向都相通，是安全岛。
+            军棋是我国深受欢迎的棋类游戏之一。四国军棋既可以两人对拼，也可以四国大战。
+            四人游戏时，四人在棋盘上分占四角，分为两方，相对的两家结盟与另外两家对抗、互相配合；
+            两人游戏时，双方分占棋盘的上下两角，相互作战。
           </p>
-          <h3>铁路</h3>
-          <p>
-            每家前沿与两条边线是铁路，中央九宫三横三竖，四个外角由弧形铁路连接相邻两家。
-            普通棋子只能直行或经过一次弧线，不能拐直角弯；工兵可以在整张铁路网上连续转弯。
-          </p>
-          <h3>布阵</h3>
+          <h3>棋盘与行走</h3>
           <ul>
-            <li>25 枚棋子填满除行营外的 25 个兵站。</li>
-            <li>军旗只能放在两个大本营之一。</li>
-            <li>地雷只能放在最后两排，炸弹不能放在第一排。</li>
+            <li>公路线较细，任何棋子在公路线上只能走一步。</li>
+            <li>
+              铁路线较粗。铁路上没有障碍时，工兵可在铁路线上任意行走；
+              其他棋子在铁路线上只能直走或经过弧形线，不能转直角弯。
+            </li>
+            <li>
+              棋子落点包括结点、行营、两个司令部。行营是安全岛，进入以后敌方棋子不能吃行营中的棋子。
+            </li>
+            <li>军棋必须放在司令部中；进入任何司令部的棋子不能再移动。</li>
+          </ul>
+          <h3>布阵限制</h3>
+          <ul>
+            <li>炸弹不能放在第一行。</li>
+            <li>地雷只能放在最后两行。</li>
+            <li>军棋只能放在司令部。</li>
+          </ul>
+          <h3>吃子规则</h3>
+          <ul>
+            <li>地雷小于工兵，大于所有其他棋子。</li>
+            <li>司令 &gt; 军长 &gt; 师长 &gt; 旅长 &gt; 团长 &gt; 营长 &gt; 连长 &gt; 排长 &gt; 工兵。</li>
+            <li>炸弹与任何棋子相遇时，双方都消失。</li>
           </ul>
         </section>
         <section>
-          <h3>吃子</h3>
-          <p>
-            司令 &gt; 军长 &gt; 师长 &gt; 旅长 &gt; 团长 &gt; 营长 &gt; 连长 &gt; 排长 &gt; 工兵。
-            同级同归于尽；炸弹与任何棋子同归于尽；工兵挖雷，其他棋子碰雷阵亡。
-            行营中的棋子不能被攻击，大本营中的棋子不能再移动。
-          </p>
-          <h3>胜负</h3>
+          <h3>胜负判决</h3>
           <ul>
-            <li>每回合思考时间 30 秒，超时自动跳过并计入跳过/超时次数。</li>
-            <li>军旗被夺、无棋可走、投降，或跳过/超时累计 5 次，该家判负并撤走棋子；队友继续作战。</li>
-            <li>20 步之内不允许投降。</li>
-            <li>一队两家都出局，最后幸存的一队获胜。</li>
-            <li>仅两名玩家且坐对位时自动开始双人对战：双方互为敌人，空位直接出局，最后幸存者获胜。</li>
-            <li>任意玩家可请求求和，其余三家全部同意则本局和棋；双人对战由对手一人决定，单机模式电脑默认同意。</li>
-            <li>求和确认单独计时 15 秒，期间暂停回合计时；拒绝或超时后恢复本回合剩余思考时间。</li>
-            <li>联机大厅可查看房间列表，房间内可复制邀请链接；旁观不占座位，可随对局进行观看。</li>
-            <li>联机房间支持聊天，所有玩家与旁观者都能发言；复盘时可切换到「本步评论」记录棋评。</li>
-            <li>对局评论仅在复盘时可用，直播对局中只保留聊天。</li>
-            <li>对局中主动退出房间视为逃跑：本局立即结束；双人局对方获胜，四人局若逃跑者队友已出局则对方获胜，否则双方不计分。</li>
-            <li>联机角色卡会显示其他玩家状态：布阵中、已提交阵型、行动中、等待中、复盘中、结算中、已准备新局。</li>
-            <li>结算或复盘界面所有在线玩家都点击「准备新局」后才开始下一局，房间号保持不变。</li>
-            <li>四家合计连续 70 步没有吃子，判和棋。</li>
-            <li>司令阵亡后，该方军旗位置对所有人亮明。</li>
+            <li>最后的幸存一方为胜家；军棋被扛、无棋可走、超时 5 次都会被判负。</li>
+            <li>
+              有人逃跑时本局必须结束：两人对战时，若对方逃跑则我方算胜；四人对战时，若对方一人已经输掉、
+              另一人逃跑，则判我方胜；若敌方两人都没有输掉，此时敌方一人逃跑，双方不计分。
+            </li>
+            <li>
+              为防止作弊，分数还与步数有关：20 步之内不允许投降；2 人对战 30 步之内、4 人对战 40 步之内
+              结束游戏的胜者不得分；自己的分数高于 50 分而对手中有人低于 50 分时不增加积分；
+              一局中连续 70 步没有吃子自动算和棋。
+            </li>
           </ul>
-          <h3>计分</h3>
-          <p>
-            四国大战胜方每人 +2，负方 -2；和棋不计分。双人对战不足 30 步、四人对战不足 40 步结束，胜方不得分。
-            自己高于 50 分且对手中有人低于 50 分时，本局不增加积分。
-            级别随累计积分提升：小兵、副班长、正班长……直至司令。
-          </p>
+          <h3>计分方法</h3>
+          <ul>
+            <li>四国大战：赢方得 2 分，输方得 -2 分；40 步内结束，赢方不得分。</li>
+            <li>两人对战：赢方得 1 分，输方得 -1 分；30 步内结束，赢方不得分。</li>
+            <li>和棋不计分。</li>
+          </ul>
+          <h3>级别</h3>
+          <div className="level-grid">
+            {[
+              ['小兵', 0],
+              ['副班长', 10],
+              ['正班长', 20],
+              ['副排长', 30],
+              ['排长', 50],
+              ['副连长', 100],
+              ['连长', 150],
+              ['副营长', 220],
+              ['营长', 350],
+              ['副团长', 500],
+              ['团长', 750],
+              ['副旅长', 1000],
+              ['旅长', 1550],
+              ['副师长', 2150],
+              ['师长', 3150],
+              ['副军长', 5000],
+              ['军长', 6350],
+              ['司令', 12750],
+            ].map(([name, score]) => (
+              <span key={name}>
+                <b>{name}</b>
+                <i>{score}</i>
+              </span>
+            ))}
+          </div>
+          <h3>联机补充</h3>
+          <ul>
+            <li>每回合 30 秒；跳过与超时共用次数，累计 5 次判负；求和确认独立计时 15 秒。</li>
+            <li>
+              当前行动玩家掉线后回合延长到 60 秒；队友（双人局为对手）可开启 AI 代管，
+              重连后自动取消并交还操作权。
+            </li>
+            <li>联机大厅支持房间列表、邀请链接、旁观与聊天；复盘时可写本步评论。</li>
+            <li>结算后所有在线玩家都点击「准备新局」才开始下一局。</li>
+          </ul>
         </section>
       </div>
       <p className="help-source">
@@ -720,14 +761,19 @@ export function OnlineModal() {
 
       <div className="layout-list">
         {seatInfos.map(({ seat, info }) => {
-          const canSwap =
-            state.roomStatus === 'setup' &&
-            state.mySeat !== null &&
-            seat !== state.mySeat &&
-            state.swapRequest === null
           const swapPending =
             state.swapRequest !== null &&
             (state.swapRequest.from === seat || state.swapRequest.to === seat)
+          const canToggleTakeover =
+            state.roomStatus === 'play' &&
+            !state.spectating &&
+            state.mySeat !== null &&
+            info !== null &&
+            !info.connected &&
+            seat !== state.mySeat &&
+            !state.game?.eliminated[seat] &&
+            !state.game?.eliminated[state.mySeat] &&
+            (state.roomDuel || seat % 2 === state.mySeat % 2)
           const statusText = !info
             ? null
             : state.roomStatus === 'setup'
@@ -737,9 +783,11 @@ export function OnlineModal() {
               : state.roomStatus === 'play'
                 ? state.game?.eliminated[seat]
                   ? '已出局'
-                  : state.game?.turn === seat
-                    ? '行动中'
-                    : '等待中'
+                  : state.takeover[seat]
+                    ? 'AI 代管中'
+                    : state.game?.turn === seat
+                      ? '行动中'
+                      : '等待中'
                 : state.roomStatus === 'end'
                   ? state.restartVotes[seat]
                     ? '已准备新局'
@@ -764,7 +812,8 @@ export function OnlineModal() {
                     className={`seat-state ${
                       statusText === '已提交阵型' ||
                       statusText === '复盘中' ||
-                      statusText === '已准备新局'
+                      statusText === '已准备新局' ||
+                      statusText === 'AI 代管中'
                         ? 'done'
                         : ''
                     }`}
@@ -773,13 +822,15 @@ export function OnlineModal() {
                   </span>
                 )}
                 {swapPending && <span className="seat-state ready">换位中</span>}
-                {canSwap && (
+                {canToggleTakeover && (
                   <button
                     type="button"
-                    className="btn btn-mini btn-ghost"
-                    onClick={() => state.onlineSwap(seat)}
+                    className={`btn btn-mini ${
+                      state.takeover[seat] ? 'btn-orange' : 'btn-ghost'
+                    }`}
+                    onClick={() => state.onlineTakeover(seat, !state.takeover[seat])}
                   >
-                    {info ? '请求换位' : '移到空位'}
+                    {state.takeover[seat] ? '取消 AI 代管' : 'AI 代管'}
                   </button>
                 )}
               </div>
@@ -816,7 +867,7 @@ export function OnlineModal() {
             </button>
           </div>
           <p className="import-note">
-            少于四人时，可点击其他座位的「移到空位 / 请求换位」调整位置；仅两名对位玩家时，双方完成调度即开始双人对战。
+            少于四人时，可在其他玩家角色卡上点击「移到空位 / 请求换位」调整位置（关闭房间弹窗后操作）；仅两名对位玩家时，双方完成调度即开始双人对战。
           </p>
         </>
       )}

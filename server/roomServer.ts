@@ -11,28 +11,38 @@ import {
   joinSpectator,
   leaveRoom,
   markConnected,
+  markReconnected,
   markSpectatorConnected,
+  recordSecurityEvent,
   removeSpectator,
   renameSeat,
   requestRoomDraw,
   requestSwap,
   respondSwap,
   restartRoom,
+  rotateRoomTokens,
+  rotateSeatToken,
   roomMove,
   roomPass,
   roomSurrender,
+  runTakeoverMove,
   seatOfToken,
   sendChat,
   setReplayStatus,
+  setTakeover,
   submitLayout,
   summarizeRoom,
+  takeoverSeatOf,
   timeoutRoom,
   voteRoomDraw,
   type JunqiRoom,
 } from './room.ts'
+import { SlidingWindowLimiter } from './rateLimit.ts'
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const ROOM_CLEANUP_MS = 60_000
+// 掉线玩家开启 AI 代管后，稍微停顿再代走，避免瞬间连续行动
+const TAKEOVER_DELAY_MS = 1200
 
 interface ConnState {
   roomId: string | null
@@ -42,8 +52,12 @@ interface ConnState {
 
 const rooms = new Map<string, JunqiRoom>()
 const turnTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const takeoverTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const takeoverKeys = new Map<string, string>()
 const cleanupTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const connectionState = new WeakMap<WebSocket, ConnState>()
+const actionLimiter = new SlidingWindowLimiter(12, 1000)
+const rateLoggedAt = new Map<string, number>()
 let wss: WebSocketServer | null = null
 
 const sanitizeName = (name: unknown, fallback: string): string => {
@@ -82,8 +96,7 @@ const roomSockets = (roomId: string): WebSocket[] => {
   })
 }
 
-const scheduleTurnTimer = (room: JunqiRoom) => {
-  const existing = turnTimers.get(room.id)
+const scheduleTurnTimer = (room: JunqiRoom) => {  const existing = turnTimers.get(room.id)
   if (existing) clearTimeout(existing)
   turnTimers.delete(room.id)
   if (room.status !== 'play') return
@@ -117,24 +130,74 @@ const scheduleRoomCleanup = (room: JunqiRoom) => {
     const turnTimer = turnTimers.get(room.id)
     if (turnTimer) clearTimeout(turnTimer)
     turnTimers.delete(room.id)
+    const takeoverTimer = takeoverTimers.get(room.id)
+    if (takeoverTimer) clearTimeout(takeoverTimer)
+    takeoverTimers.delete(room.id)
+    takeoverKeys.delete(room.id)
   }, ROOM_CLEANUP_MS)
   timer.unref?.()
   cleanupTimers.set(room.id, timer)
 }
 
+const scheduleTakeoverTimer = (room: JunqiRoom) => {
+  const seat = takeoverSeatOf(room)
+  const key = seat === null ? '' : `${seat}:${room.game?.moveCount ?? 0}`
+  const existing = takeoverTimers.get(room.id)
+  const existingKey = takeoverKeys.get(room.id)
+  if (seat === null) {
+    if (existing) clearTimeout(existing)
+    takeoverTimers.delete(room.id)
+    takeoverKeys.delete(room.id)
+    return
+  }
+  // 同一座位同一回合已经安排过代走时不重复刷新，避免聊天广播不断推迟 AI
+  if (existing && existingKey === key) return
+  if (existing) clearTimeout(existing)
+  const timer = setTimeout(() => {
+    takeoverTimers.delete(room.id)
+    takeoverKeys.delete(room.id)
+    if (!rooms.has(room.id)) return
+    const moved = runTakeoverMove(room)
+    if (moved) broadcast(room)
+  }, TAKEOVER_DELAY_MS)
+  timer.unref?.()
+  takeoverTimers.set(room.id, timer)
+  takeoverKeys.set(room.id, key)
+}
+
+// 对局开始时轮换令牌：先同步所有在线连接，再广播新令牌
+const applyPendingTokenRotation = (room: JunqiRoom) => {
+  if (!room.pendingTokenRotation) return
+  const activeTokens = new Set<string>()
+  for (const client of roomSockets(room.id)) {
+    const state = connectionState.get(client)
+    if (state && !state.spectating) activeTokens.add(state.token)
+  }
+  const rotation = rotateRoomTokens(room, activeTokens)
+  room.pendingTokenRotation = false
+  for (const client of roomSockets(room.id)) {
+    const state = connectionState.get(client)
+    if (!state) continue
+    const next = rotation.get(state.token)
+    if (next) state.token = next
+  }
+}
+
 export const broadcast = (room: JunqiRoom) => {
+  applyPendingTokenRotation(room)
   for (const client of roomSockets(room.id)) {
     const state = connectionState.get(client)
     if (!state) continue
     if (state.spectating) {
-      sendJson(client, buildSnapshot(room, null))
+      sendJson(client, buildSnapshot(room, null, state.token))
       continue
     }
     const seat = seatOfToken(room, state.token)
     if (seat === null) continue
-    sendJson(client, buildSnapshot(room, seat))
+    sendJson(client, buildSnapshot(room, seat, state.token))
   }
   scheduleTurnTimer(room)
+  scheduleTakeoverTimer(room)
   scheduleRoomCleanup(room)
 }
 
@@ -214,6 +277,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         }
       }
       const asSpectator = Boolean(message.spectate) && seatOfToken(room, token) === null
+      const existingSeat = asSpectator ? null : seatOfToken(room, token)
       const playerName = sanitizeName(message.name, asSpectator ? '旁观者' : '玩家')
       if (asSpectator) {
         const result = joinSpectator(room, token, playerName)
@@ -231,9 +295,14 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
           return
         }
         state.roomId = roomId
-        state.token = token
         state.spectating = false
-        markConnected(room, token, true)
+        if (existingSeat !== null) {
+          // 重连后轮换令牌，旧令牌立即失效
+          state.token = rotateSeatToken(room, existingSeat)
+          markReconnected(room, existingSeat)
+        } else {
+          state.token = token
+        }
       }
       broadcast(room)
       return
@@ -257,6 +326,19 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
   const room = currentRoom(state)
   if (!room) {
     sendError(ws, '请先创建或加入房间')
+    return
+  }
+
+  // 按令牌限流：短时间大量走子 / 聊天请求直接拒绝
+  if (!actionLimiter.allow(state.token)) {
+    const now = Date.now()
+    if (now - (rateLoggedAt.get(state.token) ?? 0) > 5000) {
+      rateLoggedAt.set(state.token, now)
+      const seat = seatOfToken(room, state.token)
+      const who = seat !== null ? (room.seats[seat]?.name ?? '玩家') : '旁观者'
+      recordSecurityEvent(room, `${who} 操作过于频繁，已拒绝请求`)
+    }
+    sendError(ws, '操作过于频繁，请稍后再试')
     return
   }
 
@@ -296,6 +378,11 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       return
     case 'replay-status':
       applyAction(ws, room, () => setReplayStatus(room, state.token, message.active))
+      return
+    case 'takeover':
+      applyAction(ws, room, () =>
+        setTakeover(room, state.token, message.seat, message.enabled),
+      )
       return
     case 'restart':
       applyAction(ws, room, () => restartRoom(room, state.token))
