@@ -96,10 +96,14 @@ export function SideActions() {
         >
           {state.autoPlay ? '暂停播放' : '自动播放'}
         </button>
-        {state.replayIndex !== null && (
-          <button type="button" className="btn btn-green" onClick={() => state.exitReplay()}>
-            返回对局
-          </button>
+        {state.roomStatus === 'end' && state.mySeat !== null && (
+          state.restartVotes[state.mySeat] ? (
+            <span className="online-wait-chip">已准备新局，等待其他玩家…</span>
+          ) : (
+            <button type="button" className="btn btn-green" onClick={() => state.onlineRestart()}>
+              准备新局
+            </button>
+          )
         )}
       </div>
     )
@@ -180,8 +184,8 @@ export function SideActions() {
         {state.autoPlay ? '暂停播放' : '自动播放'}
       </button>
       {state.replayIndex !== null && (
-        <button type="button" className="btn btn-green" onClick={() => state.exitReplay()}>
-          {state.replayOrigin === 'import' ? '返回布阵' : '返回对局'}
+        <button type="button" className="btn btn-green" onClick={() => state.newGame()}>
+          新开一局
         </button>
       )}
     </div>

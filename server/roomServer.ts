@@ -19,6 +19,7 @@ import {
   roomPass,
   roomSurrender,
   seatOfToken,
+  setReplayStatus,
   submitLayout,
   timeoutRoom,
   voteRoomDraw,
@@ -79,9 +80,11 @@ const scheduleTurnTimer = (room: JunqiRoom) => {
   const existing = turnTimers.get(room.id)
   if (existing) clearTimeout(existing)
   turnTimers.delete(room.id)
-  if (room.status !== 'play' || room.deadline === null) return
+  if (room.status !== 'play') return
+  const target = room.drawRequester !== null ? room.drawDeadline : room.deadline
+  if (target === null) return
 
-  const delay = Math.max(0, room.deadline - Date.now()) + 30
+  const delay = Math.max(0, target - Date.now()) + 30
   const timer = setTimeout(() => {
     turnTimers.delete(room.id)
     if (!rooms.has(room.id)) return
@@ -251,6 +254,9 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       return
     case 'draw-vote':
       applyAction(ws, room, () => voteRoomDraw(room, state.token, message.agree))
+      return
+    case 'replay-status':
+      applyAction(ws, room, () => setReplayStatus(room, state.token, message.active))
       return
     case 'restart':
       applyAction(ws, room, () => restartRoom(room, state.token))

@@ -9,6 +9,7 @@ import {
   cancelLayout,
   createRoom,
   joinRoom,
+  markConnected,
   renameSeat,
   requestRoomDraw,
   requestSwap,
@@ -17,6 +18,7 @@ import {
   roomMove,
   roomPass,
   roomSurrender,
+  setReplayStatus,
   submitLayout,
   timeoutRoom,
   voteRoomDraw,
@@ -314,12 +316,69 @@ describe('联机房间状态机', () => {
     expect(room.duel).toBe(false)
   })
 
-  it('只有房主可以重开，重开后回到布阵阶段', () => {
+  it('所有在线玩家都准备后才开始新一局，房间不变；对局进行中不能准备', () => {
     const room = createReadyRoom()
-    expect(restartRoom(room, TOKENS[1])).toBe('只有房主可以重新开局')
+    expect(restartRoom(room, TOKENS[1])).toBe('对局进行中，结束后才能准备新局')
+    room.status = 'end'
+    room.game!.winner = 0
+    const roomId = room.id
+    expect(restartRoom(room, TOKENS[1])).toBeNull()
+    expect(room.status).toBe('end')
+    expect(room.restartVotes[1]).toBe(true)
+    // 只有部分玩家准备时仍停留在结算界面
     expect(restartRoom(room, TOKENS[0])).toBeNull()
+    expect(restartRoom(room, TOKENS[2])).toBeNull()
+    expect(room.status).toBe('end')
+    // 最后一名在线玩家准备后才真正开始新局
+    expect(restartRoom(room, TOKENS[3])).toBeNull()
+    expect(room.id).toBe(roomId)
     expect(room.status).toBe('setup')
     expect(room.game).toBeNull()
     expect(room.confirmed).toEqual({ 0: false, 1: false, 2: false, 3: false })
+    expect(room.restartVotes).toEqual({ 0: false, 1: false, 2: false, 3: false })
+  })
+
+  it('有玩家在复盘时，其他人准备不会开始；复盘玩家也准备后才开始', () => {
+    const room = createReadyRoom()
+    room.status = 'end'
+    room.game!.winner = 0
+    expect(setReplayStatus(room, TOKENS[1], true)).toBeNull()
+    expect(buildSnapshot(room, 0).seats[1]?.replaying).toBe(true)
+    expect(restartRoom(room, TOKENS[0])).toBeNull()
+    expect(restartRoom(room, TOKENS[2])).toBeNull()
+    expect(restartRoom(room, TOKENS[3])).toBeNull()
+    // 复盘中的玩家尚未准备，房间保持结算界面
+    expect(room.status).toBe('end')
+    expect(buildSnapshot(room, 0).restartVotes[1]).toBe(false)
+    expect(restartRoom(room, TOKENS[1])).toBeNull()
+    expect(room.status).toBe('setup')
+    expect(room.replaying[1]).toBe(false)
+  })
+
+  it('掉线玩家不阻塞新局准备', () => {
+    const room = createReadyRoom()
+    room.status = 'end'
+    room.game!.winner = 0
+    markConnected(room, TOKENS[3], false)
+    expect(restartRoom(room, TOKENS[0])).toBeNull()
+    expect(restartRoom(room, TOKENS[1])).toBeNull()
+    expect(restartRoom(room, TOKENS[2])).toBeNull()
+    expect(room.status).toBe('setup')
+  })
+
+  it('求和确认使用独立 15 秒计时，结束或超时后恢复回合剩余时间', () => {
+    const room = createReadyRoom()
+    room.deadline = Date.now() + 20_000
+    expect(requestRoomDraw(room, TOKENS[0])).toBeNull()
+    expect(room.deadline).toBeNull()
+    expect(room.drawDeadline).not.toBeNull()
+    expect(buildSnapshot(room, 0).drawDeadline).toBe(room.drawDeadline)
+    room.drawDeadline = Date.now() - 1
+    expect(timeoutRoom(room)).toBe(true)
+    expect(room.drawRequester).toBeNull()
+    expect(room.drawDeadline).toBeNull()
+    expect(room.deadline).not.toBeNull()
+    // 求和投票不应消耗原本约 20 秒的回合思考时间
+    expect((room.deadline as number) - Date.now()).toBeGreaterThan(15_000)
   })
 })

@@ -4,6 +4,7 @@ import { levelForScore, winRate } from '../game/levels'
 import { SEAT_NAMES } from '../game/pieces'
 import type { Seat, VisibilityMode } from '../game/types'
 import { getOnlineName, setOnlineName } from '../net/client'
+import { DRAW_SECONDS } from '../net/protocol'
 import { useJunqi } from '../store/gameStore'
 function ModalShell({
   title,
@@ -262,6 +263,9 @@ export function HelpModal() {
             <li>一队两家都出局，最后幸存的一队获胜。</li>
             <li>仅两名玩家且坐对位时自动开始双人对战：双方互为敌人，空位直接出局，最后幸存者获胜。</li>
             <li>任意玩家可请求求和，其余三家全部同意则本局和棋；双人对战由对手一人决定，单机模式电脑默认同意。</li>
+            <li>求和确认单独计时 15 秒，期间暂停回合计时；拒绝或超时后恢复本回合剩余思考时间。</li>
+            <li>联机角色卡会显示其他玩家状态：布阵中、已提交阵型、行动中、等待中、复盘中、结算中、已准备新局。</li>
+            <li>结算或复盘界面所有在线玩家都点击「准备新局」后才开始下一局，房间号保持不变。</li>
             <li>四家合计连续 70 步没有吃子，判和棋。</li>
             <li>司令阵亡后，该方军旗位置对所有人亮明。</li>
           </ul>
@@ -532,6 +536,25 @@ export function OnlineModal() {
           const swapPending =
             state.swapRequest !== null &&
             (state.swapRequest.from === seat || state.swapRequest.to === seat)
+          const statusText = !info
+            ? null
+            : state.roomStatus === 'setup'
+              ? info.confirmed
+                ? '已提交阵型'
+                : '布阵中'
+              : state.roomStatus === 'play'
+                ? state.game?.eliminated[seat]
+                  ? '已出局'
+                  : state.game?.turn === seat
+                    ? '行动中'
+                    : '等待中'
+                : state.roomStatus === 'end'
+                  ? state.restartVotes[seat]
+                    ? '已准备新局'
+                    : info.replaying
+                      ? '复盘中'
+                      : '结算中'
+                  : null
           return (
             <div className={`layout-row room-seat ${info ? '' : 'empty'}`} key={seat}>
               <div className="layout-info">
@@ -544,9 +567,17 @@ export function OnlineModal() {
                 <span>{SEAT_NAMES[seat]}</span>
               </div>
               <div className="layout-actions">
-                {info && (
-                  <span className={`seat-state ${info.confirmed ? 'done' : ''}`}>
-                    {info.confirmed ? '已提交阵型' : '布阵中'}
+                {statusText && (
+                  <span
+                    className={`seat-state ${
+                      statusText === '已提交阵型' ||
+                      statusText === '复盘中' ||
+                      statusText === '已准备新局'
+                        ? 'done'
+                        : ''
+                    }`}
+                  >
+                    {statusText}
                   </span>
                 )}
                 {swapPending && <span className="seat-state ready">换位中</span>}
@@ -611,11 +642,21 @@ export function OnlineModal() {
 
       {state.roomStatus === 'end' && (
         <div className="modal-actions">
-          {state.mySeat !== null && state.hostSeat === state.mySeat && (
-            <button type="button" className="btn btn-gold" onClick={() => state.onlineRestart()}>
-              再来一局
+          {state.mySeat !== null && (
+            <button
+              type="button"
+              className="btn btn-gold"
+              disabled={state.restartVotes[state.mySeat]}
+              onClick={() => state.onlineRestart()}
+            >
+              {state.restartVotes[state.mySeat] ? '已准备新局' : '准备新局'}
             </button>
           )}
+          <span className="online-wait">
+            {state.mySeat !== null && state.restartVotes[state.mySeat]
+              ? '等待其他在线玩家准备…'
+              : '所有在线玩家准备后开始下一局'}
+          </span>
           <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
             关闭
           </button>
@@ -696,10 +737,35 @@ export function DrawModal() {
     2: null,
     3: null,
   })
+  const [seconds, setSeconds] = useState(DRAW_SECONDS)
+  const online = state.settings.mode === 'online'
+  const drawDeadline = state.drawDeadline
 
   useEffect(() => {
     setVotes({ 0: null, 1: null, 2: null, 3: null })
+    setSeconds(DRAW_SECONDS)
   }, [requester])
+
+  useEffect(() => {
+    if (requester === null) return
+    const update = () => {
+      if (online) {
+        setSeconds(drawDeadline ? Math.max(0, Math.ceil((drawDeadline - Date.now()) / 1000)) : DRAW_SECONDS)
+      } else {
+        setSeconds((value) => (value > 0 ? value - 1 : 0))
+      }
+    }
+    if (online) update()
+    const timer = window.setInterval(update, 1000)
+    return () => window.clearInterval(timer)
+  }, [requester, online, drawDeadline])
+
+  // 本地热座没有服务端计时，15 秒内未提交则自动取消
+  useEffect(() => {
+    if (online || requester === null) return
+    if (seconds > 0) return
+    state.declineDraw('timeout')
+  }, [online, requester, seconds, state])
 
   if (state.settings.mode === 'online') {
     if (requester === null || !state.game) return null
@@ -715,7 +781,7 @@ export function DrawModal() {
     return (
       <ModalShell
         title="求和请求"
-        subtitle={`${requesterName} 请求本局和棋，需要其余玩家全部同意`}
+        subtitle={`${requesterName} 请求本局和棋，需要其余玩家全部同意（剩余 ${seconds}s）`}
         onClose={() => state.closeModal()}
       >
         <div className="layout-list">
@@ -757,7 +823,9 @@ export function DrawModal() {
             </button>
           </div>
         )}
-        <p className="import-note">其余三家全部同意后本局判和；任意一家拒绝则求和失败。</p>
+        <p className="import-note">
+          其余三家全部同意后本局判和；任意一家拒绝或 {DRAW_SECONDS} 秒内未全部确认则求和失败，恢复本回合剩余思考时间。
+        </p>
       </ModalShell>
     )
   }
@@ -774,7 +842,7 @@ export function DrawModal() {
   return (
     <ModalShell
       title="求和请求"
-      subtitle={`${requesterName} 请求本局和棋，需要其余玩家同意`}
+      subtitle={`${requesterName} 请求本局和棋，需要其余玩家同意（剩余 ${seconds}s）`}
       onClose={() => state.declineDraw()}
     >
       <div className="layout-list">
@@ -820,7 +888,9 @@ export function DrawModal() {
           取消
         </button>
       </div>
-      <p className="import-note">任意一家拒绝则求和失败；单机模式下电脑默认同意。</p>
+      <p className="import-note">
+        任意一家拒绝或 {DRAW_SECONDS} 秒内未提交则求和失败；单机模式下电脑默认同意。
+      </p>
     </ModalShell>
   )
 }
@@ -952,16 +1022,27 @@ export function ResultModal() {
       </div>
 
       <div className="modal-actions">
-        <button
-          type="button"
-          className="btn btn-orange"
-          onClick={() => {
-            state.newGame()
-            state.closeModal()
-          }}
-        >
-          再来一局
-        </button>
+        {state.settings.mode === 'online' ? (
+          <button
+            type="button"
+            className="btn btn-orange"
+            disabled={state.mySeat !== null && state.restartVotes[state.mySeat]}
+            onClick={() => state.onlineRestart()}
+          >
+            {state.mySeat !== null && state.restartVotes[state.mySeat] ? '已准备新局' : '准备新局'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-orange"
+            onClick={() => {
+              state.newGame()
+              state.closeModal()
+            }}
+          >
+            再来一局
+          </button>
+        )}
         <button type="button" className="btn btn-green" onClick={() => state.startReplay()}>
           查看复盘
         </button>

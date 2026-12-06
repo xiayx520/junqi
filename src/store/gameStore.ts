@@ -108,6 +108,7 @@ interface JunqiStore {
   strikes: Record<Seat, number>
   turnStartedAt: number
   drawRequester: Seat | null
+  drawDeadline: number | null
   modal: ModalKind
   toast: string | null
   comments: Record<number, string>
@@ -128,6 +129,7 @@ interface JunqiStore {
   onlineVotes: Record<Seat, boolean | null>
   roomDuel: boolean
   swapRequest: SwapRequest | null
+  restartVotes: Record<Seat, boolean>
 
   newGame: () => void
   randomizeSetup: () => void
@@ -141,7 +143,7 @@ interface JunqiStore {
   passTurn: (reason: 'skip' | 'timeout') => void
   requestDraw: () => void
   acceptDraw: () => void
-  declineDraw: () => void
+  declineDraw: (reason?: 'reject' | 'timeout') => void
   surrender: () => void
   dismissHandoff: () => void
   setPerspective: (seat: Seat) => void
@@ -177,6 +179,7 @@ interface JunqiStore {
 const emptyConfirmed = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
 const emptyStrikes = (): Record<Seat, number> => ({ 0: 0, 1: 0, 2: 0, 3: 0 })
 const emptyVotes = (): Record<Seat, boolean | null> => ({ 0: null, 1: null, 2: null, 3: null })
+const emptyReady = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
 const emptyRoomSeats = (): Array<SeatInfo | null> => [null, null, null, null]
 const allConfirmed = (confirmed: Record<Seat, boolean>) =>
   confirmed[0] && confirmed[1] && confirmed[2] && confirmed[3]
@@ -227,6 +230,7 @@ const startPartial = (
     strikes: emptyStrikes(),
     turnStartedAt: Date.now(),
     drawRequester: null,
+    drawDeadline: null,
     modal: 'none' as ModalKind,
     lastScores: null,
     lastScoreNote: null,
@@ -277,6 +281,7 @@ const finishedState = (
       `${winner === 'draw' ? '本局和棋' : winnerLabel(winner, nextProfiles)}。${note}`,
     ],
     drawRequester: null,
+    drawDeadline: null,
   }
 }
 
@@ -317,6 +322,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   strikes: emptyStrikes(),
   turnStartedAt: Date.now(),
   drawRequester: null,
+  drawDeadline: null,
   modal: 'none',
   toast: null,
   comments: {},
@@ -337,6 +343,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   onlineVotes: emptyVotes(),
   roomDuel: false,
   swapRequest: null,
+  restartVotes: emptyReady(),
 
   newGame: () => {
     if (get().settings.mode === 'online') {
@@ -365,6 +372,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       strikes: emptyStrikes(),
       turnStartedAt: Date.now(),
       drawRequester: null,
+      drawDeadline: null,
       modal: 'none',
       comments: {},
       effect: null,
@@ -817,6 +825,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({
       modal: 'draw',
       drawRequester: seat,
+      drawDeadline: null,
       systemLogs: [...systemLogs, `${name} 请求求和`],
     })
     playSound('select', settings.sound)
@@ -833,15 +842,20 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     playSound('lose', state.settings.sound)
   },
 
-  declineDraw: () => {
+  declineDraw: (reason) => {
     const state = get()
     if (state.drawRequester === null) return
+    const timeout = reason === 'timeout'
     set({
       modal: 'none',
       drawRequester: null,
-      systemLogs: [...state.systemLogs, '求和请求被拒绝'],
+      drawDeadline: null,
+      systemLogs: [
+        ...state.systemLogs,
+        timeout ? '求和请求超时，已取消' : '求和请求被拒绝',
+      ],
     })
-    get().showToast('求和请求被拒绝')
+    get().showToast(timeout ? '求和请求超时，已取消' : '求和请求被拒绝')
     playSound('select', state.settings.sound)
   },
 
@@ -925,6 +939,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       modal: 'none',
       effect: null,
     })
+    if (get().settings.mode === 'online') {
+      sendNet({ type: 'replay-status', active: true })
+    }
   },
 
   setReplayIndex: (index) => {
@@ -946,7 +963,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   exitReplay: () => {
-    const { replayOrigin } = get()
+    const { replayOrigin, settings } = get()
+    if (settings.mode === 'online') {
+      sendNet({ type: 'replay-status', active: false })
+    }
     if (replayOrigin === 'import') {
       set({
         stage: 'setup',
@@ -1038,6 +1058,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         strikes: emptyStrikes(),
         turnStartedAt: Date.now(),
         drawRequester: null,
+        drawDeadline: null,
         modal: 'none',
         effect: null,
         autoPlay: false,
@@ -1052,8 +1073,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         hostSeat: null,
         turnDeadline: null,
         onlineVotes: emptyVotes(),
-      roomDuel: false,
-      swapRequest: null,
+        roomDuel: false,
+        swapRequest: null,
+        restartVotes: emptyReady(),
         systemLogs: [...current.systemLogs, '已退出联机房间'],
       })
       return
@@ -1348,7 +1370,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       onlineVotes: emptyVotes(),
       roomDuel: false,
       swapRequest: null,
+      restartVotes: emptyReady(),
       drawRequester: null,
+      drawDeadline: null,
     })
     sendNet({ type: 'create', name, visibility, token: getToken(), version: RULES_VERSION })
   },
@@ -1376,7 +1400,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       onlineVotes: emptyVotes(),
       roomDuel: false,
       swapRequest: null,
+      restartVotes: emptyReady(),
       drawRequester: null,
+      drawDeadline: null,
     })
     sendNet({ type: 'join', roomId: id, name, token: getToken(), version: RULES_VERSION })
   },
@@ -1407,6 +1433,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       strikes: emptyStrikes(),
       turnStartedAt: Date.now(),
       drawRequester: null,
+      drawDeadline: null,
       modal: 'none',
       toast: null,
       effect: null,
@@ -1424,6 +1451,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       onlineVotes: emptyVotes(),
       roomDuel: false,
       swapRequest: null,
+      restartVotes: emptyReady(),
       systemLogs: [...state.systemLogs, '已退出联机房间'],
     })
   },
@@ -1454,10 +1482,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   onlineRestart: () => {
     const state = get()
-    if (state.mySeat === null || state.hostSeat !== state.mySeat) {
-      get().showToast('只有房主可以重新开局')
-      return
-    }
+    if (state.mySeat === null) return
     sendNet({ type: 'restart' })
   },
 
@@ -1494,8 +1519,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       hostSeat: snapshot.host,
       turnDeadline: snapshot.deadline,
       onlineVotes: snapshot.drawVotes,
+      drawDeadline: snapshot.drawDeadline ?? null,
       roomDuel: Boolean(snapshot.duel),
       swapRequest: snapshot.swapRequest ?? null,
+      restartVotes: snapshot.restartVotes ?? emptyReady(),
       strikes: snapshot.strikes,
       drawRequester: snapshot.drawRequester,
       perspective: state.mySeat === you ? state.perspective : you,
@@ -1590,8 +1617,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
 
     const finished = snapshot.status === 'end' || incoming.winner !== null
+    const alreadyEnd = state.stage === 'end' && state.game?.winner != null
+    const keepReplay = alreadyEnd && state.replayIndex !== null
     const modal: ModalKind = finished
-      ? 'result'
+      ? alreadyEnd
+        ? state.modal === 'draw' || state.modal === 'swap'
+          ? 'none'
+          : state.modal
+        : 'result'
       : snapshot.drawRequester !== null
         ? 'draw'
         : state.modal === 'draw' || state.modal === 'result' || state.modal === 'swap'
@@ -1603,8 +1636,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       stage: finished ? 'end' : 'play',
       game: incoming,
       timeline,
-      replayIndex: null,
-      replayOrigin: null,
+      replayIndex: keepReplay ? state.replayIndex : null,
+      replayOrigin: keepReplay ? state.replayOrigin : null,
       handoff: null,
       selected: null,
       legalTargets: [],

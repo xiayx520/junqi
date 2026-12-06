@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DRAW_SECONDS } from '../net/protocol'
 import { useJunqi } from '../store/gameStore'
 
 export const TURN_SECONDS = 30
@@ -14,39 +15,47 @@ export function TurnClock() {
   const strikes = useJunqi((state) => state.strikes)
   const online = useJunqi((state) => state.settings.mode === 'online')
   const deadline = useJunqi((state) => state.turnDeadline)
+  const drawRequester = useJunqi((state) => state.drawRequester)
+  const drawDeadline = useJunqi((state) => state.drawDeadline)
 
   const turn = game?.turn ?? null
   const winner = game?.winner ?? null
   const count = turn === null ? 0 : (strikes[turn] ?? 0)
+  const drawActive = online && drawRequester !== null && drawDeadline !== null
   const active =
     stage === 'play' &&
     game !== null &&
     winner === null &&
     replayIndex === null &&
     !handoff &&
-    (online ? deadline !== null : modal === 'none')
+    (online ? drawActive || deadline !== null : modal === 'none')
 
   const [remaining, setRemaining] = useState(TURN_SECONDS)
 
   useEffect(() => {
     if (online) {
-      setRemaining(deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : TURN_SECONDS)
+      if (drawActive) {
+        setRemaining(Math.max(0, Math.ceil((drawDeadline - Date.now()) / 1000)))
+      } else {
+        setRemaining(deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : TURN_SECONDS)
+      }
     } else {
       setRemaining(TURN_SECONDS)
     }
-  }, [turn, turnStartedAt, online, deadline])
+  }, [turn, turnStartedAt, online, deadline, drawActive, drawDeadline])
 
   useEffect(() => {
     if (!active) return
     const timer = window.setInterval(() => {
       if (online) {
-        setRemaining(deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : 0)
+        const target = drawActive ? drawDeadline : deadline
+        setRemaining(target ? Math.max(0, Math.ceil((target - Date.now()) / 1000)) : 0)
       } else {
         setRemaining((value) => (value > 0 ? value - 1 : 0))
       }
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [active, turn, turnStartedAt, online, deadline])
+  }, [active, turn, turnStartedAt, online, deadline, drawActive, drawDeadline])
 
   useEffect(() => {
     if (!active || online || remaining > 0) return
@@ -57,10 +66,16 @@ export function TurnClock() {
 
   return (
     <span
-      className={`mode-chip turn-clock${remaining <= 10 ? ' urgent' : ''}`}
-      title="每回合 30 秒；跳过与超时共用 5 次机会，累计 5 次判负"
+      className={`mode-chip turn-clock${remaining <= (drawActive ? 5 : 10) ? ' urgent' : ''}`}
+      title={
+        drawActive
+          ? `求和确认 ${DRAW_SECONDS} 秒，不影响本回合剩余思考时间`
+          : '每回合 30 秒；跳过与超时共用 5 次机会，累计 5 次判负'
+      }
     >
-      思考 {remaining}s · 跳过/超时 {count}/5
+      {drawActive
+        ? `求和确认 ${remaining}s`
+        : `思考 ${remaining}s · 跳过/超时 ${count}/5`}
     </span>
   )
 }

@@ -764,6 +764,30 @@
   z-index: 6;
 }
 
+.acting-ribbon.done {
+  color: #0d2a12;
+  background: linear-gradient(180deg, #c8f0b0, #6cb84b);
+  box-shadow:
+    inset 0 1px 0 rgba(240, 255, 230, 0.8),
+    0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.acting-ribbon.replay {
+  color: #062033;
+  background: linear-gradient(180deg, #bfe8ff, #5aa9d6);
+  box-shadow:
+    inset 0 1px 0 rgba(235, 250, 255, 0.8),
+    0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.acting-ribbon.settled {
+  color: #2a2410;
+  background: linear-gradient(180deg, #efe6c2, #b9a86a);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 225, 0.8),
+    0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
 .view-corner {
   position: absolute;
   left: 6px;

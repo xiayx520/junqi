@@ -1,7 +1,9 @@
 import type { GameState, Layout, Seat, VisibilityMode } from '../game/types'
 
 // 规则或协议变更时递增，用于拒绝仍在运行旧代码的联机客户端
-export const RULES_VERSION = 3
+export const RULES_VERSION = 5
+
+export const DRAW_SECONDS = 15
 
 export type RoomStatus = 'setup' | 'play' | 'end'
 
@@ -10,6 +12,7 @@ export interface SeatInfo {
   name: string
   connected: boolean
   confirmed: boolean
+  replaying: boolean
 }
 
 export interface SwapRequest {
@@ -31,6 +34,7 @@ export type ClientMessage =
   | { type: 'surrender' }
   | { type: 'draw' }
   | { type: 'draw-vote'; agree: boolean }
+  | { type: 'replay-status'; active: boolean }
   | { type: 'restart' }
 
 export interface Snapshot {
@@ -52,6 +56,8 @@ export interface Snapshot {
   deadline: number | null
   drawRequester: Seat | null
   drawVotes: Record<Seat, boolean | null>
+  drawDeadline: number | null
+  restartVotes: Record<Seat, boolean>
   logs: string[]
   scores: Record<Seat, number> | null
   scoreNote: string | null

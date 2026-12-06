@@ -11,7 +11,7 @@ import { SEAT_NAMES, teamOf } from '../src/game/pieces.ts'
 import { fromRelativeLayout, toRelativeLayout, validateLayout } from '../src/game/setup.ts'
 import { computeScores } from '../src/game/levels.ts'
 import type { GameState, Layout, Seat, Team, VisibilityMode } from '../src/game/types'
-import { RULES_VERSION, type RoomStatus, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol.ts'
+import { DRAW_SECONDS, RULES_VERSION, type RoomStatus, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol.ts'
 
 export const TURN_MS = 30_000
 const MAX_LOGS = 200
@@ -38,6 +38,12 @@ export interface JunqiRoom {
   deadline: number | null
   drawRequester: Seat | null
   drawVotes: Record<Seat, boolean | null>
+  // 求和确认独立计时：暂停回合计时并记录剩余时间，15 秒结束后恢复
+  drawDeadline: number | null
+  turnRemainingMs: number | null
+  replaying: Record<Seat, boolean>
+  // 联机结算后需所有在线玩家都点击「准备新局」才真正开始下一局
+  restartVotes: Record<Seat, boolean>
   logs: string[]
   scores: Record<Seat, number> | null
   scoreNote: string | null
@@ -50,6 +56,8 @@ const emptyLayouts = (): Record<Seat, Layout> => ({ 0: {}, 1: {}, 2: {}, 3: {} }
 const emptyConfirmed = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
 const emptyStrikes = (): Record<Seat, number> => ({ 0: 0, 1: 0, 2: 0, 3: 0 })
 const emptyVotes = (): Record<Seat, boolean | null> => ({ 0: null, 1: null, 2: null, 3: null })
+const emptyReplaying = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
+const emptyRestartVotes = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
 
 const pushLog = (room: JunqiRoom, line: string) => {
   room.logs.push(line)
@@ -101,6 +109,10 @@ export const createRoom = (
     deadline: null,
     drawRequester: null,
     drawVotes: emptyVotes(),
+    drawDeadline: null,
+    turnRemainingMs: null,
+    replaying: emptyReplaying(),
+    restartVotes: emptyRestartVotes(),
     logs: [`房间 ${id} 已创建，进入房间即可布阵`],
     scores: null,
     scoreNote: null,
@@ -140,10 +152,12 @@ export const markConnected = (room: JunqiRoom, token: string, connected: boolean
   if (slot.connected === connected) return
   slot.connected = connected
   if (!connected) {
+    room.replaying[seat] = false
     pushLog(room, `${slot.name} 掉线，座位将保留`)
     if (room.swapRequest && (room.swapRequest.from === seat || room.swapRequest.to === seat)) {
       room.swapRequest = null
     }
+    maybeStartNextGame(room)
   }
 }
 
@@ -184,8 +198,10 @@ export const leaveRoom = (room: JunqiRoom, token: string) => {
     return
   }
   slot.connected = false
+  room.replaying[seat] = false
   pushLog(room, `${slot.name} 离开对局，座位保留`)
   ensureHost(room)
+  if (room.status === 'end') maybeStartNextGame(room)
 }
 
 // 改名：进入房间后仍可调整昵称，避免多人都显示默认昵称
@@ -233,6 +249,10 @@ const beginGame = (room: JunqiRoom, duel: boolean) => {
   room.deadline = Date.now() + TURN_MS
   room.drawRequester = null
   room.drawVotes = emptyVotes()
+  room.drawDeadline = null
+  room.turnRemainingMs = null
+  room.replaying = emptyReplaying()
+  room.restartVotes = emptyRestartVotes()
   room.scores = null
   room.scoreNote = null
   pushLog(
@@ -358,6 +378,10 @@ const finishRoom = (room: JunqiRoom) => {
   room.deadline = null
   room.drawRequester = null
   room.drawVotes = emptyVotes()
+  room.drawDeadline = null
+  room.turnRemainingMs = null
+  room.replaying = emptyReplaying()
+  room.restartVotes = emptyRestartVotes()
   const active = occupiedSeats(room)
   const { scores, note } = computeScores(game.winner, game.moveCount, game.teams, active)
   room.scores = scores
@@ -381,6 +405,8 @@ const advanceRoom = (room: JunqiRoom) => {
   room.deadline = Date.now() + TURN_MS
   room.drawRequester = null
   room.drawVotes = emptyVotes()
+  room.drawDeadline = null
+  room.turnRemainingMs = null
 }
 
 const eliminatedMessage = (room: JunqiRoom, before: Record<Seat, boolean>, except: Seat) => {
@@ -461,6 +487,16 @@ export const roomSurrender = (room: JunqiRoom, token: string): string | null => 
   return null
 }
 
+const closeDraw = (room: JunqiRoom) => {
+  room.drawRequester = null
+  room.drawVotes = emptyVotes()
+  room.drawDeadline = null
+  if (room.status === 'play' && room.game?.winner == null) {
+    room.deadline = Date.now() + (room.turnRemainingMs ?? TURN_MS)
+  }
+  room.turnRemainingMs = null
+}
+
 export const requestRoomDraw = (room: JunqiRoom, token: string): string | null => {
   if (room.status !== 'play' || !room.game) return '对局尚未开始'
   if (room.game.winner !== null) return '对局已结束'
@@ -468,9 +504,13 @@ export const requestRoomDraw = (room: JunqiRoom, token: string): string | null =
   const seat = seatOfToken(room, token)
   if (seat === null) return '你不在房间中'
   if (room.game.eliminated[seat]) return '你已经出局'
+  // 求和确认独立计时 15 秒；暂停回合计时并保留剩余时间，确认结束后再恢复
+  room.turnRemainingMs = room.deadline === null ? TURN_MS : Math.max(1000, room.deadline - Date.now())
+  room.deadline = null
+  room.drawDeadline = Date.now() + DRAW_SECONDS * 1000
   room.drawRequester = seat
   room.drawVotes = emptyVotes()
-  pushLog(room, `${nameOf(room, seat)} 请求求和，等待其他玩家同意`)
+  pushLog(room, `${nameOf(room, seat)} 请求求和，等待其他玩家 ${DRAW_SECONDS} 秒内确认`)
   return null
 }
 
@@ -498,25 +538,54 @@ export const voteRoomDraw = (
     room.game = next
     room.timeline.push(cloneGame(next))
     room.deadline = null
+    room.drawDeadline = null
+    room.turnRemainingMs = null
     finishRoom(room)
   } else {
-    room.drawRequester = null
-    room.drawVotes = emptyVotes()
+    closeDraw(room)
     pushLog(room, '求和请求被拒绝')
   }
   return null
 }
 
 export const timeoutRoom = (room: JunqiRoom): boolean => {
-  if (room.status !== 'play' || !room.game || room.deadline === null) return false
-  if (Date.now() < room.deadline) return false
+  if (room.status !== 'play' || !room.game) return false
+  if (room.drawRequester !== null) {
+    if (room.drawDeadline === null || Date.now() < room.drawDeadline) return false
+    closeDraw(room)
+    pushLog(room, `求和请求 ${DRAW_SECONDS} 秒内未全部确认，已取消`)
+    return true
+  }
+  if (room.deadline === null || Date.now() < room.deadline) return false
   passBySeat(room, room.game.turn, 'timeout')
   return true
 }
 
 export const restartRoom = (room: JunqiRoom, token: string): string | null => {
-  if (token !== room.hostToken) return '只有房主可以重新开局'
   if (room.status === 'setup') return '当前已经在布阵阶段'
+  if (room.status !== 'end') return '对局进行中，结束后才能准备新局'
+  const seat = seatOfToken(room, token)
+  if (seat === null) return '你不在房间中'
+  if (room.restartVotes[seat]) return null
+  room.restartVotes[seat] = true
+  const connected = occupiedSeats(room).filter((item) => room.seats[item]?.connected)
+  const ready = connected.filter((item) => room.restartVotes[item]).length
+  pushLog(room, `${nameOf(room, seat)} 已准备新局（${ready}/${connected.length}）`)
+  maybeStartNextGame(room, connected)
+  return null
+}
+
+const maybeStartNextGame = (room: JunqiRoom, connected?: Seat[]) => {
+  if (room.status !== 'end') return
+  const active =
+    connected ?? occupiedSeats(room).filter((seat) => room.seats[seat]?.connected)
+  // 至少两名在线玩家准备后才开始，避免掉线只剩一人时意外重开
+  if (active.length < 2) return
+  if (!active.every((seat) => room.restartVotes[seat])) return
+  startNextGame(room)
+}
+
+const startNextGame = (room: JunqiRoom) => {
   room.status = 'setup'
   room.layouts = emptyLayouts()
   room.confirmed = emptyConfirmed()
@@ -528,9 +597,24 @@ export const restartRoom = (room: JunqiRoom, token: string): string | null => {
   room.deadline = null
   room.drawRequester = null
   room.drawVotes = emptyVotes()
+  room.drawDeadline = null
+  room.turnRemainingMs = null
+  room.replaying = emptyReplaying()
+  room.restartVotes = emptyRestartVotes()
   room.scores = null
   room.scoreNote = null
-  pushLog(room, '房主重新开局，请各家重新布阵')
+  pushLog(room, '所有在线玩家已准备，新的一局开始，请各家重新布阵')
+}
+
+export const setReplayStatus = (
+  room: JunqiRoom,
+  token: string,
+  active: boolean,
+): string | null => {
+  if (room.status !== 'end') return '对局结束后才能查看复盘'
+  const seat = seatOfToken(room, token)
+  if (seat === null) return '你不在房间中'
+  room.replaying[seat] = active
   return null
 }
 
@@ -542,6 +626,7 @@ export const buildSnapshot = (room: JunqiRoom, viewer: Seat): Snapshot => {
       name: slot.name,
       connected: slot.connected,
       confirmed: room.confirmed[index as Seat],
+      replaying: room.replaying[index as Seat],
     }
   })
 
@@ -581,6 +666,8 @@ export const buildSnapshot = (room: JunqiRoom, viewer: Seat): Snapshot => {
     deadline: room.deadline,
     drawRequester: room.drawRequester,
     drawVotes: { ...room.drawVotes },
+    drawDeadline: room.drawDeadline,
+    restartVotes: { ...room.restartVotes },
     logs: [...room.logs],
     scores: room.scores ? { ...room.scores } : null,
     scoreNote: room.scoreNote,
