@@ -1,4 +1,4 @@
-import { hqNodeIds, nodesById, railIncidence, roadAdjacency } from './board.ts'
+import { hqNodeIds, nodesById, railIncidence, railNodeIds, roadAdjacency } from './board.ts'
 import { resolveCombat } from './engine.ts'
 import { roadNeighbors } from './moves.ts'
 import { teamOf } from './pieces.ts'
@@ -49,8 +49,9 @@ const distanceToFlag = (flagNode: string, nodeId: string): number =>
   flagDistances.get(flagNode)?.get(nodeId) ?? Number.POSITIVE_INFINITY
 
 // 静态局面评估：队伍子力 + 行营控制 + 司令存活 + 军旗守卫
-export const materialEval = (board: Board, seat: Seat): number => {
-  const team = teamOf(seat)
+export const materialEval = (board: Board, seat: Seat, teams?: Record<Seat, Team>): number => {
+  const team = teams?.[seat] ?? teamOf(seat)
+  const teamOfOwner = (owner: Seat) => teams?.[owner] ?? teamOf(owner)
   const enemyTeam: Team = team === 0 ? 1 : 0
   let score = 0
   const commanderAlive: Record<Team, boolean> = { 0: false, 1: false }
@@ -58,10 +59,17 @@ export const materialEval = (board: Board, seat: Seat): number => {
   const enemyFlags: string[] = []
   for (const [nodeId, piece] of Object.entries(board)) {
     if (!piece) continue
-    const ownerTeam = teamOf(piece.owner)
+    const ownerTeam = teamOfOwner(piece.owner)
     const sign = ownerTeam === team ? 1 : -1
     score += sign * PIECE_VALUE[piece.type]
     if (nodesById[nodeId]?.kind === 'camp') score += sign * 4
+    if (nodesById[nodeId]?.kind === 'center') score += sign * 0.8
+    if (railNodeIds.has(nodeId)) {
+      score += sign * (piece.type === 'engineer' || piece.type === 'commander' ? 2.5 : 1)
+      if (piece.type === 'engineer') {
+        score += sign * Math.min(3, railIncidence[nodeId]?.length ?? 0) * 0.4
+      }
+    }
     if (piece.type === 'commander') commanderAlive[ownerTeam] = true
     if (piece.type === 'flag') {
       if (ownerTeam === team) ownFlags.push(nodeId)
@@ -76,14 +84,14 @@ export const materialEval = (board: Board, seat: Seat): number => {
     for (const neighbor of roadNeighbors(flagNode)) {
       const guard = board[neighbor]
       if (!guard) continue
-      if (teamOf(guard.owner) !== team) score -= 40
+      if (teamOfOwner(guard.owner) !== team) score -= 40
       else if (guard.type !== 'flag') score += 2.5
     }
   }
   // 军旗压力：敌方离己方军旗越近越危险；己方离敌方军旗越近越有夺旗机会
   for (const flagNode of ownFlags) {
     for (const [nodeId, piece] of Object.entries(board)) {
-      if (!piece || teamOf(piece.owner) === team) continue
+      if (!piece || teamOfOwner(piece.owner) === team) continue
       const distance = distanceToFlag(flagNode, nodeId)
       if (distance <= FLAG_PRESSURE_RANGE) {
         score -= (FLAG_PRESSURE_RANGE + 1 - distance) * FLAG_PRESSURE_WEIGHT
@@ -92,7 +100,7 @@ export const materialEval = (board: Board, seat: Seat): number => {
   }
   for (const flagNode of enemyFlags) {
     for (const [nodeId, piece] of Object.entries(board)) {
-      if (!piece || teamOf(piece.owner) !== team) continue
+      if (!piece || teamOfOwner(piece.owner) !== team) continue
       const distance = distanceToFlag(flagNode, nodeId)
       if (distance <= FLAG_PRESSURE_RANGE) {
         score += (FLAG_PRESSURE_RANGE + 1 - distance) * FLAG_PRESSURE_WEIGHT

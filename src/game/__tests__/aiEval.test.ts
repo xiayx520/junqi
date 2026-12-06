@@ -51,4 +51,13 @@ describe('司令亮旗与军旗压力评估', () => {
     ])
     expect(materialEval(near.board, 0)).toBeLessThan(materialEval(far.board, 0))
   })
+
+  it('双人自定义阵营按 game.teams 判定敌我', () => {
+    const game = stateWith([
+      [homeNodeId(0, 5, 2), 'commander', 0],
+      [homeNodeId(1, 5, 2), 'commander', 2],
+    ])
+    const teams = { 0: 0, 1: 1, 2: 1, 3: 0 } as const
+    expect(materialEval(game.board, 0, teams)).toBeLessThan(materialEval(game.board, 0))
+  })
 })

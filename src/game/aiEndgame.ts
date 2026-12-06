@@ -1,6 +1,6 @@
 import { materialEval } from './aiEval.ts'
 import { teamOf } from './pieces.ts'
-import type { Board, GameState, Seat } from './types.ts'
+import type { Board, GameState, Seat, Team } from './types.ts'
 
 // 剩余棋子数量低于该值时进入残局模式
 export const ENDGAME_TOTAL_PIECES = 18
@@ -28,9 +28,9 @@ export const isEndgame = (game: GameState): boolean =>
   countPieces(game.board) <= ENDGAME_TOTAL_PIECES
 
 // 残局评估：在子力基础上强化工兵拆雷与残局防守价值
-export const endgameEval = (board: Board, seat: Seat): number => {
-  const base = materialEval(board, seat)
-  const team = teamOf(seat)
+export const endgameEval = (board: Board, seat: Seat, teams?: Record<Seat, Team>): number => {
+  const base = materialEval(board, seat, teams)
+  const team = teams?.[seat] ?? teamOf(seat)
   let ownEngineers = 0
   let enemyMines = 0
   let ownMines = 0
@@ -38,7 +38,7 @@ export const endgameEval = (board: Board, seat: Seat): number => {
 
   Object.values(board).forEach((piece) => {
     if (!piece) return
-    const own = teamOf(piece.owner) === team
+    const own = (teams?.[piece.owner] ?? teamOf(piece.owner)) === team
     if (piece.type === 'engineer') {
       if (own) ownEngineers += 1
       else enemyEngineers += 1

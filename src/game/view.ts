@@ -21,7 +21,9 @@ export const visibleSeats = (
 ): Set<Seat> | null => {
   if (viewer === null || visibility === 'open') return null
   const seats = new Set<Seat>([viewer])
-  if (visibility === 'partner') seats.add(partnerOf(viewer))
+  if (visibility === 'partner') {
+    for (const teammate of teammatesOf(viewer, context?.teams)) seats.add(teammate)
+  }
   // 暗棋模式下自己出局后，队友的棋子对本家明牌
   if (context?.eliminated?.[viewer]) {
     for (const teammate of teammatesOf(viewer, context.teams)) {

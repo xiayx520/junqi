@@ -106,6 +106,7 @@ describe('工兵排雷与炸弹换子战术', () => {
   it('暗棋下工兵仍会估算后排暗子的地雷概率', () => {
     const game = stateWith([
       [homeNodeId(0, 2, 3), 'engineer', 0],
+      [homeNodeId(0, 2, 4), 'engineer', 0],
       [homeNodeId(0, 1, 3), 'mine', 1],
     ])
     const belief = buildBelief(game, 0, 'dark')
@@ -115,6 +116,22 @@ describe('工兵排雷与炸弹换子战术', () => {
     expect(estimate?.known).toBe(false)
     expect(estimate?.mineProbability ?? 0).toBeGreaterThan(0)
     expect(tacticalBonus(game, 0, move, belief)).toBeGreaterThan(0)
+  })
+
+  it('只剩最后一名工兵且敌方仍有地雷时会更加谨慎', () => {
+    const oneEngineer = stateWith([
+      [homeNodeId(0, 2, 3), 'engineer', 0],
+      [homeNodeId(0, 1, 3), 'mine', 1],
+    ])
+    const twoEngineers = stateWith([
+      [homeNodeId(0, 2, 3), 'engineer', 0],
+      [homeNodeId(0, 2, 4), 'engineer', 0],
+      [homeNodeId(0, 1, 3), 'mine', 1],
+    ])
+    const move = { from: homeNodeId(0, 2, 3), to: homeNodeId(0, 1, 3) }
+    expect(
+      tacticalBonus(twoEngineers, 0, move, buildBelief(twoEngineers, 0, 'dark')),
+    ).toBeGreaterThan(tacticalBonus(oneEngineer, 0, move, buildBelief(oneEngineer, 0, 'dark')))
   })
 
   it('AI 在多个选择中优先用炸弹炸司令', () => {

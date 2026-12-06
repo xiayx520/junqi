@@ -72,23 +72,34 @@ export const tacticalBonus = (
   const attacker = game.board[move.from]
   if (!attacker || attacker.owner !== seat) return 0
   const target = game.board[move.to]
+  const team = game.teams?.[seat] ?? teamOf(seat)
+  const teamOfOwner = (owner: Seat) => game.teams?.[owner] ?? teamOf(owner)
+  const hiddenNodes = new Set<string>()
+  belief.hidden.forEach((nodeIds) => nodeIds.forEach((nodeId) => hiddenNodes.add(nodeId)))
+  let ownEngineers = 0
+  let ownBombs = 0
+  let enemyMines = 0
+  Object.entries(game.board).forEach(([nodeId, piece]) => {
+    if (!piece) return
+    const own = teamOfOwner(piece.owner) === team
+    if (own && piece.type === 'engineer') ownEngineers += 1
+    if (own && piece.type === 'bomb') ownBombs += 1
+    if (!own && piece.type === 'mine' && !hiddenNodes.has(nodeId)) enemyMines += 1
+  })
+  belief.seats.forEach((seatBelief, owner) => {
+    if (teamOfOwner(owner) !== team) enemyMines += seatBelief.counts.mine ?? 0
+  })
   if (!target) {
     // 炸弹提前移动到已知大棋附近，为下一回合换子做准备
     if (attacker.type !== 'bomb') return 0
-    const hiddenNodes = new Set<string>()
-    belief.hidden.forEach((nodeIds) => nodeIds.forEach((nodeId) => hiddenNodes.add(nodeId)))
     const adjacentBig = roadAdjacency[move.to]?.some((nodeId) => {
       if (hiddenNodes.has(nodeId)) return false
       const piece = game.board[nodeId]
-      return (
-        piece &&
-        teamOf(piece.owner) !== teamOf(seat) &&
-        PIECE_VALUE[piece.type] >= 50
-      )
+      return piece && teamOfOwner(piece.owner) !== team && PIECE_VALUE[piece.type] >= 50
     })
     return adjacentBig ? 5 : 0
   }
-  if (teamOf(target.owner) === teamOf(seat)) return 0
+  if (teamOfOwner(target.owner) === team) return 0
 
   const estimate = estimateTarget(game, move, belief)
   if (!estimate) return 0
@@ -107,8 +118,10 @@ export const tacticalBonus = (
       else if (estimate.value >= 50) bonus -= 10
     } else {
       bonus -= (1 - mineProbability) * 5
+      // 只剩一名工兵且敌方还有地雷时，不轻易拿最后工兵赌低概率目标
+      if (ownEngineers <= 1 && enemyMines > 0 && mineProbability < 0.35) bonus -= 10
     }
-    return clamp(bonus, -14, 34)
+    return clamp(bonus, -18, 34)
   }
 
   if (attacker.type === 'bomb') {
@@ -119,12 +132,15 @@ export const tacticalBonus = (
     else if (expected <= 20) bonus -= 12
     if (estimate.known && estimate.value < 30) bonus -= 10
     if (!estimate.known) bonus -= estimate.mineProbability * 16
-    return clamp(bonus, -18, 32)
+    // 只剩最后一颗炸弹时，避免继续换小棋或地雷
+    if (ownBombs <= 1 && expected < 38) bonus -= 6
+    return clamp(bonus, -22, 32)
   }
 
   // 非工兵攻击高概率地雷会亏损，按攻击者价值扣分
   if (!estimate.known && estimate.mineProbability > 0.2) {
-    return clamp(-estimate.mineProbability * PIECE_VALUE[attacker.type] * 0.5, -18, 8)
+    const risk = ownEngineers === 0 && enemyMines > 0 ? 0.7 : 0.5
+    return clamp(-estimate.mineProbability * PIECE_VALUE[attacker.type] * risk, -22, 8)
   }
   return 0
 }

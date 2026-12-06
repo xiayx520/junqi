@@ -52,4 +52,14 @@ describe('暗子信念全量战报约束', () => {
       ),
     ).toBe(true)
   })
+
+  it('双人自定义阵营下队友棋子按 teams 视为可见', () => {
+    const layouts = emptyLayouts()
+    layouts[0][homeNodeId(0, 5, 2)] = 'commander'
+    layouts[1][homeNodeId(1, 5, 2)] = 'commander'
+    const game = createGame(layouts)
+    game.teams = { 0: 0, 1: 0, 2: 1, 3: 1 }
+    const belief = buildBelief(game, 0, 'partner')
+    expect(belief.hidden.has(1)).toBe(false)
+  })
 })

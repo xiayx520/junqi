@@ -8,6 +8,7 @@ import type {
   Piece,
   PieceType,
   Seat,
+  Team,
   VisibilityMode,
 } from './types.ts'
 
@@ -31,11 +32,12 @@ const collectHidden = (
   game: GameState,
   viewer: Seat,
   visibility: VisibilityMode,
+  context: { eliminated: Record<Seat, boolean>; teams?: Record<Seat, Team> },
 ): Map<Seat, string[]> => {
   const hidden = new Map<Seat, string[]>()
   for (const [nodeId, piece] of Object.entries(game.board)) {
     if (!piece) continue
-    if (canSeePiece(piece, viewer, visibility, game.revealedFlags)) continue
+    if (canSeePiece(piece, viewer, visibility, game.revealedFlags, context)) continue
     const list = hidden.get(piece.owner) ?? []
     list.push(nodeId)
     hidden.set(piece.owner, list)
@@ -82,9 +84,13 @@ export const buildBelief = (
   history: GameState[] = [],
   records?: MoveRecord[],
 ): BeliefModel => {
-  const visible = visibleSeats(seat, visibility)
+  const visible = visibleSeats(seat, visibility, {
+    eliminated: game.eliminated,
+    teams: game.teams,
+  })
   const canKnow = (owner: Seat) => visible === null || visible.has(owner)
-  const hidden = collectHidden(game, seat, visibility)
+  const context = { eliminated: game.eliminated, teams: game.teams }
+  const hidden = collectHidden(game, seat, visibility, context)
   const knownRecords = collectHistoryRecords(game, history, records)
 
   const movedIds = new Set<string>()

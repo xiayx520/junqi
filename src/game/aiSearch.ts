@@ -49,8 +49,8 @@ const eliminateFast = (state: GameState, seat: Seat): GameState => {
   return next
 }
 
-// 轻量走子：不生成战报与完整时间线，供 MCTS 快速推演
-const applyFast = (state: GameState, move: Move): GameState => {
+// 轻量走子：不生成战报与完整时间线，供 MCTS / 残局搜索快速推演
+export const applyFast = (state: GameState, move: Move): GameState => {
   const board = { ...state.board }
   const attacker = board[move.from]
   if (!attacker) return state
@@ -154,7 +154,9 @@ const rollout = (
   }
   if (state.winner === 'draw') return 0
   if (state.winner !== null) return state.winner === team ? 100_000 : -100_000
-  return endgame ? endgameEval(state.board, seat) : materialEval(state.board, seat)
+  return endgame
+    ? endgameEval(state.board, seat, start.teams)
+    : materialEval(state.board, seat, start.teams)
 }
 
 interface RootStat {
