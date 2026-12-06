@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest'
+import { createAiGameLayouts, createAiLayout } from '../aiLayout'
+import { nodesById, roadAdjacency } from '../board'
+import { mulberry32, validateLayout } from '../setup'
+import type { Seat } from '../types'
+
+const findPieceNode = (layout: Record<string, string>, type: string): string | undefined =>
+  Object.entries(layout).find(([, pieceType]) => pieceType === type)?.[0]
+
+describe('规则化 AI 布阵', () => {
+  it('四家 AI 阵型合法，军旗/地雷/炸弹位置符合规则', () => {
+    for (const seat of [0, 1, 2, 3] as Seat[]) {
+      const layout = createAiLayout(seat, mulberry32(seat + 10))
+      expect(validateLayout(seat, layout)).toEqual([])
+
+      const flagNode = findPieceNode(layout, 'flag')
+      expect(flagNode).toBeTruthy()
+      if (!flagNode) continue
+      expect(nodesById[flagNode].kind).toBe('hq')
+
+      const mines = Object.entries(layout)
+        .filter(([, type]) => type === 'mine')
+        .map(([nodeId]) => nodeId)
+      expect(mines).toHaveLength(3)
+      expect(mines.some((nodeId) => roadAdjacency[flagNode].includes(nodeId))).toBe(true)
+
+      const bombs = Object.entries(layout)
+        .filter(([, type]) => type === 'bomb')
+        .map(([nodeId]) => nodeId)
+      expect(bombs).toHaveLength(2)
+      expect(bombs.every((nodeId) => nodesById[nodeId].r <= 4)).toBe(true)
+
+      const commanderNode = findPieceNode(layout, 'commander')
+      expect(commanderNode).toBeTruthy()
+      if (commanderNode) expect(nodesById[commanderNode].kind).not.toBe('hq')
+    }
+  })
+
+  it('单机开局中电脑三家使用规则阵型且全部合法', () => {
+    const layouts = createAiGameLayouts(mulberry32(99))
+    for (const seat of [0, 1, 2, 3] as Seat[]) {
+      expect(validateLayout(seat, layouts[seat])).toEqual([])
+    }
+  })
+})

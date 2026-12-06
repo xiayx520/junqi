@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { HUMAN_SEAT } from '../game/ai'
 import { chooseAiMoveAsync } from '../game/aiClient'
+import { createAiGameLayouts } from '../game/aiLayout'
 import {
   advanceTurnFrom,
   applyMove,
@@ -402,8 +403,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       get().onlineRestart()
       return
     }
-    const layouts = createRandomLayouts()
     const settings = get().settings
+    const layouts = settings.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
     const aiMode = settings.mode === 'ai'
     set({
       stage: 'setup',
@@ -454,7 +455,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   randomizeAllAndStart: () => {
     const { settings, profiles, systemLogs } = get()
-    const layouts = createRandomLayouts()
+    const layouts =
+      settings.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
     set({
       layouts,
       ...startPartial(layouts, settings, profiles, [...systemLogs, '四家已随机布阵']),

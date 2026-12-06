@@ -101,6 +101,16 @@ export const buildBelief = (
     }
   }
 
+  const nodeByPieceId = new Map<string, string>()
+  Object.entries(game.board).forEach(([nodeId, piece]) => {
+    if (piece) nodeByPieceId.set(piece.id, nodeId)
+  })
+  const lastTouchIndex = new Map<string, number>()
+  knownRecords.forEach((record) => {
+    lastTouchIndex.set(record.from, Math.max(lastTouchIndex.get(record.from) ?? 0, record.index))
+    lastTouchIndex.set(record.to, Math.max(lastTouchIndex.get(record.to) ?? 0, record.index))
+  })
+
   const seats = new Map<Seat, HiddenSeatBelief>()
   hidden.forEach((nodeIds, owner) => {
     const nodeSet = new Set(nodeIds)
@@ -132,34 +142,37 @@ export const buildBelief = (
       if (list.includes('flag')) flagNodes.push(nodeId)
     }
 
-    // 最新一次战报的强弱约束（仅使用公开结果与已确认棋种）
-    const record = game.record
-    if (record) {
+    // 遍历全部历史战报，用公开战果反复缩小暗子可能棋种
+    for (const record of knownRecords) {
       const attackerRank = PIECE_DEFS[record.pieceType].rank
+      // 我方进攻失败：存活下来的防守方一定比进攻方大（工兵对地雷除外）
       if (record.seat === seat && record.outcome === 'defenderWins') {
+        if (lastTouchIndex.get(record.to) !== record.index) continue
         const defender = game.board[record.to]
-        if (defender && defender.owner === owner && nodeSet.has(record.to)) {
-          const current = allowed.get(record.to) ?? []
-          const filtered = current.filter((type) =>
-            type === 'mine' ? attackerRank !== 1 : PIECE_DEFS[type].rank > attackerRank,
-          )
-          if (filtered.length) allowed.set(record.to, filtered)
-        }
+        if (!defender || defender.owner !== owner || !nodeSet.has(record.to)) continue
+        const current = allowed.get(record.to) ?? []
+        const filtered = current.filter((type) =>
+          type === 'mine' ? attackerRank !== 1 : PIECE_DEFS[type].rank > attackerRank,
+        )
+        if (filtered.length) allowed.set(record.to, filtered)
+        continue
       }
-      const attacker = record.seat !== seat ? game.board[record.to] : null
+      // 敌方进攻获胜：活下来的进攻方一定大于被吃掉的已知棋种
       if (
-        attacker &&
-        attacker.owner === owner &&
-        nodeSet.has(record.to) &&
+        record.seat !== seat &&
+        record.outcome === 'attackerWins' &&
         record.capturedOwner !== null &&
         record.capturedType !== null &&
-        record.outcome === 'attackerWins' &&
         canKnow(record.capturedOwner)
       ) {
+        const attackerNode = nodeByPieceId.get(record.pieceId)
+        if (!attackerNode || !nodeSet.has(attackerNode)) continue
+        const piece = game.board[attackerNode]
+        if (!piece || piece.owner !== owner) continue
         const defenderRank = PIECE_DEFS[record.capturedType].rank
-        const current = allowed.get(record.to) ?? []
+        const current = allowed.get(attackerNode) ?? []
         const filtered = current.filter((type) => PIECE_DEFS[type].rank > defenderRank)
-        if (filtered.length) allowed.set(record.to, filtered)
+        if (filtered.length) allowed.set(attackerNode, filtered)
       }
     }
 

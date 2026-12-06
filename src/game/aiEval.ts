@@ -1,4 +1,4 @@
-import { nodesById } from './board.ts'
+import { hqNodeIds, nodesById, railIncidence, roadAdjacency } from './board.ts'
 import { resolveCombat } from './engine.ts'
 import { roadNeighbors } from './moves.ts'
 import { teamOf } from './pieces.ts'
@@ -20,6 +20,34 @@ export const PIECE_VALUE: Record<PieceType, number> = {
   bomb: 35,
 }
 
+// 司令阵亡会让军旗亮出，除子力损失外还有额外的战略代价
+const COMMANDER_DEATH_VALUE = 24
+const FLAG_PRESSURE_RANGE = 3
+const FLAG_PRESSURE_WEIGHT = 2.5
+
+// 预先计算从每个大本营到全盘的近似最短距离，用于军旗压力和夺旗路径评估
+const flagDistances = new Map<string, Map<string, number>>()
+for (const start of hqNodeIds) {
+  const distances = new Map<string, number>([[start, 0]])
+  const queue: string[] = [start]
+  for (let index = 0; index < queue.length; index += 1) {
+    const current = queue[index]
+    const distance = distances.get(current) ?? 0
+    const neighbors = new Set<string>()
+    ;(roadAdjacency[current] ?? []).forEach((nodeId) => neighbors.add(nodeId))
+    ;(railIncidence[current] ?? []).forEach((incidence) => neighbors.add(incidence.to))
+    neighbors.forEach((nodeId) => {
+      if (distances.has(nodeId)) return
+      distances.set(nodeId, distance + 1)
+      queue.push(nodeId)
+    })
+  }
+  flagDistances.set(start, distances)
+}
+
+const distanceToFlag = (flagNode: string, nodeId: string): number =>
+  flagDistances.get(flagNode)?.get(nodeId) ?? Number.POSITIVE_INFINITY
+
 // 静态局面评估：队伍子力 + 行营控制 + 司令存活 + 军旗守卫
 export const materialEval = (board: Board, seat: Seat): number => {
   const team = teamOf(seat)
@@ -27,6 +55,7 @@ export const materialEval = (board: Board, seat: Seat): number => {
   let score = 0
   const commanderAlive: Record<Team, boolean> = { 0: false, 1: false }
   const ownFlags: string[] = []
+  const enemyFlags: string[] = []
   for (const [nodeId, piece] of Object.entries(board)) {
     if (!piece) continue
     const ownerTeam = teamOf(piece.owner)
@@ -34,11 +63,14 @@ export const materialEval = (board: Board, seat: Seat): number => {
     score += sign * PIECE_VALUE[piece.type]
     if (nodesById[nodeId]?.kind === 'camp') score += sign * 4
     if (piece.type === 'commander') commanderAlive[ownerTeam] = true
-    if (piece.type === 'flag' && ownerTeam === team) ownFlags.push(nodeId)
+    if (piece.type === 'flag') {
+      if (ownerTeam === team) ownFlags.push(nodeId)
+      else enemyFlags.push(nodeId)
+    }
   }
-  // 司令阵亡是重大损失，敌方司令阵亡是重大收获
-  if (!commanderAlive[team]) score -= 12
-  if (!commanderAlive[enemyTeam]) score += 12
+  // 司令阵亡是重大损失，敌方司令阵亡是重大收获；同时军旗会亮出
+  if (!commanderAlive[team]) score -= COMMANDER_DEATH_VALUE
+  if (!commanderAlive[enemyTeam]) score += COMMANDER_DEATH_VALUE
   // 军旗守卫：敌军逼近己方军旗扣分，己方棋子拱卫军旗加分
   for (const flagNode of ownFlags) {
     for (const neighbor of roadNeighbors(flagNode)) {
@@ -46,6 +78,26 @@ export const materialEval = (board: Board, seat: Seat): number => {
       if (!guard) continue
       if (teamOf(guard.owner) !== team) score -= 40
       else if (guard.type !== 'flag') score += 2.5
+    }
+  }
+  // 军旗压力：敌方离己方军旗越近越危险；己方离敌方军旗越近越有夺旗机会
+  for (const flagNode of ownFlags) {
+    for (const [nodeId, piece] of Object.entries(board)) {
+      if (!piece || teamOf(piece.owner) === team) continue
+      const distance = distanceToFlag(flagNode, nodeId)
+      if (distance <= FLAG_PRESSURE_RANGE) {
+        score -= (FLAG_PRESSURE_RANGE + 1 - distance) * FLAG_PRESSURE_WEIGHT
+      }
+    }
+  }
+  for (const flagNode of enemyFlags) {
+    for (const [nodeId, piece] of Object.entries(board)) {
+      if (!piece || teamOf(piece.owner) !== team) continue
+      const distance = distanceToFlag(flagNode, nodeId)
+      if (distance <= FLAG_PRESSURE_RANGE) {
+        score += (FLAG_PRESSURE_RANGE + 1 - distance) * FLAG_PRESSURE_WEIGHT
+        if (distance === 1) score += 4
+      }
     }
   }
   return score
