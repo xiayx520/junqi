@@ -554,6 +554,11 @@ const beginGame = (room: JunqiRoom, duel: boolean) => {
       if (!room.seats[seat]) room.game.eliminated[seat] = true
     }
   }
+  // 双人局可能坐在 1/3 号位：跳过空位 / 已出局座位，避免首回合轮到无人可操作的座位
+  if (room.game.eliminated[room.game.turn]) {
+    const firstAlive = SEATS.find((seat) => !room.game?.eliminated[seat])
+    if (firstAlive !== undefined) room.game.turn = firstAlive
+  }
   room.timeline = [cloneGame(room.game)]
   room.strikes = emptyStrikes()
   const firstConnected = room.seats[room.game.turn]?.connected ?? true

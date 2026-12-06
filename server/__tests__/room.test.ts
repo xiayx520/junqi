@@ -344,6 +344,25 @@ describe('联机房间状态机', () => {
     expect(room.duel).toBe(false)
   })
 
+  it('双人局坐在 1/3 号位时由 1 号位先走，不会轮到空座位超时', () => {
+    const room = createRoom('DUEL13', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    // 房主从 0 号位移到 3 号位，形成 1/3 对位双人局
+    expect(requestSwap(room, TOKENS[0], 3)).toBeNull()
+    expect(room.seats[0]).toBeNull()
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[3])).toBeNull()
+    expect(submitLayout(room, TOKENS[1], layouts[1])).toBeNull()
+    expect(room.status).toBe('play')
+    expect(room.duel).toBe(true)
+    // 不能从空着的 0 号位开始，否则会出现「下方玩家超时未行动」
+    expect(room.game?.turn).toBe(1)
+    expect(room.game?.eliminated[0]).toBe(true)
+    expect(room.game?.eliminated[2]).toBe(true)
+    expect((room.deadline as number) - Date.now()).toBeGreaterThan(25_000)
+    expect(timeoutRoom(room)).toBe(false)
+  })
+
   it('所有在线玩家都准备后才开始新一局，房间不变；对局进行中不能准备', () => {
     const room = createReadyRoom()
     expect(restartRoom(room, TOKENS[1])).toBe('对局进行中，结束后才能准备新局')
