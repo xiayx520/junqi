@@ -99,7 +99,9 @@ export const describeRecord = (
   }
 }
 
-export const recordTouchesFlag = (record: MoveRecord): boolean => record.outcome === 'flagCaptured'
+export const recordTouchesFlag = (record: MoveRecord): boolean =>
+  record.outcome === 'flagCaptured' ||
+  (record.outcome === 'bothDie' && record.capturedType === 'flag')
 
 export const flagRevealedFor = (
   seat: Seat,

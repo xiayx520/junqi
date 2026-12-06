@@ -44,15 +44,22 @@ const collectHidden = (
 }
 
 // 汇总历史战报；按步数去重，只保留每步最新记录
-const gatherRecords = (game: GameState, history: GameState[]): MoveRecord[] => {
+export const collectHistoryRecords = (
+  game: GameState,
+  history: GameState[] = [],
+  records: MoveRecord[] = [],
+): MoveRecord[] => {
   const byIndex = new Map<number, MoveRecord>()
-  for (const state of history) {
-    if (state.record) byIndex.set(state.record.index, state.record)
+  records.forEach((record) => byIndex.set(record.index, record))
+  if (records.length === 0) {
+    for (const state of history) {
+      if (state.record) byIndex.set(state.record.index, state.record)
+    }
   }
   if (game.record) byIndex.set(game.record.index, game.record)
-  const records: MoveRecord[] = []
-  byIndex.forEach((record) => records.push(record))
-  return records.sort((a, b) => a.index - b.index)
+  const result: MoveRecord[] = []
+  byIndex.forEach((record) => result.push(record))
+  return result.sort((a, b) => a.index - b.index)
 }
 
 const emptyCounts = (): TypeCounts => {
@@ -73,15 +80,16 @@ export const buildBelief = (
   seat: Seat,
   visibility: VisibilityMode,
   history: GameState[] = [],
+  records?: MoveRecord[],
 ): BeliefModel => {
   const visible = visibleSeats(seat, visibility)
   const canKnow = (owner: Seat) => visible === null || visible.has(owner)
   const hidden = collectHidden(game, seat, visibility)
-  const records = gatherRecords(game, history)
+  const knownRecords = collectHistoryRecords(game, history, records)
 
   const movedIds = new Set<string>()
   const deadKnown: Partial<Record<Seat, TypeCounts>> = {}
-  for (const record of records) {
+  for (const record of knownRecords) {
     movedIds.add(record.pieceId)
     if (
       record.capturedOwner !== null &&

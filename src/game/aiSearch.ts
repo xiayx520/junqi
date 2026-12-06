@@ -1,6 +1,9 @@
 import { getAllLegalMoves } from './moves.ts'
 import { resolveCombat, teamOfSeat } from './engine.ts'
 import { materialEval, quickMoveScore } from './aiEval.ts'
+import { openingBonus } from './aiBook.ts'
+import { tacticalBonus } from './aiTactics.ts'
+import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
 import type { GameState, Move, Seat, Team } from './types.ts'
 import type { BeliefModel } from './aiBelief.ts'
 import { sampleBoardFromBelief } from './aiBelief.ts'
@@ -95,6 +98,14 @@ const applyFast = (state: GameState, move: Move): GameState => {
     if (attacker.type === 'commander') flags[attacker.owner] = true
     if (defender?.type === 'commander') flags[defender.owner] = true
     next.revealedFlags = flags
+    // 炸弹炸毁军旗：军旗方全军覆没
+    if (defender?.type === 'flag') {
+      next.eliminated = { ...state.eliminated, [defender.owner]: true }
+      removeOwnerPieces(next, defender.owner)
+      if (teamEliminated(next, teamOfSeat(next, defender.owner))) {
+        next.winner = teamOfSeat(next, defender.owner) === 0 ? 1 : 0
+      }
+    }
   }
 
   if (next.winner === null && next.noCaptureMoves >= 70) next.winner = 'draw'
@@ -122,7 +133,13 @@ const rolloutMove = (state: GameState, rng: Rng): Move | null => {
 }
 
 // 启发式引导的推演：终局按队伍胜负，未终局按静态评估
-const rollout = (start: GameState, seat: Seat, rng: Rng, depth: number): number => {
+const rollout = (
+  start: GameState,
+  seat: Seat,
+  rng: Rng,
+  depth: number,
+  endgame: boolean,
+): number => {
   const team = teamOfSeat(start, seat)
   let state = start
   for (let step = 0; step < depth; step += 1) {
@@ -137,7 +154,7 @@ const rollout = (start: GameState, seat: Seat, rng: Rng, depth: number): number 
   }
   if (state.winner === 'draw') return 0
   if (state.winner !== null) return state.winner === team ? 100_000 : -100_000
-  return materialEval(state.board, seat)
+  return endgame ? endgameEval(state.board, seat) : materialEval(state.board, seat)
 }
 
 interface RootStat {
@@ -164,22 +181,28 @@ export const chooseMcts = (
   const moves = getAllLegalMoves(game, seat)
   if (moves.length === 0) return null
 
-  // 启发式先验：在信念抽样局面上用快速评估预排候选
-  const priorBoards = Array.from({ length: 6 }, () =>
+  const endgame = isEndgame(game)
+  // 启发式先验：在信念抽样局面上用快速评估预排候选，并叠加开局库偏好
+  const priorBoards = Array.from({ length: endgame ? 10 : 6 }, () =>
     sampleBoardFromBelief(game, belief, rng),
   )
   const priors = moves.map((move) => {
     let total = 0
     for (const board of priorBoards) total += quickMoveScore(board, move, () => 0)
-    return total / priorBoards.length
+    return (
+      total / priorBoards.length +
+      openingBonus(game, seat, move) +
+      tacticalBonus(game, seat, move, belief)
+    )
   })
   const minPrior = Math.min(...priors)
   const offset = minPrior < 0 ? -minPrior + 1 : 1
   const sum = priors.reduce((acc, value) => acc + value + offset, 0) || 1
   const priorNorm = priors.map((value) => ((value + offset) / sum) * moves.length)
 
-  const determinizations = Array.from({ length: 24 }, () =>
-    sampleBoardFromBelief(game, belief, rng),
+  const determinizations = Array.from(
+    { length: endgame ? ENDGAME.mctsDeterminizations : 24 },
+    () => sampleBoardFromBelief(game, belief, rng),
   )
   const stats: RootStat[] = moves.map((_, index) => ({
     visits: 0,
@@ -189,10 +212,12 @@ export const chooseMcts = (
 
   const budget = Math.max(20, Math.min(timeBudgetMs, 3000))
   const deadline = now() + budget
+  const iterationCap = endgame ? Math.max(maxIterations, ENDGAME.mctsMaxIterations) : maxIterations
+  const rolloutDepth = endgame ? ENDGAME.mctsRolloutDepth : 16
   let iterations = 0
   let totalVisits = 0
 
-  while (iterations < maxIterations && now() < deadline) {
+  while (iterations < iterationCap && now() < deadline) {
     const board = determinizations[iterations % determinizations.length]
     let index = -1
     let bestPrior = -Infinity
@@ -218,7 +243,13 @@ export const chooseMcts = (
     }
 
     const rootState: GameState = { ...game, board }
-    const value = rollout(applyFast(rootState, moves[index]), seat, rng, 16)
+    const value = rollout(
+      applyFast(rootState, moves[index]),
+      seat,
+      rng,
+      rolloutDepth,
+      endgame,
+    )
     stats[index].visits += 1
     stats[index].value += value
     totalVisits += 1

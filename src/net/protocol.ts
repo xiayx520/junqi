@@ -1,7 +1,7 @@
 import type { GameState, Layout, Seat, VisibilityMode } from '../game/types'
 
 // 规则或协议变更时递增，用于拒绝仍在运行旧代码的联机客户端
-export const RULES_VERSION = 7
+export const RULES_VERSION = 8
 
 export const DRAW_SECONDS = 15
 

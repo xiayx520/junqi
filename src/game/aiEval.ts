@@ -69,10 +69,23 @@ export const quickMoveScore = (board: Board, move: Move, rng: () => number): num
   switch (result.outcome) {
     case 'flagCaptured':
       return 10_000
-    case 'attackerWins':
-      return dV - aV * 0.25 + rng() * 0.5
-    case 'bothDie':
+    case 'attackerWins': {
+      // 工兵拆雷本身就有战略价值，额外加分
+      const mineBonus = defender?.type === 'mine' ? 10 : 0
+      return dV - aV * 0.25 + mineBonus + rng() * 0.5
+    }
+    case 'bothDie': {
+      // 炸弹炸军旗同归于尽，但军旗方全军覆没，属于直接获胜
+      if (defender?.type === 'flag') return 10_000
+      // 炸弹换子：按目标价值净赚/净亏计算，优先炸司令、军长、师长
+      if (attacker.type === 'bomb') {
+        const targetValue = dV
+        const highValueBonus = targetValue >= 50 ? 15 : targetValue <= 20 ? -8 : 0
+        return targetValue - PIECE_VALUE.bomb + highValueBonus + rng() * 0.5
+      }
+      // 对方是炸弹：小子换炸弹赚，大子换炸弹亏
       return dV - aV * 0.55 + rng() * 0.5
+    }
     case 'defenderWins':
       return -aV * 0.85 + rng() * 0.5
     case 'move':

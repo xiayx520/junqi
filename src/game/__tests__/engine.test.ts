@@ -297,6 +297,7 @@ describe('战斗与胜负', () => {
   it('炸弹与任何棋子同归于尽，工兵能挖雷', () => {
     expect(resolveCombat(piece('bomb', 0), piece('commander', 1)).outcome).toBe('bothDie')
     expect(resolveCombat(piece('commander', 0), piece('bomb', 1)).outcome).toBe('bothDie')
+    expect(resolveCombat(piece('bomb', 0), piece('flag', 1)).outcome).toBe('bothDie')
     expect(resolveCombat(piece('engineer', 0), piece('mine', 1)).outcome).toBe('attackerWins')
     expect(resolveCombat(piece('commander', 0), piece('mine', 1)).outcome).toBe('defenderWins')
   })
@@ -349,6 +350,20 @@ describe('战斗与胜负', () => {
     expect(result.state.eliminated[0]).toBe(true)
     expect(result.state.winner).toBeNull()
     expect(Object.values(result.state.board).filter((p) => p?.owner === 0)).toHaveLength(0)
+  })
+
+  it('炸弹碰军旗双方消失，军旗方全军覆没', () => {
+    const state = emptyState()
+    state.turn = 0
+    put(state, 'h0-5-1', 'bomb', 0)
+    put(state, 'h0-0-1', 'flag', 1)
+    put(state, 'h1-5-2', 'companyCommander', 1)
+    const result = applyMove(state, { from: 'h0-5-1', to: 'h0-0-1' })
+    expect(result.record.outcome).toBe('bothDie')
+    expect(result.state.board['h0-5-1']).toBeNull()
+    expect(result.state.board['h0-0-1']).toBeNull()
+    expect(result.state.eliminated[1]).toBe(true)
+    expect(Object.values(result.state.board).filter((item) => item?.owner === 1)).toHaveLength(0)
   })
 
   it('一家无子可走时自动出局', () => {

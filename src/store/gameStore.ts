@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { chooseAiMove, HUMAN_SEAT } from '../game/ai'
+import { HUMAN_SEAT } from '../game/ai'
+import { chooseAiMoveAsync } from '../game/aiClient'
 import {
   advanceTurnFrom,
   applyMove,
@@ -699,15 +700,37 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (stage !== 'play' || !game || replayIndex !== null || handoff) return
     if (settings.mode !== 'ai' || game.turn === HUMAN_SEAT || game.winner !== null) return
 
-    const move = chooseAiMove(game, game.turn, settings.visibility, {
+    const gameAtTurn = game
+    const seat = game.turn
+    const moveCount = game.moveCount
+    void chooseAiMoveAsync(gameAtTurn, seat, settings.visibility, {
       difficulty: settings.aiDifficulty,
       history: state.timeline,
       timeBudgetMs: settings.aiTimeBudgetMs,
     })
-    if (!move) return
-    const targets = getLegalMoves(game, move.from).map((item) => item.to)
-    set({ selected: move.from, legalTargets: targets })
-    get().performMove(move.to)
+      .then((move) => {
+        if (!move) return
+        const current = get()
+        const currentGame = current.game
+        if (
+          current.stage !== 'play' ||
+          current.settings.mode !== 'ai' ||
+          current.replayIndex !== null ||
+          current.handoff ||
+          currentGame !== gameAtTurn ||
+          currentGame.turn !== seat ||
+          currentGame.moveCount !== moveCount ||
+          currentGame.winner !== null
+        ) {
+          return
+        }
+        const targets = getLegalMoves(gameAtTurn, move.from).map((item) => item.to)
+        set({ selected: move.from, legalTargets: targets })
+        get().performMove(move.to)
+      })
+      .catch(() => {
+        // Worker 与同步降级都失败时保持当前局面，等待下一次回合触发
+      })
   },
 
   dismissHandoff: () => {

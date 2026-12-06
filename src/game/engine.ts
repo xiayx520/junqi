@@ -105,11 +105,12 @@ export const resolveCombat = (
   defender: Piece | null,
 ): { outcome: CombatOutcome; attackerDies: boolean; defenderDies: boolean } => {
   if (!defender) return { outcome: 'move', attackerDies: false, defenderDies: false }
-  if (defender.type === 'flag') {
-    return { outcome: 'flagCaptured', attackerDies: false, defenderDies: true }
-  }
+  // 炸弹与任何棋子（包括军旗）同归于尽，必须先于夺旗判定
   if (attacker.type === 'bomb' || defender.type === 'bomb') {
     return { outcome: 'bothDie', attackerDies: true, defenderDies: true }
+  }
+  if (defender.type === 'flag') {
+    return { outcome: 'flagCaptured', attackerDies: false, defenderDies: true }
   }
   if (defender.type === 'mine') {
     if (attacker.type === 'engineer') {
@@ -184,6 +185,8 @@ export const applyMove = (state: GameState, move: Move): ApplyResult => {
     board[move.to] = null
     if (defender.type === 'commander') next.revealedFlags[defender.owner] = true
     if (piece.type === 'commander') next.revealedFlags[piece.owner] = true
+    // 炸弹炸毁军旗：军旗与炸弹一起消失，军旗方全军覆没
+    if (defender.type === 'flag') eliminatePlayer(next, defender.owner)
   }
 
   const capturedSomething = result.outcome !== 'move'
