@@ -411,7 +411,6 @@ export function Board() {
       className={`board stage-${stage}${state.handoff ? ' is-handoff' : ''}`}
       style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}
     >
-      <div className="board-mat" />
       <div className="board-emblem" aria-hidden="true">
         <svg viewBox="0 0 220 220">
           <circle cx="110" cy="110" r="94" fill="none" stroke="#d8ca8c" strokeWidth="1.2" strokeDasharray="2 7" />

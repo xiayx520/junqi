@@ -68,21 +68,6 @@ export function TopBar() {
         <button type="button" className="top-btn" onClick={() => state.openModal('help')}>
           帮助
         </button>
-        <div className="window-controls" aria-hidden="true">
-          <button type="button" onClick={() => state.showToast('最小化按钮仅为界面还原')}>
-            –
-          </button>
-          <button type="button" onClick={() => state.showToast('最大化按钮仅为界面还原')}>
-            ▢
-          </button>
-          <button
-            type="button"
-            className="close"
-            onClick={() => state.showToast('这是本地演示版，请直接关闭浏览器标签页')}
-          >
-            ×
-          </button>
-        </div>
       </div>
     </div>
   )
