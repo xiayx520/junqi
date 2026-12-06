@@ -144,6 +144,7 @@ describe('单机 AI', () => {
       capturedType: null,
       capturedOwner: null,
       outcome: 'move',
+      commanderDown: false,
     }
 
     const belief = buildBelief(game, 0, 'dark', [])
@@ -178,6 +179,7 @@ describe('单机 AI', () => {
       capturedType: null,
       capturedOwner: null,
       outcome: 'defenderWins',
+      commanderDown: false,
     }
 
     const belief = buildBelief(game, 0, 'dark', [])

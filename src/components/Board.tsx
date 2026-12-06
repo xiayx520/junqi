@@ -144,6 +144,16 @@ function BoardLines({
 
   return (
     <svg className="board-svg" viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`} aria-hidden="true">
+      <defs>
+        <linearGradient id="slot-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1c2810" stopOpacity="0.5" />
+          <stop offset="100%" stopColor="#0e1707" stopOpacity="0.34" />
+        </linearGradient>
+        <linearGradient id="ring-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#243314" stopOpacity="0.42" />
+          <stop offset="100%" stopColor="#101a09" stopOpacity="0.5" />
+        </linearGradient>
+      </defs>
       <g className="roads">
         {roadLines.map(({ key, a, b }) => (
           <line
@@ -224,7 +234,7 @@ function BoardLines({
                 width={w}
                 height={h}
                 rx={rx}
-                fill="rgba(28, 38, 16, 0.28)"
+                fill="url(#slot-fill)"
                 stroke="#20323e"
                 strokeWidth="4.8"
               />
@@ -252,7 +262,7 @@ function BoardLines({
                 cx={p.x}
                 cy={p.y}
                 r={HQ_RADIUS}
-                fill="rgba(28, 40, 16, 0.3)"
+                fill="url(#ring-fill)"
                 stroke="#2c3d15"
                 strokeWidth="5.6"
               />
@@ -278,7 +288,7 @@ function BoardLines({
                 cx={p.x}
                 cy={p.y}
                 r={CAMP_RADIUS}
-                fill="rgba(30, 40, 18, 0.3)"
+                fill="url(#ring-fill)"
                 stroke="#3d2812"
                 strokeWidth="5.8"
               />
@@ -307,7 +317,7 @@ function BoardLines({
                 width={CENTER_SIZE}
                 height={CENTER_SIZE}
                 rx="4.4"
-                fill="rgba(28, 38, 16, 0.28)"
+                fill="url(#slot-fill)"
                 stroke="#20323e"
                 strokeWidth="4.6"
               />
@@ -401,6 +411,38 @@ export function Board() {
       className={`board stage-${stage}${state.handoff ? ' is-handoff' : ''}`}
       style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}
     >
+      <div className="board-mat" />
+      <div className="board-emblem" aria-hidden="true">
+        <svg viewBox="0 0 220 220">
+          <circle cx="110" cy="110" r="94" fill="none" stroke="#d8ca8c" strokeWidth="1.2" strokeDasharray="2 7" />
+          <circle cx="110" cy="110" r="76" fill="none" stroke="#d8ca8c" strokeWidth="1.6" opacity="0.75" />
+          <path
+            d="M110 20 L119 101 L200 110 L119 119 L110 200 L101 119 L20 110 L101 101 Z"
+            fill="rgba(216, 202, 140, 0.16)"
+            stroke="#e3d59b"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M110 48 L115 105 L172 110 L115 115 L110 172 L105 115 L48 110 L105 105 Z"
+            fill="none"
+            stroke="#e3d59b"
+            strokeWidth="1"
+            opacity="0.7"
+          />
+          <circle cx="110" cy="110" r="27" fill="rgba(16, 24, 9, 0.4)" stroke="#d8ca8c" strokeWidth="1.4" />
+          <text
+            x="110"
+            y="121"
+            textAnchor="middle"
+            fontSize="27"
+            fontFamily="STKaiti, KaiTi, serif"
+            fill="#e3d59b"
+          >
+            军
+          </text>
+        </svg>
+      </div>
       <div className="board-vignette" />
       <BoardLines perspective={perspective} occupied={occupied} />
 
@@ -474,7 +516,10 @@ export function Board() {
           stage === 'setup'
             ? // 布阵阶段只亮明当前布阵方的棋子，其他家保持翻面，开局后才按明暗模式展示
               viewerSeat !== null && piece.owner === viewerSeat
-            : canSeePiece(piece, viewerSeat, settings.visibility, revealedFlags)
+            : canSeePiece(piece, viewerSeat, settings.visibility, revealedFlags, {
+                eliminated: displayGame?.eliminated,
+                teams: displayGame?.teams,
+              })
         const territory = nodesById[nodeId]?.seat ?? null
         // 棋子方向跟随所在场地；中央九宫无归属，统一横向
         const vertical = territory !== null && seatIsVertical(territory, perspective)

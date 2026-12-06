@@ -3,7 +3,9 @@ let ctx: AudioContext | null = null
 const ensureContext = (): AudioContext | null => {
   if (typeof window === 'undefined') return null
   if (!ctx) {
-    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    const Ctor =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
     if (!Ctor) return null
     ctx = new Ctor()
   }
@@ -39,50 +41,175 @@ const tone = (
   osc.stop(context.currentTime + startAt + duration + 0.02)
 }
 
-const noise = (context: AudioContext, duration: number, gainValue: number) => {
-  const buffer = context.createBuffer(1, Math.floor(context.sampleRate * duration), context.sampleRate)
+const noise = (
+  context: AudioContext,
+  duration: number,
+  gainValue: number,
+  filterFrequency = 900,
+  startAt = 0,
+) => {
+  const length = Math.max(1, Math.floor(context.sampleRate * duration))
+  const buffer = context.createBuffer(1, length, context.sampleRate)
   const data = buffer.getChannelData(0)
-  for (let i = 0; i < data.length; i += 1) {
-    data[i] = (Math.random() * 2 - 1) * (1 - i / data.length) ** 2
+  for (let i = 0; i < length; i += 1) {
+    data[i] = (Math.random() * 2 - 1) * (1 - i / length) ** 2
   }
   const source = context.createBufferSource()
   const gain = context.createGain()
   const filter = context.createBiquadFilter()
   filter.type = 'lowpass'
-  filter.frequency.value = 900
+  filter.frequency.setValueAtTime(filterFrequency, context.currentTime + startAt)
+  filter.frequency.exponentialRampToValueAtTime(
+    Math.max(filterFrequency * 0.2, 60),
+    context.currentTime + startAt + duration,
+  )
   gain.gain.value = gainValue
   source.buffer = buffer
   source.connect(filter)
   filter.connect(gain)
   gain.connect(context.destination)
-  source.start()
+  source.start(context.currentTime + startAt)
 }
 
-export type SoundKind = 'select' | 'move' | 'capture' | 'boom' | 'flag' | 'win' | 'lose'
+export type SoundKind =
+  | 'select'
+  | 'move'
+  | 'capture'
+  | 'fail'
+  | 'boom'
+  | 'showflag'
+  | 'dead'
+  | 'begin'
+  | 'dispatch'
+  | 'timer'
+  | 'win'
+  | 'lose'
 
-export const playSound = (kind: SoundKind, enabled: boolean) => {
-  if (!enabled) return
+// 素材来自本机 QQ 游戏「四国军棋」安装目录 res 文件夹，仅用于个人学习
+const SOURCES: Partial<Record<SoundKind, string>> = {
+  select: '/sounds/select.wav',
+  move: '/sounds/move.wav',
+  capture: '/sounds/eat.wav',
+  fail: '/sounds/killed.wav',
+  boom: '/sounds/bomb.wav',
+  showflag: '/sounds/showflag.wav',
+  dead: '/sounds/dead.wav',
+  begin: '/sounds/begin.wav',
+  dispatch: '/sounds/start.wav',
+  timer: '/sounds/timer.wav',
+}
+
+const VOLUME: Record<SoundKind, number> = {
+  select: 0.5,
+  move: 0.42,
+  capture: 0.72,
+  fail: 0.64,
+  boom: 0.76,
+  showflag: 0.7,
+  dead: 0.8,
+  begin: 0.65,
+  dispatch: 0.58,
+  timer: 0.42,
+  win: 0.5,
+  lose: 0.45,
+}
+
+const buffers = new Map<SoundKind, AudioBuffer>()
+const loading = new Map<SoundKind, Promise<void>>()
+const failed = new Set<SoundKind>()
+
+const loadBuffer = (kind: SoundKind, context: AudioContext) => {
+  const url = SOURCES[kind]
+  if (!url || buffers.has(kind) || loading.has(kind) || failed.has(kind)) return
+  const request = fetch(url)
+    .then((response) => {
+      if (!response.ok) throw new Error(`音效加载失败：${url}`)
+      return response.arrayBuffer()
+    })
+    .then((data) => context.decodeAudioData(data))
+    .then((buffer) => {
+      buffers.set(kind, buffer)
+    })
+    .catch(() => {
+      failed.add(kind)
+    })
+    .finally(() => {
+      loading.delete(kind)
+    })
+  loading.set(kind, request)
+}
+
+export const preloadSounds = () => {
+  if (typeof window === 'undefined') return
   const context = ensureContext()
   if (!context) return
+  for (const kind of Object.keys(SOURCES) as SoundKind[]) {
+    loadBuffer(kind, context)
+  }
+}
+
+if (typeof window !== 'undefined') {
+  // 页面加载完成后预解码音效，首次点击即可直接播放
+  if (document.readyState === 'complete') {
+    window.setTimeout(preloadSounds, 200)
+  } else {
+    window.addEventListener('load', () => window.setTimeout(preloadSounds, 200), { once: true })
+  }
+}
+
+// 浏览器要求音频上下文在用户手势后才能发声，这里在首次交互时自动解锁
+if (typeof window !== 'undefined') {
+  const unlock = () => {
+    const context = ensureContext()
+    if (context?.state === 'suspended') void context.resume()
+  }
+  window.addEventListener('pointerdown', unlock, { capture: true })
+  window.addEventListener('keydown', unlock, { capture: true })
+}
+
+const synthesize = (kind: SoundKind, context: AudioContext) => {
   switch (kind) {
     case 'select':
-      tone(context, 660, 0.06, 'triangle', 0.05)
+      tone(context, 880, 0.05, 'triangle', 0.06, 0, 660)
+      noise(context, 0.03, 0.025, 2600)
       break
     case 'move':
       tone(context, 420, 0.08, 'triangle', 0.07, 0, 280)
       break
     case 'capture':
-      tone(context, 220, 0.12, 'square', 0.06, 0, 90)
-      noise(context, 0.12, 0.08)
+      tone(context, 300, 0.1, 'square', 0.06, 0, 120)
+      noise(context, 0.12, 0.08, 1400)
+      break
+    case 'fail':
+      tone(context, 190, 0.14, 'sawtooth', 0.06, 0, 70)
+      noise(context, 0.1, 0.05, 500)
       break
     case 'boom':
-      noise(context, 0.34, 0.2)
+      noise(context, 0.34, 0.2, 900)
       tone(context, 90, 0.32, 'sawtooth', 0.1, 0, 40)
       break
-    case 'flag':
-      ;[523, 659, 784, 1046].forEach((freq, index) =>
-        tone(context, freq, 0.18, 'triangle', 0.08, index * 0.08),
+    case 'showflag':
+      ;[784, 659, 523, 392].forEach((freq, index) =>
+        tone(context, freq, 0.2, 'triangle', 0.08, index * 0.09),
       )
+      noise(context, 0.16, 0.04, 700)
+      break
+    case 'dead':
+      tone(context, 130, 0.5, 'sine', 0.11, 0, 82)
+      tone(context, 196, 0.44, 'triangle', 0.05, 0.06, 130)
+      noise(context, 0.28, 0.06, 420, 0.02)
+      break
+    case 'begin':
+      ;[392, 523, 659, 784].forEach((freq, index) =>
+        tone(context, freq, 0.22, 'triangle', 0.08, index * 0.1),
+      )
+      break
+    case 'dispatch':
+      tone(context, 620, 0.1, 'triangle', 0.07, 0, 780)
+      tone(context, 940, 0.16, 'sine', 0.05, 0.09)
+      break
+    case 'timer':
+      tone(context, 1046, 0.05, 'square', 0.035, 0, 1046)
       break
     case 'win':
       ;[392, 523, 659, 784, 1046].forEach((freq, index) =>
@@ -95,4 +222,23 @@ export const playSound = (kind: SoundKind, enabled: boolean) => {
       )
       break
   }
+}
+
+export const playSound = (kind: SoundKind, enabled: boolean) => {
+  if (!enabled) return
+  const context = ensureContext()
+  if (!context) return
+  const buffer = buffers.get(kind)
+  if (buffer) {
+    const source = context.createBufferSource()
+    const gain = context.createGain()
+    source.buffer = buffer
+    gain.gain.value = VOLUME[kind]
+    source.connect(gain)
+    gain.connect(context.destination)
+    source.start()
+    return
+  }
+  if (SOURCES[kind]) loadBuffer(kind, context)
+  synthesize(kind, context)
 }

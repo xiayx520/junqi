@@ -1,14 +1,34 @@
 import { nodesById } from './board'
-import { PIECE_DEFS, SEAT_NAMES, partnerOf } from './pieces'
-import type { MoveRecord, Piece, Seat, VisibilityMode } from './types'
+import { PIECE_DEFS, SEAT_NAMES, partnerOf, teamOf } from './pieces'
+import type { MoveRecord, Piece, Seat, Team, VisibilityMode } from './types'
+
+export interface VisibilityContext {
+  eliminated?: Record<Seat, boolean>
+  teams?: Record<Seat, Team>
+}
+
+const teammatesOf = (seat: Seat, teams?: Record<Seat, Team>): Seat[] => {
+  const team = teams?.[seat] ?? teamOf(seat)
+  return ([0, 1, 2, 3] as Seat[]).filter(
+    (other) => other !== seat && (teams?.[other] ?? teamOf(other)) === team,
+  )
+}
 
 export const visibleSeats = (
   viewer: Seat | null,
   visibility: VisibilityMode,
+  context?: VisibilityContext,
 ): Set<Seat> | null => {
   if (viewer === null || visibility === 'open') return null
-  if (visibility === 'partner') return new Set([viewer, partnerOf(viewer)])
-  return new Set([viewer])
+  const seats = new Set<Seat>([viewer])
+  if (visibility === 'partner') seats.add(partnerOf(viewer))
+  // 暗棋模式下自己出局后，队友的棋子对本家明牌
+  if (context?.eliminated?.[viewer]) {
+    for (const teammate of teammatesOf(viewer, context.teams)) {
+      seats.add(teammate)
+    }
+  }
+  return seats
 }
 
 export const canSeePiece = (
@@ -16,8 +36,9 @@ export const canSeePiece = (
   viewer: Seat | null,
   visibility: VisibilityMode,
   revealedFlags: Record<Seat, boolean>,
+  context?: VisibilityContext,
 ): boolean => {
-  const seats = visibleSeats(viewer, visibility)
+  const seats = visibleSeats(viewer, visibility, context)
   if (seats === null) return true
   if (seats.has(piece.owner)) return true
   if (piece.type === 'flag' && revealedFlags[piece.owner]) return true
@@ -39,12 +60,18 @@ export const describeRecord = (
   viewer: Seat | null,
   visibility: VisibilityMode,
   names: string[],
+  context?: VisibilityContext,
 ): string => {
+  const teammateVisible =
+    viewer !== null &&
+    Boolean(context?.eliminated?.[viewer]) &&
+    teammatesOf(viewer, context?.teams).includes(record.seat)
   const ownerVisible =
     viewer === null ||
     visibility === 'open' ||
     record.seat === viewer ||
-    (visibility === 'partner' && record.seat === partnerOf(viewer))
+    (visibility === 'partner' && record.seat === partnerOf(viewer)) ||
+    teammateVisible
   const name = names[record.seat] ?? `${SEAT_NAMES[record.seat]}玩家`
   const from = coordLabel(record.from)
   const to = coordLabel(record.to)

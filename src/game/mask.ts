@@ -1,14 +1,30 @@
-import { partnerOf } from './pieces.ts'
-import type { GameState, Layout, PieceType, Seat, VisibilityMode } from './types'
+import { partnerOf, teamOf } from './pieces.ts'
+import type { GameState, Layout, PieceType, Seat, Team, VisibilityMode } from './types'
 
 // 暗子使用一个合法的占位棋种，客户端 face-up 判定为 false 时不会渲染其文字；
 // 这样既避免把真实棋种下发给对手，也不会破坏 PIECE_DEFS 的取值。
 export const HIDDEN_PIECE_TYPE: PieceType = 'platoonCommander'
 
-const seatVisible = (owner: Seat, viewer: Seat, visibility: VisibilityMode): boolean => {
+interface SeatVisibilityContext {
+  eliminated?: Record<Seat, boolean>
+  teams?: Record<Seat, Team>
+}
+
+const seatVisible = (
+  owner: Seat,
+  viewer: Seat,
+  visibility: VisibilityMode,
+  context?: SeatVisibilityContext,
+): boolean => {
   if (visibility === 'open') return true
   if (owner === viewer) return true
   if (visibility === 'partner' && owner === partnerOf(viewer)) return true
+  // 暗棋模式下自己出局后，队友的棋子对本家明牌
+  if (context?.eliminated?.[viewer] && owner !== viewer) {
+    const viewerTeam = context.teams?.[viewer] ?? teamOf(viewer)
+    const ownerTeam = context.teams?.[owner] ?? teamOf(owner)
+    if (viewerTeam === ownerTeam) return true
+  }
   return false
 }
 
@@ -23,7 +39,7 @@ export const maskGameFor = (
 
   for (const [nodeId, piece] of Object.entries(next.board)) {
     if (!piece) continue
-    if (seatVisible(piece.owner, viewer, visibility)) continue
+    if (seatVisible(piece.owner, viewer, visibility, game)) continue
     // 司令阵亡后军旗位置公开，只公开「它是军旗」这一事实
     if (piece.type === 'flag' && game.revealedFlags[piece.owner]) continue
     next.board[nodeId] = { ...piece, type: HIDDEN_PIECE_TYPE }
@@ -31,11 +47,11 @@ export const maskGameFor = (
 
   if (next.record) {
     const record = next.record
-    const ownerVisible = seatVisible(record.seat, viewer, visibility)
+    const ownerVisible = seatVisible(record.seat, viewer, visibility, game)
     const capturedVisible =
       record.capturedOwner === null
         ? true
-        : seatVisible(record.capturedOwner, viewer, visibility) ||
+        : seatVisible(record.capturedOwner, viewer, visibility, game) ||
           (record.capturedType === 'flag' && game.revealedFlags[record.capturedOwner])
     next.record = {
       ...record,

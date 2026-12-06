@@ -23,6 +23,7 @@ import { maskGameFor } from '../mask'
 import { findMovePath, getLegalMoves, hasAnyLegalMove } from '../moves'
 import { createRandomLayouts, validateLayout } from '../setup'
 import type { GameState, Layout, Piece, PieceType, Seat } from '../types'
+import { canSeePiece } from '../view.ts'
 
 let idCounter = 0
 const piece = (type: PieceType, owner: Seat): Piece => ({ id: `t${idCounter++}`, type, owner })
@@ -308,6 +309,33 @@ describe('战斗与胜负', () => {
     expect(result.state.revealedFlags[0]).toBe(true)
     expect(result.state.board['h0-5-1']).toBeNull()
     expect(result.state.board['h0-5-2']).toBeNull()
+  })
+
+  it('暗棋中自己出局后可以看到队友棋子', () => {
+    const flags = { 0: false, 1: false, 2: false, 3: false }
+    const alive = { 0: false, 1: false, 2: false, 3: false }
+    const teammate = piece('commander', 2)
+    const enemy = piece('commander', 1)
+    expect(canSeePiece(teammate, 0, 'dark', flags)).toBe(false)
+    expect(canSeePiece(teammate, 0, 'dark', flags, { eliminated: { ...alive, 0: true } })).toBe(true)
+    expect(canSeePiece(enemy, 0, 'dark', flags, { eliminated: { ...alive, 0: true } })).toBe(false)
+  })
+
+  it('战报标记司令阵亡，供客户端播放专属音效', () => {
+    const mutual = emptyState()
+    put(mutual, 'h0-5-1', 'commander', 0)
+    put(mutual, 'h0-5-2', 'bomb', 1)
+    expect(applyMove(mutual, { from: 'h0-5-1', to: 'h0-5-2' }).record.commanderDown).toBe(true)
+
+    const killed = emptyState()
+    put(killed, 'h0-5-1', 'commander', 0)
+    put(killed, 'h0-5-2', 'mine', 1)
+    expect(applyMove(killed, { from: 'h0-5-1', to: 'h0-5-2' }).record.commanderDown).toBe(true)
+
+    const normal = emptyState()
+    put(normal, 'h0-5-1', 'companyCommander', 0)
+    put(normal, 'h0-5-2', 'platoonCommander', 1)
+    expect(applyMove(normal, { from: 'h0-5-1', to: 'h0-5-2' }).record.commanderDown).toBe(false)
   })
 
   it('夺旗后该家出局并撤走全部棋子，对家仍在则继续', () => {

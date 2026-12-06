@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { playSound } from '../lib/sound'
 import { DRAW_SECONDS } from '../net/protocol'
 import { useJunqi } from '../store/gameStore'
 
@@ -17,6 +18,7 @@ export function TurnClock() {
   const deadline = useJunqi((state) => state.turnDeadline)
   const drawRequester = useJunqi((state) => state.drawRequester)
   const drawDeadline = useJunqi((state) => state.drawDeadline)
+  const soundOn = useJunqi((state) => state.settings.sound)
 
   const turn = game?.turn ?? null
   const winner = game?.winner ?? null
@@ -61,6 +63,12 @@ export function TurnClock() {
     if (!active || online || remaining > 0) return
     useJunqi.getState().passTurn('timeout')
   }, [active, online, remaining])
+
+  // 思考时间最后 10 秒每秒播放一次倒计时提示；求和确认倒计时不播放
+  useEffect(() => {
+    if (!active || drawActive || remaining > 10 || remaining <= 0) return
+    playSound('timer', soundOn)
+  }, [active, drawActive, remaining, soundOn])
 
   if (!active) return null
 

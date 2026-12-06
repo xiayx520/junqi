@@ -110,10 +110,32 @@ describe('联机信息裁剪', () => {
       capturedType: 'engineer',
       capturedOwner: 2,
       outcome: 'attackerWins',
+      commanderDown: true,
     }
     const masked = maskGameFor(game, 0, 'dark')
     expect(masked.record?.pieceType).toBe(HIDDEN_PIECE_TYPE)
     expect(masked.record?.capturedType).toBeNull()
+    // 司令阵亡是公开战报，裁剪后仍需保留，客户端据此播放专属音效
+    expect(masked.record?.commanderDown).toBe(true)
+  })
+
+  it('暗棋中自己出局后队友棋子明牌，敌方仍然隐藏', () => {
+    const game = createGame(createRandomLayouts())
+    const teammateNode = Object.entries(game.board).find(([, piece]) => piece?.owner === 2)?.[0]
+    expect(teammateNode).toBeTruthy()
+    const before = maskGameFor(game, 0, 'dark')
+    expect(before.board[teammateNode as string]?.type).toBe(HIDDEN_PIECE_TYPE)
+
+    game.eliminated[0] = true
+    const masked = maskGameFor(game, 0, 'dark')
+    for (const [nodeId, piece] of Object.entries(masked.board)) {
+      if (!piece) continue
+      if (piece.owner === 0 || piece.owner === 2) {
+        expect(piece.type).toBe(game.board[nodeId]?.type)
+      } else {
+        expect(piece.type).toBe(HIDDEN_PIECE_TYPE)
+      }
+    }
   })
 
   it('布阵阶段隐藏其他家的阵型', () => {

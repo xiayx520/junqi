@@ -87,7 +87,10 @@ export function StatsPanel() {
         {records.map((record) => (
           <div className="log-line" key={`rec-${record.index}-${record.pieceId}`}>
             <span className="log-bullet">·</span>
-            {describeRecord(record, viewer, state.settings.visibility, names)}
+            {describeRecord(record, viewer, state.settings.visibility, names, {
+              eliminated: state.game?.eliminated,
+              teams: state.game?.teams,
+            })}
           </div>
         ))}
         {records.length === 0 && state.stage !== 'setup' && (

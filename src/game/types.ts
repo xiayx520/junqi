@@ -77,6 +77,8 @@ export interface MoveRecord {
   capturedType: PieceType | null
   capturedOwner: Seat | null
   outcome: CombatOutcome
+  // 司令是否在本步阵亡：属于公开信息，暗棋模式下也不裁剪
+  commanderDown: boolean
 }
 
 export interface GameState {
