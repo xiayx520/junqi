@@ -24,6 +24,7 @@ import type {
   GameState,
   Layout,
   MoveRecord,
+  PieceMark,
   PlayerProfile,
   Seat,
   Settings,
@@ -140,6 +141,8 @@ interface JunqiStore {
   roomSpectators: SpectatorInfo[]
   chatMessages: ChatMessage[]
   spectating: boolean
+  // 暗棋背面标记：键为棋子唯一 ID，随棋子移动，仅本地可见
+  marks: Record<string, PieceMark>
 
   newGame: () => void
   randomizeSetup: () => void
@@ -156,6 +159,7 @@ interface JunqiStore {
   declineDraw: (reason?: 'reject' | 'timeout') => void
   surrender: () => void
   dismissHandoff: () => void
+  setPieceMark: (pieceId: string, mark: PieceMark | null) => void
   setPerspective: (seat: Seat) => void
   startReplay: () => void
   setReplayIndex: (index: number) => void
@@ -230,6 +234,7 @@ const startPartial = (
   return {
     game,
     timeline: [cloneGame(game)],
+    marks: {} as Record<string, PieceMark>,
     stage: 'play' as Stage,
     confirmed: { 0: true, 1: true, 2: true, 3: true } as Record<Seat, boolean>,
     handoff: playHandoffFor(settings, 0),
@@ -389,6 +394,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   roomSpectators: [],
   chatMessages: [],
   spectating: false,
+  marks: {},
 
   newGame: () => {
     if (get().settings.mode === 'online') {
@@ -401,6 +407,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({
       stage: 'setup',
       layouts,
+      marks: {},
       confirmed: setupConfirmedFor(settings),
       setupSeat: HUMAN_SEAT,
       setupSelected: null,
@@ -978,6 +985,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     playSound('dead', settings.sound)
   },
 
+  setPieceMark: (pieceId, mark) => {
+    const { marks } = get()
+    if (mark === null) {
+      if (!(pieceId in marks)) return
+      const next = { ...marks }
+      delete next[pieceId]
+      set({ marks: next })
+    } else {
+      set({ marks: { ...marks, [pieceId]: mark } })
+    }
+  },
+
   setPerspective: (seat) => set({ perspective: seat }),
 
   startReplay: () => {
@@ -1037,6 +1056,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         stage: 'setup',
         game: null,
         timeline: [],
+        marks: {},
         replayIndex: null,
         replayOrigin: null,
         autoPlay: false,
@@ -1107,6 +1127,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         settings: next,
         stage: 'setup',
         layouts,
+        marks: {},
         // 退出联机时恢复本地昵称，避免热座 / 单机继续显示房间里的联机昵称
         profiles: loadProfiles(),
         confirmed: setupConfirmedFor(next),
@@ -1380,6 +1401,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       set({
         game: cloneGame(last),
         timeline,
+        marks: {},
         replayIndex: 0,
         replayOrigin: 'import',
         stage: 'end',
@@ -1553,6 +1575,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       settings,
       stage: 'setup',
       layouts,
+      marks: {},
       // 联机昵称只存在于房间快照里，退出后恢复本地保存的昵称
       profiles: loadProfiles(),
       confirmed: emptyConfirmed(),
@@ -1705,6 +1728,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           lastDispatchSeat: null,
           game: null,
           timeline: [],
+          marks: {},
           replayIndex: null,
           replayOrigin: null,
           handoff: null,
@@ -1750,6 +1774,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         lastDispatchSeat: null,
         game: null,
         timeline: [],
+        marks: {},
         replayIndex: null,
         replayOrigin: null,
         handoff: null,

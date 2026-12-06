@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import {
   boardFromLayouts,
   campNodeIds,
@@ -28,6 +28,7 @@ import {
   NODE_HIT,
   toBoardPx,
 } from '../ui/constants'
+import { MarkPicker } from './PieceMark'
 import { PieceView } from './PieceView'
 
 const RAIL_UNDER = '#22343f'
@@ -370,6 +371,18 @@ export function Board() {
   const legalTargets = new Set(
     stage === 'play' && replayIndex === null && !state.handoff ? state.legalTargets : [],
   )
+  const [markTarget, setMarkTarget] = useState<{ nodeId: string; pieceId: string } | null>(null)
+
+  useEffect(() => {
+    setMarkTarget(null)
+  }, [
+    stage,
+    replayIndex,
+    state.handoff,
+    displayGame?.moveCount,
+    displayGame?.turn,
+    displayGame?.winner,
+  ])
 
   const positions = useMemo(() => {
     const result: Record<string, Vec> = {}
@@ -389,6 +402,38 @@ export function Board() {
     else if (stage === 'play') state.selectBoardNode(nodeId)
   }
 
+  const isPieceFaceUp = (piece: Piece) =>
+    stage === 'setup'
+      ? viewerSeat !== null && piece.owner === viewerSeat
+      : canSeePiece(piece, viewerSeat, settings.visibility, revealedFlags, {
+          eliminated: displayGame?.eliminated,
+          teams: displayGame?.teams,
+        })
+
+  // 暗棋中右键任意翻面棋子，打开本地标记面板
+  const handleContextMenu = (event: MouseEvent<HTMLButtonElement>, nodeId: string) => {
+    if (!live) return
+    const piece = displayBoard[nodeId]
+    if (!piece || isPieceFaceUp(piece)) return
+    event.preventDefault()
+    setMarkTarget({ nodeId, pieceId: piece.id })
+  }
+
+  const markPos = markTarget ? positions[markTarget.nodeId] : null
+  const pickerPosition = markPos
+    ? (() => {
+        const width = 224
+        const height = 318
+        const left = Math.min(Math.max(markPos.x - width / 2, 6), BOARD_SIZE - width - 6)
+        const above = markPos.y + 28 + height > BOARD_SIZE
+        const top = Math.min(
+          Math.max(above ? markPos.y - height - 28 : markPos.y + 28, 6),
+          BOARD_SIZE - height - 6,
+        )
+        return { left, top }
+      })()
+    : null
+
   const effectPos = state.effect ? positions[state.effect.nodeId] : null
   const lastMove = displayGame?.lastMove ?? null
   const moverSeat = displayGame?.record?.seat ?? null
@@ -407,10 +452,11 @@ export function Board() {
   const attackFrameVertical = lastMove ? isVerticalNode(lastMove.to) : false
 
   return (
-    <div
-      className={`board stage-${stage}${state.handoff ? ' is-handoff' : ''}`}
-      style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}
-    >
+    <>
+      <div
+        className={`board stage-${stage}${state.handoff ? ' is-handoff' : ''}`}
+        style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}
+      >
       <div className="board-emblem" aria-hidden="true">
         <svg viewBox="0 0 220 220">
           <circle cx="110" cy="110" r="94" fill="none" stroke="#d8ca8c" strokeWidth="1.2" strokeDasharray="2 7" />
@@ -503,6 +549,7 @@ export function Board() {
               height: NODE_HIT,
             }}
             onClick={() => handleNode(node.id)}
+            onContextMenu={(event) => handleContextMenu(event, node.id)}
             onMouseEnter={() => setHoveredNode(node.id)}
             onMouseLeave={() => setHoveredNode((current) => (current === node.id ? null : current))}
           />
@@ -511,14 +558,8 @@ export function Board() {
 
       {pieceEntries.map(([nodeId, piece]) => {
         const p = positions[nodeId]
-        const faceUp =
-          stage === 'setup'
-            ? // 布阵阶段只亮明当前布阵方的棋子，其他家保持翻面，开局后才按明暗模式展示
-              viewerSeat !== null && piece.owner === viewerSeat
-            : canSeePiece(piece, viewerSeat, settings.visibility, revealedFlags, {
-                eliminated: displayGame?.eliminated,
-                teams: displayGame?.teams,
-              })
+        // 布阵阶段只亮明当前布阵方的棋子，其他家保持翻面，开局后才按明暗模式展示
+        const faceUp = isPieceFaceUp(piece)
         const territory = nodesById[nodeId]?.seat ?? null
         // 棋子方向跟随所在场地；中央九宫无归属，统一横向
         const vertical = territory !== null && seatIsVertical(territory, perspective)
@@ -548,6 +589,7 @@ export function Board() {
             }
             vertical={vertical}
             textRotation={textRotation}
+            mark={state.marks[piece.id] ?? null}
           />
         )
       })}
@@ -568,6 +610,30 @@ export function Board() {
           <span className="fx-core" />
         </div>
       )}
-    </div>
+
+      </div>
+
+      {markTarget && pickerPosition && (
+        <div
+          className="mark-layer"
+          style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}
+        >
+          <MarkPicker
+            x={pickerPosition.left}
+            y={pickerPosition.top}
+            current={state.marks[markTarget.pieceId] ?? null}
+            onSelect={(mark) => {
+              state.setPieceMark(markTarget.pieceId, mark)
+              setMarkTarget(null)
+            }}
+            onClear={() => {
+              state.setPieceMark(markTarget.pieceId, null)
+              setMarkTarget(null)
+            }}
+            onClose={() => setMarkTarget(null)}
+          />
+        </div>
+      )}
+    </>
   )
 }

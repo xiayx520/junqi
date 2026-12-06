@@ -80,7 +80,13 @@ export function SideActions() {
           </div>
         )
       }
-      if (turnSeat !== state.mySeat) return null
+      if (turnSeat !== state.mySeat) {
+        return state.settings.visibility !== 'open' ? (
+          <div className="side-actions">
+            <span className="mark-hint">右键棋子背面可添加标记</span>
+          </div>
+        ) : null
+      }
       return (
         <div className="side-actions play-actions">
           <button type="button" className="btn btn-gold" onClick={() => state.passTurn('skip')}>
@@ -102,6 +108,9 @@ export function SideActions() {
           >
             {confirmSurrender ? '确认投降' : '投降'}
           </button>
+          {state.settings.visibility !== 'open' && (
+            <span className="mark-hint">右键棋子背面可添加标记</span>
+          )}
         </div>
       )
     }
@@ -187,6 +196,9 @@ export function SideActions() {
         >
           {confirmSurrender ? '确认投降' : '投降'}
         </button>
+        {state.settings.visibility !== 'open' && (
+          <span className="mark-hint">右键棋子背面可添加标记</span>
+        )}
       </div>
     )
   }

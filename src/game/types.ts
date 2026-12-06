@@ -60,6 +60,17 @@ export interface Move {
   path?: string[]
 }
 
+// 暗棋中玩家给棋子背面添加的本地标记，只保存在当前浏览器，不参与联机同步
+export type PieceMark =
+  | 'alert'
+  | 'question'
+  | 'big'
+  | 'small'
+  | 'bar1'
+  | 'bar2'
+  | 'bar3'
+  | PieceType
+
 export type CombatOutcome =
   | 'move'
   | 'attackerWins'

@@ -1094,6 +1094,257 @@
   opacity: 0.9;
 }
 
+/* ---------------- 暗棋背面标记 ---------------- */
+
+.piece-mark {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  line-height: 1;
+}
+
+.piece-mark.symbol {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 220, 140, 0.55);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 235, 190, 0.2), rgba(30, 20, 8, 0.72));
+  color: #ffe4a3;
+  font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  font-size: 13px;
+  font-weight: 900;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.8);
+}
+
+.piece-mark.rank {
+  width: 19px;
+  height: 19px;
+  border-radius: 3px;
+  border: 1px solid #f2c270;
+  background: linear-gradient(180deg, #9a621f 0%, #5a340f 55%, #3b2108 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 200, 0.45),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.5),
+    0 1px 2px rgba(0, 0, 0, 0.55);
+  color: #ffe6ab;
+  font-family: 'STKaiti', 'KaiTi', 'Kaiti SC', serif;
+  font-size: 13px;
+  font-weight: 700;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.75);
+}
+
+.piece-mark.bars {
+  width: 19px;
+  height: 16px;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 215, 130, 0.4);
+  background: rgba(25, 16, 6, 0.5);
+}
+
+.piece-mark.bars i {
+  display: block;
+  width: 13px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #ffe3a6, #d08a35);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.55);
+}
+
+.piece-mark.bars i:nth-child(2) {
+  width: 10px;
+}
+
+.piece-mark.bars i:nth-child(3) {
+  width: 7px;
+}
+
+/* 标记面板单独放在棋盘上层的场景层，避免被四角角色卡遮挡 */
+.mark-layer {
+  position: absolute;
+  z-index: 200;
+}
+
+.mark-picker-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: transparent;
+}
+
+.mark-picker {
+  position: absolute;
+  z-index: 41;
+  width: 224px;
+  padding: 0 0 10px;
+  border-radius: 8px;
+  border: 1px solid #c6a25a;
+  background: linear-gradient(180deg, #343f21 0%, #263117 48%, #19220f 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 205, 0.18),
+    0 16px 36px rgba(0, 0, 0, 0.7);
+  color: #f0e3bd;
+}
+
+.mark-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 9px 0 11px;
+  border-radius: 8px 8px 0 0;
+  border-bottom: 1px solid rgba(207, 178, 104, 0.5);
+  background: linear-gradient(180deg, rgba(82, 98, 48, 0.95), rgba(46, 57, 28, 0.95));
+  font-size: 12px;
+  letter-spacing: 2px;
+}
+
+.mark-picker-close {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #d7c794;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mark-picker-close:hover {
+  color: #fff3c4;
+}
+
+.mark-symbol-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 8px 9px 4px;
+}
+
+.mark-symbol-btn {
+  height: 32px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(207, 178, 104, 0.25);
+  background: rgba(18, 26, 11, 0.55);
+  color: #ffb35d;
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  cursor: pointer;
+}
+
+.mark-symbol-btn:hover {
+  background: rgba(70, 88, 40, 0.65);
+}
+
+.mark-bar-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  padding: 0 9px 7px;
+}
+
+.mark-bar-btn {
+  height: 28px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 4px;
+  border: 1px solid rgba(207, 178, 104, 0.25);
+  background: rgba(18, 26, 11, 0.55);
+  cursor: pointer;
+}
+
+.mark-bar-btn i {
+  display: block;
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #ffe3a6, #d08a35);
+}
+
+.mark-bar-btn i:nth-child(2) {
+  width: 17px;
+}
+
+.mark-bar-btn i:nth-child(3) {
+  width: 12px;
+}
+
+.mark-rank-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  padding: 9px;
+  border-top: 1px solid rgba(207, 178, 104, 0.3);
+}
+
+.mark-rank-btn {
+  height: 34px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid #b98c42;
+  background: linear-gradient(180deg, #7b4a15, #4a2909 70%, #331b05);
+  color: #ffdb92;
+  font-family: 'STKaiti', 'KaiTi', 'Kaiti SC', serif;
+  font-size: 17px;
+  font-weight: 700;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.7);
+  box-shadow: inset 0 1px 0 rgba(255, 238, 190, 0.25);
+  cursor: pointer;
+}
+
+.mark-rank-btn:hover {
+  filter: brightness(1.15);
+}
+
+.mark-symbol-btn.active,
+.mark-bar-btn.active,
+.mark-rank-btn.active {
+  border-color: #ffe08a;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 224, 138, 0.45),
+    0 0 8px rgba(255, 210, 110, 0.28);
+}
+
+.mark-clear {
+  display: block;
+  width: 152px;
+  height: 30px;
+  margin: 2px auto 0;
+  border-radius: 4px;
+  border: 1px solid #7fcdb4;
+  background: linear-gradient(180deg, #4c9c85, #2a6656);
+  color: #eafff5;
+  font-size: 12px;
+  letter-spacing: 2px;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(225, 255, 244, 0.35);
+}
+
+.mark-clear:hover {
+  filter: brightness(1.12);
+}
+
+.mark-hint {
+  text-align: center;
+  font-size: 10.5px;
+  letter-spacing: 0.5px;
+  color: #b8c493;
+  opacity: 0.85;
+  line-height: 1.4;
+}
+
 .piece.hovered {
   z-index: 6;
   box-shadow:

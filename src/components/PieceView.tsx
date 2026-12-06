@@ -1,6 +1,7 @@
 import { PIECE_DEFS } from '../game/pieces'
-import type { Piece } from '../game/types'
+import type { Piece, PieceMark } from '../game/types'
 import { PIECE_H, PIECE_W } from '../ui/constants'
+import { PieceMarkBadge } from './PieceMark'
 
 interface PieceViewProps {
   piece: Piece
@@ -16,6 +17,7 @@ interface PieceViewProps {
   justMoved: boolean
   vertical: boolean
   textRotation: number
+  mark: PieceMark | null
 }
 
 export function PieceView({
@@ -32,6 +34,7 @@ export function PieceView({
   justMoved,
   vertical,
   textRotation,
+  mark,
 }: PieceViewProps) {
   const def = PIECE_DEFS[piece.type]
   const label = wordMode === 'one' ? def.oneChar : def.name
@@ -72,6 +75,8 @@ export function PieceView({
         >
           {label}
         </span>
+      ) : mark ? (
+        <PieceMarkBadge mark={mark} rotation={textRotation} />
       ) : (
         <span className="piece-back" aria-label="未知棋子">
           ✦
