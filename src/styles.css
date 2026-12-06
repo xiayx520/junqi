@@ -3202,3 +3202,946 @@
     opacity: 1;
   }
 }
+
+/* ---------------- 移动端布局 ---------------- */
+
+.app-viewport.mobile {
+  height: 100dvh;
+}
+
+.app-viewport.mobile .scene-wrap {
+  width: 100%;
+  height: 100%;
+}
+
+.scene.mobile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  transform: none !important;
+  box-shadow: none;
+  overscroll-behavior: none;
+}
+
+.scene.mobile::after {
+  display: none;
+}
+
+.scene.mobile .rope,
+.scene.mobile .score-banner {
+  display: none;
+}
+
+/* 顶部栏：标题 + 菜单按钮一行，状态标签单独一行 */
+
+.scene.mobile .topbar {
+  position: relative;
+  left: auto;
+  top: auto;
+  flex: none;
+  width: auto;
+  height: auto;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    'title actions'
+    'chips chips';
+  align-items: center;
+  gap: 6px 8px;
+  padding: 7px 8px 6px;
+  border-radius: 0;
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  z-index: 45;
+}
+
+.scene.mobile .title-group {
+  grid-area: title;
+  min-width: 0;
+  gap: 6px;
+}
+
+.scene.mobile .game-mark {
+  width: 22px;
+  height: 22px;
+}
+
+.scene.mobile .game-title {
+  font-size: 17px;
+  letter-spacing: 2px;
+  white-space: nowrap;
+}
+
+.scene.mobile .game-subtitle {
+  display: none;
+}
+
+.scene.mobile .topbar-center {
+  grid-area: chips;
+  justify-content: flex-start;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+
+.scene.mobile .topbar-center::-webkit-scrollbar,
+.scene.mobile .topbar-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.scene.mobile .mode-chip {
+  flex: none;
+  font-size: 10.5px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.scene.mobile .topbar-actions {
+  grid-area: actions;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.scene.mobile .top-btn {
+  flex: none;
+  height: 32px;
+  padding: 0 9px;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+/* 玩家状态：两行两列的紧凑角色卡 */
+
+.scene.mobile .player-strip {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 6px;
+  padding: 0 8px 6px;
+  z-index: 20;
+}
+
+.scene.mobile .player-card {
+  position: relative;
+  left: auto !important;
+  top: auto !important;
+  width: auto;
+  height: 46px;
+  min-width: 0;
+  border-radius: 8px;
+  transition: none;
+}
+
+.scene.mobile .player-card.pos-2 {
+  order: 0;
+}
+
+.scene.mobile .player-card.pos-3 {
+  order: 1;
+}
+
+.scene.mobile .player-card.pos-1 {
+  order: 2;
+}
+
+.scene.mobile .player-card.pos-0 {
+  order: 3;
+}
+
+.scene.mobile .card-aura,
+.scene.mobile .card-avatar {
+  display: none;
+}
+
+.scene.mobile .card-footer {
+  height: 19px;
+  padding: 0 6px;
+  gap: 4px;
+}
+
+.scene.mobile .diamond {
+  display: none;
+}
+
+.scene.mobile .player-name {
+  font-size: 11px;
+}
+
+.scene.mobile .seat-chip {
+  font-size: 8px;
+}
+
+.scene.mobile .ai-chip {
+  font-size: 8px;
+  padding: 0 3px;
+}
+
+.scene.mobile .acting-ribbon {
+  left: 4px;
+  top: 4px;
+  transform: none;
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 8.5px;
+  letter-spacing: 0.5px;
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+
+/* 移动端把「切换视角」按钮铺满整张角色卡，点卡片即可切换 */
+
+.scene.mobile .view-switch {
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
+  font-size: 0;
+  transform: none;
+  z-index: 5;
+}
+
+.scene.mobile .view-switch:active {
+  transform: none;
+}
+
+.scene.mobile .card-takeover,
+.scene.mobile .card-swap {
+  right: 4px;
+  top: 4px;
+  padding: 1px 6px;
+  font-size: 9px;
+  letter-spacing: 0.5px;
+}
+
+.scene.mobile .player-card:has(.card-takeover) .acting-ribbon,
+.scene.mobile .player-card:has(.card-swap) .acting-ribbon {
+  max-width: calc(100% - 56px);
+}
+
+.scene.mobile .out-stamp {
+  font-size: 13px;
+  letter-spacing: 2px;
+  padding: 1px 6px;
+  border-width: 1.5px;
+}
+
+.scene.mobile .view-corner {
+  display: none;
+}
+
+.scene.mobile .player-card.current-view {
+  border-color: rgba(143, 224, 255, 0.8);
+}
+
+.scene.mobile .empty-seat-body {
+  inset: 0 0 19px;
+  gap: 1px;
+}
+
+.scene.mobile .empty-seat-icon {
+  font-size: 15px;
+}
+
+.scene.mobile .empty-seat-text {
+  font-size: 9px;
+}
+
+/* 棋盘：按可用区域等比铺满，放大后可平移查看 */
+
+.scene.mobile .board-stage-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  z-index: 1;
+}
+
+.scene.mobile .board-viewport {
+  position: absolute;
+  inset: 2px 6px 4px;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.scene.mobile .board-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.scene.mobile .board-shell {
+  margin: auto;
+  flex: none;
+}
+
+.scene.mobile .board-scaler {
+  position: relative;
+  width: 800px;
+  height: 800px;
+  transform-origin: top left;
+}
+
+.scene.mobile .board-scaler .board,
+.scene.mobile .board-scaler .mark-layer {
+  left: 0 !important;
+  top: 0 !important;
+}
+
+/* 底部操作区 */
+
+.scene.mobile .mobile-footer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 8px calc(6px + env(safe-area-inset-bottom));
+  z-index: 30;
+}
+
+.scene.mobile .mobile-footer .setup-bar,
+.scene.mobile .mobile-footer .step-panel,
+.scene.mobile .mobile-footer .side-actions {
+  position: static;
+  left: auto;
+  top: auto;
+  width: 100%;
+  height: auto;
+}
+
+.scene.mobile .setup-bar {
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+
+.scene.mobile .setup-main {
+  flex-wrap: wrap;
+  white-space: normal;
+  gap: 4px 7px;
+}
+
+.scene.mobile .setup-player {
+  max-width: 96px;
+  font-size: 12px;
+}
+
+.scene.mobile .setup-hint {
+  width: 100%;
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.scene.mobile .setup-progress {
+  display: none;
+}
+
+.scene.mobile .step-panel {
+  padding: 8px 10px;
+  border-width: 1px;
+}
+
+.scene.mobile .step-arrow {
+  width: 44px;
+  height: 40px;
+  font-size: 24px;
+}
+
+.scene.mobile .step-slider {
+  height: 10px;
+}
+
+.scene.mobile .step-slider::-webkit-slider-thumb {
+  width: 24px;
+  height: 24px;
+}
+
+.scene.mobile .step-slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+}
+
+.scene.mobile .step-controls {
+  margin-top: 8px;
+}
+
+.scene.mobile .side-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scene.mobile .side-actions .btn {
+  flex: 1 1 0;
+  width: auto;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: 14px;
+  letter-spacing: 1px;
+}
+
+.scene.mobile .side-actions .online-wait-chip,
+.scene.mobile .side-actions .mark-hint {
+  flex: 1 1 100%;
+  text-align: center;
+  font-size: 11px;
+}
+
+.scene.mobile .side-actions .mark-hint {
+  padding: 2px 0;
+}
+
+.scene.mobile .online-wait-chip {
+  justify-content: center;
+}
+
+/* 底部工具条 */
+
+.scene.mobile .mobile-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scene.mobile .mobile-tool {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  border: 1px solid rgba(227, 189, 106, 0.55);
+  background: linear-gradient(180deg, rgba(88, 104, 52, 0.96), rgba(38, 49, 22, 0.96));
+  color: #f0e7c4;
+  font-size: 11.5px;
+  letter-spacing: 1px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 4px 10px rgba(0, 0, 0, 0.4);
+}
+
+.scene.mobile .mobile-tool.is-on {
+  border-color: #ffe08a;
+  color: #fff3c4;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 205, 0.3),
+    0 0 9px rgba(255, 210, 110, 0.35);
+}
+
+.scene.mobile .quick-chat {
+  position: relative;
+  left: auto;
+  top: auto;
+}
+
+.scene.mobile .quick-chat-toggle {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 11.5px;
+}
+
+.scene.mobile .quick-chat-panel {
+  left: auto;
+  right: 0;
+  bottom: 38px;
+  width: min(320px, calc(100vw - 32px));
+  z-index: 280;
+}
+
+.scene.mobile .quick-emoji-row button {
+  height: 38px;
+  font-size: 20px;
+}
+
+.scene.mobile .quick-phrase-list {
+  max-height: 46dvh;
+}
+
+.scene.mobile .quick-phrase-list button {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+/* 战报 / 聊天底部抽屉 */
+
+.scene.mobile .stats-panel,
+.scene.mobile .comment-box {
+  display: none;
+}
+
+.scene.mobile.show-stats .stats-panel {
+  display: block;
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  top: auto;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  width: auto;
+  height: min(56dvh, 400px);
+  z-index: 260;
+  border-radius: 12px;
+}
+
+.scene.mobile.show-stats .info-body {
+  height: 70px;
+}
+
+.scene.mobile.show-stats .info-avatar {
+  width: 52px;
+  height: 52px;
+}
+
+.scene.mobile.show-stats .log-body {
+  height: calc(100% - 134px);
+  font-size: 11.5px;
+}
+
+.scene.mobile.show-chat .comment-box {
+  display: block;
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  top: auto;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  width: auto;
+  height: min(52dvh, 380px);
+  z-index: 260;
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+}
+
+.scene.mobile.show-chat .chat-tabs {
+  height: 28px;
+}
+
+.scene.mobile.show-chat .chat-tab {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+.scene.mobile.show-chat .chat-list {
+  top: 36px;
+  bottom: 48px;
+}
+
+.scene.mobile.show-chat .chat-line {
+  font-size: 13px;
+}
+
+.scene.mobile.show-chat .chat-input {
+  bottom: 8px;
+}
+
+.scene.mobile.show-chat .chat-input input {
+  height: 36px;
+  font-size: 14px;
+}
+
+.scene.mobile.show-chat .chat-input .btn {
+  height: 36px;
+  font-size: 13px;
+}
+
+.scene.mobile.show-chat .comment-box textarea {
+  top: 38px;
+  bottom: 24px;
+  font-size: 14px;
+}
+
+.scene.mobile .mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  background: rgba(4, 8, 3, 0.62);
+  backdrop-filter: blur(2px);
+}
+
+.scene.mobile .mobile-sheet-close {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 10px);
+  right: 10px;
+  z-index: 270;
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  border: 1px solid rgba(226, 202, 124, 0.6);
+  background: rgba(18, 27, 10, 0.92);
+  color: #f0e9c2;
+  font-size: 22px;
+  line-height: 1;
+}
+
+/* 竖屏顶部的提示与弹窗 */
+
+.scene.mobile .toast {
+  top: calc(env(safe-area-inset-top) + 10px);
+  max-width: calc(100vw - 24px);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+  white-space: normal;
+}
+
+.scene.mobile .modal-backdrop {
+  padding: 8px;
+}
+
+.scene.mobile .modal {
+  width: 100%;
+  max-height: calc(100dvh - 16px);
+  border-radius: 12px;
+}
+
+.scene.mobile .modal-wide {
+  width: 100%;
+}
+
+.scene.mobile .modal-head {
+  gap: 8px;
+  padding: 12px 14px 10px;
+}
+
+.scene.mobile .modal-head h2 {
+  font-size: 18px;
+  letter-spacing: 1px;
+}
+
+.scene.mobile .modal-head p {
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.scene.mobile .modal-close {
+  width: 36px;
+  height: 36px;
+  font-size: 22px;
+}
+
+.scene.mobile .modal-body {
+  padding: 12px 14px 16px;
+}
+
+.scene.mobile .settings-section {
+  margin-bottom: 14px;
+}
+
+.scene.mobile .option-row {
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+
+.scene.mobile .option-row.four {
+  grid-template-columns: 1fr 1fr;
+}
+
+.scene.mobile .option-card {
+  padding: 10px 12px;
+}
+
+.scene.mobile .option-card b {
+  font-size: 14px;
+}
+
+.scene.mobile .option-card span {
+  font-size: 11px;
+}
+
+.scene.mobile .segmented button {
+  height: 40px;
+  font-size: 13px;
+}
+
+.scene.mobile .toggle {
+  height: 38px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.scene.mobile .name-grid {
+  grid-template-columns: 1fr;
+}
+
+.scene.mobile .name-editor input {
+  height: 36px;
+  font-size: 14px;
+}
+
+.scene.mobile .help-grid {
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.scene.mobile .help-grid p,
+.scene.mobile .help-grid li {
+  font-size: 12px;
+}
+
+.scene.mobile .level-grid {
+  grid-template-columns: 1fr 1fr;
+}
+
+.scene.mobile .layout-toolbar {
+  flex-wrap: wrap;
+}
+
+.scene.mobile .layout-toolbar input {
+  flex: 1 1 100%;
+  height: 36px;
+}
+
+.scene.mobile .layout-toolbar .btn {
+  flex: 1 1 30%;
+  min-height: 38px;
+}
+
+.scene.mobile .layout-list {
+  max-height: 42dvh;
+}
+
+.scene.mobile .room-row {
+  flex-wrap: wrap;
+}
+
+.scene.mobile .room-row-actions {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.scene.mobile .room-row-actions .btn {
+  min-height: 34px;
+}
+
+.scene.mobile .online-join input {
+  height: 40px;
+  font-size: 15px;
+}
+
+.scene.mobile .online-join .btn {
+  min-height: 40px;
+}
+
+.scene.mobile .modal-actions {
+  gap: 8px;
+}
+
+.scene.mobile .modal-actions .btn {
+  min-height: 42px;
+}
+
+.scene.mobile .result-row {
+  grid-template-columns: 1.4fr 0.7fr 0.7fr 0.9fr;
+  padding: 8px;
+  font-size: 11.5px;
+}
+
+.scene.mobile .result-medal {
+  width: 54px;
+  height: 54px;
+  font-size: 26px;
+}
+
+.scene.mobile .import-drop {
+  padding: 22px 14px;
+}
+
+.scene.mobile .room-code {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scene.mobile .room-code b {
+  font-size: 18px;
+  letter-spacing: 4px;
+}
+
+.scene.mobile .copy-invite {
+  margin-left: 0;
+}
+
+.scene.mobile .handoff-panel {
+  width: calc(100vw - 28px);
+  max-width: 380px;
+  padding: 18px 20px;
+}
+
+.scene.mobile .handoff-avatar {
+  width: 120px;
+  height: 145px;
+}
+
+.scene.mobile .handoff-name {
+  font-size: 20px;
+}
+
+.scene.mobile .handoff-btn {
+  width: 100%;
+  max-width: 220px;
+  height: 46px;
+}
+
+/* 窄屏进一步压缩文字与按钮，避免标题换行 */
+
+@media (max-width: 380px) {
+  .scene.mobile .game-title {
+    font-size: 15px;
+    letter-spacing: 1px;
+  }
+
+  .scene.mobile .top-btn {
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  .scene.mobile .side-actions .btn {
+    padding: 0 4px;
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+
+  .scene.mobile .mobile-tool {
+    padding: 0 9px;
+    font-size: 11px;
+  }
+
+  .scene.mobile .quick-chat-toggle {
+    padding: 0 8px;
+    font-size: 11px;
+  }
+}
+
+/* 矮屏竖屏：角色卡改为单行，给棋盘留出更多高度 */
+
+@media (orientation: portrait) and (max-height: 700px) {
+  .scene.mobile .player-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding-bottom: 5px;
+  }
+
+  .scene.mobile .ai-chip {
+    display: none;
+  }
+}
+
+/* 手机横屏：棋盘在左，玩家与操作区在右 */
+
+@media (orientation: landscape) and (max-height: 620px) {
+  .scene.mobile {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 30vw);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      'topbar topbar'
+      'board players'
+      'board footer';
+  }
+
+  .scene.mobile .topbar {
+    grid-area: topbar;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'title chips actions';
+    padding: 5px 8px;
+  }
+
+  .scene.mobile .player-strip {
+    grid-area: players;
+    align-self: start;
+    padding: 0 6px 6px 0;
+  }
+
+  .scene.mobile .board-stage-wrap {
+    grid-area: board;
+    min-height: 0;
+  }
+
+  .scene.mobile .mobile-footer {
+    grid-area: footer;
+    align-self: stretch;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 6px 6px 0;
+  }
+
+  .scene.mobile .side-actions .btn {
+    flex: 1 1 calc(50% - 3px);
+    min-height: 40px;
+  }
+
+  .scene.mobile .mobile-tools {
+    gap: 5px;
+  }
+
+  .scene.mobile .mobile-tool,
+  .scene.mobile .quick-chat-toggle {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 11px;
+  }
+}
+
+/* 移动端标记面板：浮在页面中央，避免随棋盘一起缩小 */
+
+.mobile-mark-layer {
+  position: fixed !important;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  z-index: 500 !important;
+  display: grid;
+  place-items: center;
+  background: rgba(4, 8, 3, 0.62);
+  backdrop-filter: blur(2px);
+}
+
+.mobile-mark-layer .mark-picker {
+  position: relative !important;
+  left: auto !important;
+  top: auto !important;
+  width: min(300px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.mobile-mark-layer .mark-picker-close {
+  width: 28px;
+  height: 28px;
+  font-size: 20px;
+}
+
+.mobile-mark-layer .mark-symbol-btn {
+  height: 40px;
+  font-size: 22px;
+}
+
+.mobile-mark-layer .mark-bar-btn {
+  height: 36px;
+}
+
+.mobile-mark-layer .mark-rank-btn {
+  height: 42px;
+  font-size: 19px;
+}
+
+.mobile-mark-layer .mark-clear {
+  height: 38px;
+  font-size: 13px;
+}

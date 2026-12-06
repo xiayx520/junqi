@@ -22,6 +22,7 @@ body {
     'Segoe UI',
     sans-serif;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
   user-select: none;
 }
 
@@ -33,6 +34,11 @@ textarea {
 
 button {
   cursor: pointer;
+  touch-action: manipulation;
+}
+
+.node-hit {
+  -webkit-touch-callout: none;
 }
 
 ::-webkit-scrollbar {

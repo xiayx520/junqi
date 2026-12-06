@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import {
   boardFromLayouts,
   campNodeIds,
@@ -28,6 +29,7 @@ import {
   NODE_HIT,
   toBoardPx,
 } from '../ui/constants'
+import { useIsMobile } from '../ui/responsive.ts'
 import { MarkPicker } from './PieceMark'
 import { PieceView } from './PieceView'
 
@@ -372,6 +374,17 @@ export function Board() {
     stage === 'play' && replayIndex === null && !state.handoff ? state.legalTargets : [],
   )
   const [markTarget, setMarkTarget] = useState<{ nodeId: string; pieceId: string } | null>(null)
+  const isMobile = useIsMobile()
+  const longPressTimer = useRef<number | null>(null)
+  const longPressFired = useRef(false)
+  const pressOrigin = useRef<{ x: number; y: number } | null>(null)
+
+  useEffect(
+    () => () => {
+      if (longPressTimer.current !== null) window.clearTimeout(longPressTimer.current)
+    },
+    [],
+  )
 
   useEffect(() => {
     setMarkTarget(null)
@@ -410,12 +423,54 @@ export function Board() {
           teams: displayGame?.teams,
         })
 
-  // 暗棋中右键任意翻面棋子，打开本地标记面板
+  // 暗棋中右键（桌面）或长按（移动端）任意翻面棋子，打开本地标记面板
+  const clearLongPress = () => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current)
+      longPressTimer.current = null
+    }
+    pressOrigin.current = null
+  }
+
+  const startLongPress = (nodeId: string, event: PointerEvent<HTMLButtonElement>) => {
+    if (!isMobile || !live) return
+    const piece = displayBoard[nodeId]
+    if (!piece || isPieceFaceUp(piece)) return
+    clearLongPress()
+    longPressFired.current = false
+    pressOrigin.current = { x: event.clientX, y: event.clientY }
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTimer.current = null
+      longPressFired.current = true
+      setMarkTarget({ nodeId, pieceId: piece.id })
+    }, 460)
+  }
+
+  const handlePointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    const origin = pressOrigin.current
+    if (!origin) return
+    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 10) clearLongPress()
+  }
+
+  const handleNodeClick = (nodeId: string) => {
+    // 长按已经打开标记面板时，抬手不再触发选子
+    if (longPressFired.current) {
+      longPressFired.current = false
+      return
+    }
+    handleNode(nodeId)
+  }
+
   const handleContextMenu = (event: MouseEvent<HTMLButtonElement>, nodeId: string) => {
     if (!live) return
     const piece = displayBoard[nodeId]
-    if (!piece || isPieceFaceUp(piece)) return
+    if (!piece || isPieceFaceUp(piece)) {
+      if (isMobile) event.preventDefault()
+      return
+    }
     event.preventDefault()
+    clearLongPress()
+    if (isMobile) longPressFired.current = true
     setMarkTarget({ nodeId, pieceId: piece.id })
   }
 
@@ -548,7 +603,12 @@ export function Board() {
               width: NODE_HIT,
               height: NODE_HIT,
             }}
-            onClick={() => handleNode(node.id)}
+            onClick={() => handleNodeClick(node.id)}
+            onPointerDown={(event) => startLongPress(node.id, event)}
+            onPointerMove={handlePointerMove}
+            onPointerUp={clearLongPress}
+            onPointerLeave={clearLongPress}
+            onPointerCancel={clearLongPress}
             onContextMenu={(event) => handleContextMenu(event, node.id)}
             onMouseEnter={() => setHoveredNode(node.id)}
             onMouseLeave={() => setHoveredNode((current) => (current === node.id ? null : current))}
@@ -613,7 +673,29 @@ export function Board() {
 
       </div>
 
-      {markTarget && pickerPosition && (
+      {markTarget &&
+        isMobile &&
+        createPortal(
+          <div className="mark-layer mobile-mark-layer">
+            <MarkPicker
+              x={0}
+              y={0}
+              current={state.marks[markTarget.pieceId] ?? null}
+              onSelect={(mark) => {
+                state.setPieceMark(markTarget.pieceId, mark)
+                setMarkTarget(null)
+              }}
+              onClear={() => {
+                state.setPieceMark(markTarget.pieceId, null)
+                setMarkTarget(null)
+              }}
+              onClose={() => setMarkTarget(null)}
+            />
+          </div>,
+          document.body,
+        )}
+
+      {markTarget && !isMobile && pickerPosition && (
         <div
           className="mark-layer"
           style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}

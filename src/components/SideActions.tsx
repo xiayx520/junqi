@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { useJunqi } from '../store/gameStore'
+import { useIsMobile } from '../ui/responsive.ts'
 
 export function SideActions() {
   const state = useJunqi()
+  const isMobile = useIsMobile()
+  const markHint = isMobile ? '长按棋子背面可添加标记' : '右键棋子背面可添加标记'
   const [confirmSurrender, setConfirmSurrender] = useState(false)
 
   useEffect(() => {
@@ -83,7 +86,7 @@ export function SideActions() {
       if (turnSeat !== state.mySeat) {
         return state.settings.visibility !== 'open' ? (
           <div className="side-actions">
-            <span className="mark-hint">右键棋子背面可添加标记</span>
+            <span className="mark-hint">{markHint}</span>
           </div>
         ) : null
       }
@@ -109,7 +112,7 @@ export function SideActions() {
             {confirmSurrender ? '确认投降' : '投降'}
           </button>
           {state.settings.visibility !== 'open' && (
-            <span className="mark-hint">右键棋子背面可添加标记</span>
+            <span className="mark-hint">{markHint}</span>
           )}
         </div>
       )
@@ -197,7 +200,7 @@ export function SideActions() {
           {confirmSurrender ? '确认投降' : '投降'}
         </button>
         {state.settings.visibility !== 'open' && (
-          <span className="mark-hint">右键棋子背面可添加标记</span>
+          <span className="mark-hint">{markHint}</span>
         )}
       </div>
     )
