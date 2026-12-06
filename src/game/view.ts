@@ -64,16 +64,11 @@ export const describeRecord = (
   names: string[],
   context?: VisibilityContext,
 ): string => {
-  const teammateVisible =
-    viewer !== null &&
-    Boolean(context?.eliminated?.[viewer]) &&
-    teammatesOf(viewer, context?.teams).includes(record.seat)
-  const ownerVisible =
-    viewer === null ||
-    visibility === 'open' ||
-    record.seat === viewer ||
-    (visibility === 'partner' && record.seat === partnerOf(viewer)) ||
-    teammateVisible
+  const seats = visibleSeats(viewer, visibility, context)
+  const ownerVisible = seats === null || seats.has(record.seat)
+  // 被吃掉的棋子是否属于当前视角可见的座位；暗棋下不能借战报公开对方棋种
+  const capturedVisible =
+    seats === null || (record.capturedOwner !== null && seats.has(record.capturedOwner))
   const name = names[record.seat] ?? `${SEAT_NAMES[record.seat]}玩家`
   const from = coordLabel(record.from)
   const to = coordLabel(record.to)
@@ -91,7 +86,11 @@ export const describeRecord = (
     case 'move':
       return `${name}：${piece} ${from} → ${to}`
     case 'attackerWins':
-      return `${name}：${piece} ${from} → ${to}，吃掉${record.capturedType ? pieceName(record.capturedType) : '对方棋子'}`
+      return `${name}：${piece} ${from} → ${to}，吃掉${
+        capturedVisible && record.capturedType
+          ? pieceName(record.capturedType)
+          : '对方棋子'
+      }`
     case 'defenderWins':
       return `${name}：${piece} ${from} → ${to}，被对方吃掉`
     case 'bothDie':

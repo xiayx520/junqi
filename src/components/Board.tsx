@@ -345,6 +345,8 @@ function BoardLines({
 export function Board() {
   const state = useJunqi()
   const { stage, layouts, game, timeline, replayIndex, perspective, settings } = state
+  // 实时对局始终播放；复盘只有向前步进时播放，后退直接定位到目标局面
+  const animateMoveStep = replayIndex === null || state.replayForward
   const displayGame = replayIndex !== null ? timeline[replayIndex] : game
   const displayBoard =
     stage === 'setup' ? boardFromLayouts(layouts) : (displayGame?.board ?? {})
@@ -503,7 +505,7 @@ export function Board() {
       ? { id: moveRecord.pieceId, type: moveRecord.pieceType, owner: moveRecord.seat }
       : null
   const combatGhost =
-    replayIndex === null &&
+    animateMoveStep &&
     lastMove !== null &&
     moveRecord !== null &&
     ghostPiece !== null &&
@@ -655,7 +657,7 @@ export function Board() {
         const textRotation = tilt === -1 ? 90 : tilt === 1 ? -90 : 0
         // 实时对局中，刚走完的棋子沿路径逐段前进；复盘切步与重连不补播
         const travel =
-          replayIndex === null &&
+          animateMoveStep &&
           movePath !== null &&
           movePath.length > 1 &&
           lastMove?.to === nodeId &&

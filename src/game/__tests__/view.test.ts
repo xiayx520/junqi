@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest'
+import { homeNodeId } from '../board'
+import { PIECE_DEFS } from '../pieces'
+import type { MoveRecord, Seat } from '../types'
+import { describeRecord } from '../view'
+
+const names = ['甲', '乙', '丙', '丁']
+
+const record = (overrides: Partial<MoveRecord> = {}): MoveRecord => ({
+  index: 1,
+  seat: 0,
+  from: homeNodeId(0, 1, 1),
+  to: homeNodeId(1, 1, 1),
+  pieceType: 'companyCommander',
+  pieceId: 'piece-1',
+  capturedType: 'commander',
+  capturedOwner: 1,
+  outcome: 'attackerWins',
+  commanderDown: false,
+  ...overrides,
+})
+
+const alive = { 0: false, 1: false, 2: false, 3: false } as Record<Seat, boolean>
+
+describe('战报暗棋信息隔离', () => {
+  it('暗棋下我方吃掉对方棋子时只显示「对方棋子」', () => {
+    const text = describeRecord(record(), 0, 'dark', names)
+    expect(text).toContain('吃掉对方棋子')
+    expect(text).not.toContain(PIECE_DEFS.commander.name)
+  })
+
+  it('暗棋下队友的棋子同样保持隐藏', () => {
+    const text = describeRecord(record({ capturedOwner: 2 }), 0, 'dark', names)
+    expect(text).toContain('吃掉对方棋子')
+    expect(text).not.toContain(PIECE_DEFS.commander.name)
+  })
+
+  it('全明模式可以显示被吃棋子', () => {
+    const text = describeRecord(record(), 0, 'open', names)
+    expect(text).toContain(`吃掉${PIECE_DEFS.commander.name}`)
+  })
+
+  it('双明模式下只显示对家被吃的棋子', () => {
+    const teammate = describeRecord(record({ capturedOwner: 2 }), 0, 'partner', names)
+    expect(teammate).toContain(`吃掉${PIECE_DEFS.commander.name}`)
+    const enemy = describeRecord(record({ capturedOwner: 1 }), 0, 'partner', names)
+    expect(enemy).toContain('吃掉对方棋子')
+    expect(enemy).not.toContain(PIECE_DEFS.commander.name)
+  })
+
+  it('双明模式按自定义阵营判断对家', () => {
+    const teams = { 0: 0, 1: 0, 2: 1, 3: 1 } as Record<Seat, 0 | 1>
+    const teammate = describeRecord(record({ capturedOwner: 1 }), 0, 'partner', names, {
+      teams,
+    })
+    expect(teammate).toContain(`吃掉${PIECE_DEFS.commander.name}`)
+    const enemy = describeRecord(record({ capturedOwner: 2 }), 0, 'partner', names, { teams })
+    expect(enemy).toContain('吃掉对方棋子')
+    expect(enemy).not.toContain(PIECE_DEFS.commander.name)
+  })
+
+  it('自己出局后队友明牌，敌方仍不显示棋种', () => {
+    const context = { eliminated: { ...alive, 0: true } }
+    const teammate = describeRecord(record({ capturedOwner: 2 }), 0, 'dark', names, context)
+    expect(teammate).toContain(`吃掉${PIECE_DEFS.commander.name}`)
+    const enemy = describeRecord(record({ capturedOwner: 1 }), 0, 'dark', names, context)
+    expect(enemy).toContain('吃掉对方棋子')
+    expect(enemy).not.toContain(PIECE_DEFS.commander.name)
+  })
+
+  it('敌方暗子行棋时不会公开进攻方或被吃棋子的棋种', () => {
+    const text = describeRecord(
+      record({ seat: 1, capturedOwner: 0, capturedType: 'commander' }),
+      0,
+      'dark',
+      names,
+    )
+    expect(text).toContain('行棋，吃掉一子')
+    expect(text).not.toContain(PIECE_DEFS.commander.name)
+  })
+})

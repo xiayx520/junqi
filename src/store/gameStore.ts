@@ -109,6 +109,8 @@ interface JunqiStore {
   game: GameState | null
   timeline: GameState[]
   replayIndex: number | null
+  // 复盘步进方向：只有向前查看时才播放棋子行走动画，后退直接定位
+  replayForward: boolean
   replayOrigin: ReplayOrigin | null
   selected: string | null
   legalTargets: string[]
@@ -363,6 +365,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   game: null,
   timeline: [],
   replayIndex: null,
+  replayForward: false,
   replayOrigin: null,
   selected: null,
   legalTargets: [],
@@ -1038,6 +1041,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
     set({
       replayIndex: 0,
+      replayForward: false,
       replayOrigin: replayOrigin ?? 'live',
       autoPlay: false,
       selected: null,
@@ -1055,9 +1059,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const { stage, timeline, replayIndex, settings } = get()
     if (stage !== 'end') return
     const clamped = Math.max(0, Math.min(index, timeline.length - 1))
+    const forward = replayIndex === null || clamped > replayIndex
     if (clamped !== replayIndex) {
       // 复盘步进时按该步的战报播放对应音效；后退则播放轻提示音
-      const forward = replayIndex === null || clamped > replayIndex
       if (forward) {
         const snapshot = timeline[clamped]
         if (snapshot) playOutcomeSound(snapshot, settings.sound)
@@ -1067,6 +1071,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
     set({
       replayIndex: clamped,
+      replayForward: forward,
       selected: null,
       legalTargets: [],
       effect: null,
@@ -1085,6 +1090,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         timeline: [],
         marks: {},
         replayIndex: null,
+        replayForward: false,
         replayOrigin: null,
         autoPlay: false,
         selected: null,
@@ -1098,6 +1104,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
     set({
       replayIndex: null,
+      replayForward: false,
       replayOrigin: null,
       autoPlay: false,
       selected: null,
@@ -1126,6 +1133,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (replayIndex === null) {
       set({
         replayIndex: 0,
+        replayForward: false,
         replayOrigin: 'live',
         autoPlay: true,
         selected: null,
@@ -1431,6 +1439,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         timeline,
         marks: {},
         replayIndex: 0,
+        replayForward: false,
         replayOrigin: 'import',
         stage: 'end',
         handoff: null,
