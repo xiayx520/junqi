@@ -360,6 +360,18 @@ describe('战斗与胜负', () => {
     expect(computeScores('draw', 80).scores).toEqual({ 0: 0, 1: 0, 2: 0, 3: 0 })
   })
 
+  it('双人对战 30 步以内结束胜方不得分，30 步起正常计分', () => {
+    const teams = { 0: 0, 1: 0, 2: 1, 3: 0 } as const
+    expect(computeScores(0, 29, teams, [0, 2]).scores).toEqual({ 0: 0, 1: 0, 2: -2, 3: 0 })
+    expect(computeScores(0, 30, teams, [0, 2]).scores).toEqual({ 0: 2, 1: 0, 2: -2, 3: 0 })
+  })
+
+  it('高分玩家对手中有低分玩家时，胜方不增加积分', () => {
+    const result = computeScores(0, 60, undefined, [0, 1, 2, 3], (seat) => seat === 0)
+    expect(result.scores).toEqual({ 0: 0, 1: -2, 2: 2, 3: -2 })
+    expect(result.note).toContain('不增加积分')
+  })
+
   it('轮转顺序为下右上左', () => {
     const state = emptyState()
     put(state, 'h0-5-2', 'companyCommander', 0)

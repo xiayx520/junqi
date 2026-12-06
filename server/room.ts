@@ -22,7 +22,12 @@ export interface SeatSlot {
   token: string
   name: string
   connected: boolean
+  // 联机累计积分（服务端内存维护），用于高分玩家对低分对手的积分保护
+  score: number
 }
+
+// 按座位令牌跨房间累计联机积分；服务重启后清空
+const playerRatings = new Map<string, number>()
 
 export interface SpectatorSlot {
   token: string
@@ -131,7 +136,12 @@ export const createRoom = (
     scores: null,
     scoreNote: null,
   }
-  room.seats[0] = { token, name, connected: true }
+  room.seats[0] = {
+    token,
+    name,
+    connected: true,
+    score: playerRatings.get(token) ?? 0,
+  }
   return room
 }
 
@@ -155,7 +165,12 @@ export const joinRoom = (room: JunqiRoom, token: string, name: string): JoinResu
   }
   const seat = room.seats.findIndex((slot) => slot === null)
   if (seat < 0) return { ok: false, error: '房间已满' }
-  room.seats[seat] = { token, name, connected: true }
+  room.seats[seat] = {
+    token,
+    name,
+    connected: true,
+    score: playerRatings.get(token) ?? 0,
+  }
   pushLog(
     room,
     room.status === 'end' ? `${name} 加入房间，等待下一局` : `${name} 加入房间，开始布阵`,
@@ -313,6 +328,7 @@ export const leaveRoom = (room: JunqiRoom, token: string) => {
     if (winner === 'draw') room.scoreNote = '有人逃跑，双方不计分'
   }
   // 对局已结束或布阵阶段：释放座位
+  playerRatings.set(slot.token, slot.score)
   room.seats[seat] = null
   room.layouts[seat] = {}
   room.confirmed[seat] = false
@@ -509,16 +525,38 @@ const finishRoom = (room: JunqiRoom) => {
   room.replaying = emptyReplaying()
   room.restartVotes = emptyRestartVotes()
   const active = occupiedSeats(room)
-  const { scores, note } = computeScores(game.winner, game.moveCount, game.teams, active)
+  const teamOfSeat = (seat: Seat) => game.teams?.[seat] ?? teamOf(seat)
+  const opponentSeats =
+    game.winner === 'draw'
+      ? []
+      : active.filter((seat) => teamOfSeat(seat) !== game.winner)
+  // 高分保护：自己超过 50 分且对手中有人低于 50 分时不增加积分
+  const protect = (seat: Seat) => {
+    const mine = room.seats[seat]?.score ?? 0
+    if (mine <= 50) return false
+    return opponentSeats.some((opponent) => (room.seats[opponent]?.score ?? 0) < 50)
+  }
+  const { scores, note } = computeScores(
+    game.winner,
+    game.moveCount,
+    game.teams,
+    active,
+    protect,
+  )
   room.scores = scores
   room.scoreNote = note
+  // 把本局积分累计回各自座位与令牌，供后续对局的高分保护判定
+  for (const seat of active) {
+    const slot = room.seats[seat]
+    if (!slot) continue
+    slot.score += scores[seat] ?? 0
+    playerRatings.set(slot.token, slot.score)
+  }
   if (game.winner === 'draw') {
     pushLog(room, `本局和棋。${note}`)
     return
   }
-  const winnerSeats = active.filter(
-    (seat) => (game.teams?.[seat] ?? teamOf(seat)) === game.winner,
-  )
+  const winnerSeats = active.filter((seat) => teamOfSeat(seat) === game.winner)
   pushLog(room, `${winnerSeats.map((seat) => nameOf(room, seat)).join('、')} 一方获胜。${note}`)
 }
 
@@ -603,6 +641,8 @@ export const roomSurrender = (room: JunqiRoom, token: string): string | null => 
   if (room.game.winner !== null) return '对局已结束'
   const seat = seatOfToken(room, token)
   if (seat === null) return '你不在房间中'
+  // 20 步之内不允许投降
+  if (room.game.moveCount < 20) return '20 步之内不允许投降'
   if (room.game.turn !== seat) return '只能在自己回合投降'
   if (room.game.eliminated[seat]) return '你已经出局'
   const before = { ...room.game.eliminated }

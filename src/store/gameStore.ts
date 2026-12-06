@@ -876,6 +876,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   surrender: () => {
     const state = get()
+    // 20 步之内不允许投降（联机模式服务端也会校验）
+    if (
+      state.stage === 'play' &&
+      state.game &&
+      state.game.winner === null &&
+      state.game.moveCount < 20
+    ) {
+      state.showToast('20 步之内不允许投降')
+      return
+    }
     if (state.settings.mode === 'online') {
       if (
         state.roomStatus !== 'play' ||

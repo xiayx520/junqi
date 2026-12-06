@@ -45,11 +45,13 @@ export const winRate = (profile: PlayerProfile): number => {
 export const gameCoins = (profile: PlayerProfile): number => 1000 + profile.score * 10
 
 // teams / activeSeats 用于双人对战等特殊赛制；不传时保持四人局默认计分
+// protect 用于高分保护：返回 true 的胜方座位不增加积分
 export const computeScores = (
   winner: Team | 'draw',
   moveCount: number,
   teams?: Record<Seat, Team>,
   activeSeats: Seat[] = [0, 1, 2, 3],
+  protect?: (seat: Seat) => boolean,
 ): { scores: Record<Seat, number>; note: string } => {
   const scores: Record<Seat, number> = { 0: 0, 1: 0, 2: 0, 3: 0 }
   if (winner === 'draw') {
@@ -58,11 +60,20 @@ export const computeScores = (
   const teamOfSeat = (seat: Seat) => teams?.[seat] ?? teamOf(seat)
   const winnerSeats = activeSeats.filter((seat) => teamOfSeat(seat) === winner)
   const loserSeats = activeSeats.filter((seat) => teamOfSeat(seat) !== winner)
-  const winnerGetsPoint = moveCount >= 40
-  for (const seat of winnerSeats) scores[seat] = winnerGetsPoint ? 2 : 0
-  for (const seat of loserSeats) scores[seat] = -2
-  return {
-    scores,
-    note: winnerGetsPoint ? '胜方 +2，负方 -2' : '不足40步结束，胜方不得分，负方 -2',
+  // 双人对战 30 步、四人对战 40 步以内结束，胜方不得分
+  const requiredMoves = activeSeats.length === 2 ? 30 : 40
+  const winnerGetsPoint = moveCount >= requiredMoves
+  let protectedCount = 0
+  for (const seat of winnerSeats) {
+    const blocked = protect ? protect(seat) : false
+    if (blocked) protectedCount += 1
+    scores[seat] = winnerGetsPoint && !blocked ? 2 : 0
   }
+  for (const seat of loserSeats) scores[seat] = -2
+  const note = !winnerGetsPoint
+    ? `不足${requiredMoves}步结束，胜方不得分，负方 -2`
+    : protectedCount > 0
+      ? '胜方 +2，负方 -2；高分玩家对手中有低分玩家，不增加积分'
+      : '胜方 +2，负方 -2'
+  return { scores, note }
 }

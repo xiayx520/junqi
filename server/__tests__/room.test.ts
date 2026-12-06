@@ -189,6 +189,7 @@ describe('联机房间状态机', () => {
 
   it('投降者出局，队友继续；同队全灭则对方获胜', () => {
     const room = createReadyRoom()
+    room.game!.moveCount = 20
     expect(roomSurrender(room, TOKENS[0])).toBeNull()
     expect(room.game?.eliminated[0]).toBe(true)
     expect(room.status).toBe('play')
@@ -196,6 +197,16 @@ describe('联机房间状态机', () => {
     expect(roomSurrender(room, TOKENS[2])).toBeNull()
     expect(room.status).toBe('end')
     expect(room.game?.winner).toBe(1)
+  })
+
+  it('20 步之内不允许投降', () => {
+    const room = createReadyRoom()
+    room.game!.turn = 0
+    expect(roomSurrender(room, TOKENS[0])).toBe('20 步之内不允许投降')
+    expect(room.game?.eliminated[0]).toBe(false)
+    room.game!.moveCount = 20
+    expect(roomSurrender(room, TOKENS[0])).toBeNull()
+    expect(room.game?.eliminated[0]).toBe(true)
   })
 
   it('取消调度后恢复可编辑，四家全部提交才开局', () => {
@@ -308,6 +319,7 @@ describe('联机房间状态机', () => {
     expect(buildSnapshot(room, 0).duel).toBe(true)
 
     // 甲投降后乙获胜；空位不计分
+    room.game!.moveCount = 20
     expect(roomSurrender(room, TOKENS[0])).toBeNull()
     expect(room.status).toBe('end')
     expect(room.game?.winner).toBe(1)
@@ -503,6 +515,27 @@ describe('主动退出房间', () => {
     expect(room.scoreNote).toBe('有人逃跑，双方不计分')
     expect(Object.values(room.scores ?? {}).every((score) => score === 0)).toBe(true)
     expect(room.seats[3]).toBeNull()
+  })
+
+  it('高分玩家对手中有低分玩家时，胜方不增加积分', () => {
+    const room = createRoom('RATE', TOKENS[0], NAMES[0], 'open')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    expect(requestSwap(room, TOKENS[1], 2)).toBeNull()
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+    expect(submitLayout(room, TOKENS[1], layouts[2])).toBeNull()
+    expect(room.duel).toBe(true)
+
+    room.game!.moveCount = 50
+    room.game!.turn = 2
+    room.seats[0]!.score = 60
+    room.seats[2]!.score = 10
+    // 低分对手投降，高分胜方本应 +2，但触发高分保护
+    expect(roomSurrender(room, TOKENS[1])).toBeNull()
+    expect(room.game?.winner).toBe(0)
+    expect(room.scores?.[0]).toBe(0)
+    expect(room.scores?.[2]).toBe(-2)
+    expect(room.seats[0]!.score).toBe(60)
   })
 
   it('结算阶段未准备的玩家退出后，剩余已准备玩家可以开始新局', () => {
