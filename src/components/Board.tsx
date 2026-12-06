@@ -492,7 +492,34 @@ export function Board() {
   const effectPos = state.effect ? positions[state.effect.nodeId] : null
   const lastMove = displayGame?.lastMove ?? null
   const moverSeat = displayGame?.record?.seat ?? null
+  const moveRecord = displayGame?.record ?? null
   const movePath = lastMove ? (lastMove.path ?? [lastMove.from, lastMove.to]) : null
+  const trailPoints = movePath
+    ? movePath.map((id) => positions[id]).filter((point) => Boolean(point))
+    : []
+  // 被吃 / 同归于尽时进攻方会从棋盘上消失，用临时棋子补上行走动画，抵达后再隐藏
+  const ghostPiece: Piece | null =
+    lastMove && moveRecord
+      ? { id: moveRecord.pieceId, type: moveRecord.pieceType, owner: moveRecord.seat }
+      : null
+  const combatGhost =
+    replayIndex === null &&
+    lastMove !== null &&
+    moveRecord !== null &&
+    ghostPiece !== null &&
+    trailPoints.length > 1 &&
+    (moveRecord.outcome === 'defenderWins' || moveRecord.outcome === 'bothDie')
+      ? {
+          piece: ghostPiece,
+          record: moveRecord,
+          nodeId: lastMove.to,
+          x: positions[lastMove.to]?.x ?? 0,
+          y: positions[lastMove.to]?.y ?? 0,
+          travel: { key: moveRecord.index, points: trailPoints },
+        }
+      : null
+  const ghostTerritory = combatGhost ? (nodesById[combatGhost.nodeId]?.seat ?? null) : null
+  const ghostTilt = ghostTerritory !== null ? seatTilt(ghostTerritory, perspective) : 0
   const [hoveredNode, setHoveredNode] = useState<string | null>(null)
   const isVerticalNode = (nodeId: string) => {
     const territory = nodesById[nodeId]?.seat ?? null
@@ -626,6 +653,20 @@ export function Board() {
         const tilt = territory !== null ? seatTilt(territory, perspective) : 0
         // 左侧场地文字顺时针旋转，右侧场地逆时针旋转，与截图一致
         const textRotation = tilt === -1 ? 90 : tilt === 1 ? -90 : 0
+        // 实时对局中，刚走完的棋子沿路径逐段前进；复盘切步与重连不补播
+        const travel =
+          replayIndex === null &&
+          movePath !== null &&
+          movePath.length > 1 &&
+          lastMove?.to === nodeId &&
+          moveRecord !== null &&
+          moverSeat !== null &&
+          piece.owner === moverSeat
+            ? {
+                key: moveRecord.index,
+                points: trailPoints,
+              }
+            : null
         return (
           <PieceView
             key={piece.id}
@@ -650,9 +691,33 @@ export function Board() {
             vertical={vertical}
             textRotation={textRotation}
             mark={state.marks[piece.id] ?? null}
+            travel={travel}
           />
         )
       })}
+
+      {combatGhost && (
+        <PieceView
+          key={`combat-ghost-${combatGhost.record.index}`}
+          piece={combatGhost.piece}
+          nodeId={combatGhost.nodeId}
+          x={combatGhost.x}
+          y={combatGhost.y}
+          wordMode={settings.wordMode}
+          faceUp={isPieceFaceUp(combatGhost.piece)}
+          selected={false}
+          invalid={false}
+          active={false}
+          hovered={false}
+          justMoved
+          vertical={ghostTerritory !== null && seatIsVertical(ghostTerritory, perspective)}
+          textRotation={ghostTilt === -1 ? 90 : ghostTilt === 1 ? -90 : 0}
+          mark={state.marks[combatGhost.piece.id] ?? null}
+          travel={combatGhost.travel}
+          animateOnMount
+          hideOnArrive
+        />
+      )}
 
       {state.effect && effectPos && (
         <div
