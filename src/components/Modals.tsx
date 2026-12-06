@@ -264,6 +264,10 @@ export function HelpModal() {
             <li>仅两名玩家且坐对位时自动开始双人对战：双方互为敌人，空位直接出局，最后幸存者获胜。</li>
             <li>任意玩家可请求求和，其余三家全部同意则本局和棋；双人对战由对手一人决定，单机模式电脑默认同意。</li>
             <li>求和确认单独计时 15 秒，期间暂停回合计时；拒绝或超时后恢复本回合剩余思考时间。</li>
+            <li>联机大厅可查看房间列表，房间内可复制邀请链接；旁观不占座位，可随对局进行观看。</li>
+            <li>联机房间支持聊天，所有玩家与旁观者都能发言；复盘时可切换到「本步评论」记录棋评。</li>
+            <li>对局评论仅在复盘时可用，直播对局中只保留聊天。</li>
+            <li>对局中主动退出房间视为逃跑：本局立即结束；双人局对方获胜，四人局若逃跑者队友已出局则对方获胜，否则双方不计分。</li>
             <li>联机角色卡会显示其他玩家状态：布阵中、已提交阵型、行动中、等待中、复盘中、结算中、已准备新局。</li>
             <li>结算或复盘界面所有在线玩家都点击「准备新局」后才开始下一局，房间号保持不变。</li>
             <li>四家合计连续 70 步没有吃子，判和棋。</li>
@@ -366,14 +370,45 @@ export function LayoutsModal() {
   )
 }
 
+const inviteRoomFromUrl = (): string => {
+  try {
+    const code = new URLSearchParams(window.location.search).get('room') ?? ''
+    return code.trim().toUpperCase().slice(0, 4)
+  } catch {
+    return ''
+  }
+}
+
+const roomStatusLabel = { setup: '布阵中', play: '对局中', end: '已结束' } as const
+const roomVisibilityLabel = { open: '全明', partner: '双明', dark: '四暗' } as const
+
 export function OnlineModal() {
   const state = useJunqi()
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(inviteRoomFromUrl)
   const [visibility, setVisibility] = useState<VisibilityMode>(state.settings.visibility)
   const [name, setName] = useState(getOnlineName)
-  const [confirmLeave, setConfirmLeave] = useState(false)
 
   const inRoom = state.roomId !== null
+  useEffect(() => {
+    if (inRoom) return
+    const refresh = () => useJunqi.getState().refreshRooms()
+    refresh()
+    const timer = window.setInterval(refresh, 5000)
+    return () => window.clearInterval(timer)
+  }, [inRoom])
+
+  const inviteLink = state.roomId
+    ? `${window.location.origin}${window.location.pathname}?room=${state.roomId}`
+    : ''
+  const copyInvite = async () => {
+    if (!inviteLink) return
+    try {
+      await navigator.clipboard.writeText(inviteLink)
+      state.showToast('邀请链接已复制，发给朋友即可加入')
+    } catch {
+      state.showToast(`邀请链接：${inviteLink}`)
+    }
+  }
   const statusLabel =
     state.onlineConn === 'open'
       ? '已连接'
@@ -411,6 +446,24 @@ export function OnlineModal() {
     }
     setOnlineName(name)
     state.onlineJoin(code)
+  }
+
+  const joinListedRoom = (roomId: string) => {
+    if (!name.trim()) {
+      state.showToast('请先输入昵称')
+      return
+    }
+    setOnlineName(name)
+    state.onlineJoin(roomId)
+  }
+
+  const spectateRoom = (roomId: string) => {
+    if (!name.trim()) {
+      state.showToast('请先输入昵称')
+      return
+    }
+    setOnlineName(name)
+    state.onlineSpectate(roomId)
   }
 
   const rename = () => {
@@ -496,6 +549,62 @@ export function OnlineModal() {
               加入房间
             </button>
           </div>
+          {inviteRoomFromUrl() === code && code !== '' && (
+            <p className="import-note">已带入邀请链接中的房间码，输入昵称后即可加入或旁观。</p>
+          )}
+        </section>
+
+        <section className="settings-section">
+          <h3>房间列表</h3>
+          <div className="room-list">
+            {state.roomList.length === 0 && (
+              <div className="empty-state">暂无公开房间，创建一个房间邀请朋友吧。</div>
+            )}
+            {state.roomList.map((room) => {
+              const full = room.players >= 4
+              return (
+                <div className="room-row" key={room.id}>
+                  <div className="room-row-info">
+                    <b>{room.id}</b>
+                    <span>
+                      {roomStatusLabel[room.status]} · {roomVisibilityLabel[room.visibility]}
+                      {room.duel ? ' · 双人' : ''}
+                    </span>
+                    <span>
+                      玩家 {room.players}/4 · 旁观 {room.spectators}
+                    </span>
+                    <span className="room-host">房主 {room.host}</span>
+                  </div>
+                  <div className="room-row-actions">
+                    <button
+                      type="button"
+                      className="btn btn-mini btn-gold"
+                      disabled={room.status === 'play' || full}
+                      onClick={() => joinListedRoom(room.id)}
+                    >
+                      加入
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-mini btn-ghost"
+                      onClick={() => spectateRoom(room.id)}
+                    >
+                      旁观
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => state.refreshRooms()}
+            >
+              刷新列表
+            </button>
+          </div>
         </section>
 
         <div className="online-status">
@@ -522,9 +631,25 @@ export function OnlineModal() {
       <div className="room-code">
         <span>房间码</span>
         <b>{state.roomId}</b>
+        {state.spectating && <span className="seat-tag host">旁观中</span>}
         <span className={`online-dot ${state.onlineConn}`} />
         {statusLabel}
+        <button type="button" className="btn btn-mini btn-ghost copy-invite" onClick={copyInvite}>
+          复制邀请链接
+        </button>
       </div>
+
+      {state.roomSpectators.length > 0 && (
+        <div className="spectator-line">
+          旁观：
+          {state.roomSpectators.map((spectator) => (
+            <span key={spectator.name} className={spectator.connected ? '' : 'offline'}>
+              {spectator.name}
+              {spectator.connected ? '' : '（掉线）'}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="layout-list">
         {seatInfos.map(({ seat, info }) => {
@@ -600,17 +725,19 @@ export function OnlineModal() {
 
       {state.roomStatus === 'setup' && (
         <>
-          <div className="online-join online-name room-rename">
-            <input
-              value={name}
-              maxLength={8}
-              placeholder="修改昵称"
-              onChange={(event) => setName(event.target.value)}
-            />
-            <button type="button" className="btn btn-ghost" onClick={rename}>
-              保存昵称
-            </button>
-          </div>
+          {!state.spectating && (
+            <div className="online-join online-name room-rename">
+              <input
+                value={name}
+                maxLength={8}
+                placeholder="修改昵称"
+                onChange={(event) => setName(event.target.value)}
+              />
+              <button type="button" className="btn btn-ghost" onClick={rename}>
+                保存昵称
+              </button>
+            </div>
+          )}
           <div className="modal-actions">
             <span className="online-wait">
               {duelPair
@@ -666,21 +793,55 @@ export function OnlineModal() {
       <div className="modal-actions">
         <button
           type="button"
-          className={`btn ${confirmLeave ? 'btn-orange' : 'btn-ghost'}`}
-          onClick={() => {
-            if (!confirmLeave) {
-              setConfirmLeave(true)
-              return
-            }
-            state.onlineLeave()
-          }}
+          className="btn btn-ghost"
+          onClick={() => state.openModal('leave')}
         >
-          {confirmLeave ? '再次点击确认退出房间' : '退出房间'}
+          {state.spectating ? '退出旁观' : '退出房间'}
         </button>
       </div>
       <p className="import-note">
-        退出房间会释放座位并回到本地模式；如果对局已经结束，退出前可以先保存复盘。
+        {state.spectating
+          ? '旁观不占用座位，刷新页面会自动回到旁观席位；对局结束后可以查看复盘并发表评论。'
+          : state.roomStatus === 'play'
+            ? '对局进行中退出房间视为逃跑：本局立即结束，双人局对方获胜；四人局若逃跑者队友已出局则对方获胜，否则双方不计分。'
+            : '退出房间会释放座位并回到本地模式；如果对局已经结束，退出前可以先保存复盘。'}
       </p>
+    </ModalShell>
+  )
+}
+
+
+export function LeaveRoomModal() {
+  const state = useJunqi()
+  if (state.roomId === null) return null
+  const playing = state.roomStatus === 'play' && !state.spectating
+  const title = state.spectating ? '退出旁观' : '要离开房间吗？'
+  const back = () => state.openModal('online')
+  const description = state.spectating
+    ? '你正在以旁观身份观看这局，退出旁观不会影响对局，之后也可以随时回来观看。'
+    : playing
+      ? '对局正在进行中哦。现在离开会被判定为逃跑，本局将立即结束，并影响双方的积分。'
+      : '当前不在对局中，离开不会记为逃跑，你的座位会立即释放，之后可以重新加入。'
+
+  return (
+    <ModalShell title={title} subtitle={playing ? '请再确认一下' : undefined} onClose={back}>
+      <div className={`leave-notice${playing ? ' danger' : ''}`}>
+        <span className="leave-icon">{playing ? '⚠' : '◆'}</span>
+        <p>{description}</p>
+      </div>
+      {playing && (
+        <p className="import-note">
+          双人局：对方直接获胜。四人局：若你的队友仍在场，本局双方不计分；若队友已出局，则对方获胜。
+        </p>
+      )}
+      <div className="modal-actions">
+        <button type="button" className="btn btn-green" onClick={back}>
+          {playing ? '继续对局' : '取消'}
+        </button>
+        <button type="button" className="btn btn-orange" onClick={() => state.onlineLeave()}>
+          {state.spectating ? '确认退出旁观' : playing ? '确认退出（逃跑）' : '确认退出'}
+        </button>
+      </div>
     </ModalShell>
   )
 }
@@ -1023,14 +1184,16 @@ export function ResultModal() {
 
       <div className="modal-actions">
         {state.settings.mode === 'online' ? (
-          <button
-            type="button"
-            className="btn btn-orange"
-            disabled={state.mySeat !== null && state.restartVotes[state.mySeat]}
-            onClick={() => state.onlineRestart()}
-          >
-            {state.mySeat !== null && state.restartVotes[state.mySeat] ? '已准备新局' : '准备新局'}
-          </button>
+          state.mySeat !== null && (
+            <button
+              type="button"
+              className="btn btn-orange"
+              disabled={state.restartVotes[state.mySeat]}
+              onClick={() => state.onlineRestart()}
+            >
+              {state.restartVotes[state.mySeat] ? '已准备新局' : '准备新局'}
+            </button>
+          )
         ) : (
           <button
             type="button"
@@ -1137,6 +1300,7 @@ export function Modals() {
   if (modal === 'saveLayout') return <SaveLayoutModal />
   if (modal === 'draw') return <DrawModal />
   if (modal === 'swap') return <SwapModal />
+  if (modal === 'leave') return <LeaveRoomModal />
   if (modal === 'online') return <OnlineModal />
   if (modal === 'result') return <ResultModal />
   if (modal === 'importLayout') return <ImportModal mode="layout" />

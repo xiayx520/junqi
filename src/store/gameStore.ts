@@ -57,9 +57,12 @@ import {
 } from '../net/client'
 import {
   RULES_VERSION,
+  type ChatMessage,
   type RoomStatus,
+  type RoomSummary,
   type SeatInfo,
   type Snapshot,
+  type SpectatorInfo,
   type SwapRequest,
 } from '../net/protocol'
 
@@ -75,6 +78,7 @@ export type ModalKind =
   | 'saveLayout'
   | 'draw'
   | 'swap'
+  | 'leave'
   | 'online'
 export type ReplayOrigin = 'live' | 'import'
 export interface HandoffState {
@@ -130,6 +134,10 @@ interface JunqiStore {
   roomDuel: boolean
   swapRequest: SwapRequest | null
   restartVotes: Record<Seat, boolean>
+  roomList: RoomSummary[]
+  roomSpectators: SpectatorInfo[]
+  chatMessages: ChatMessage[]
+  spectating: boolean
 
   newGame: () => void
   randomizeSetup: () => void
@@ -167,6 +175,9 @@ interface JunqiStore {
   addComment: (index: number, text: string) => void
   onlineCreate: (visibility: VisibilityMode) => void
   onlineJoin: (roomId: string) => void
+  onlineSpectate: (roomId: string) => void
+  refreshRooms: () => void
+  sendChat: (text: string) => void
   onlineLeave: () => void
   onlineRename: (name: string) => void
   onlineSwap: (targetSeat: Seat) => void
@@ -344,6 +355,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   roomDuel: false,
   swapRequest: null,
   restartVotes: emptyReady(),
+  roomList: [],
+  roomSpectators: [],
+  chatMessages: [],
+  spectating: false,
 
   newGame: () => {
     if (get().settings.mode === 'online') {
@@ -939,7 +954,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       modal: 'none',
       effect: null,
     })
-    if (get().settings.mode === 'online') {
+    if (get().settings.mode === 'online' && get().mySeat !== null) {
       sendNet({ type: 'replay-status', active: true })
     }
   },
@@ -963,8 +978,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   exitReplay: () => {
-    const { replayOrigin, settings } = get()
-    if (settings.mode === 'online') {
+    const { replayOrigin, settings, mySeat } = get()
+    if (settings.mode === 'online' && mySeat !== null) {
       sendNet({ type: 'replay-status', active: false })
     }
     if (replayOrigin === 'import') {
@@ -1042,6 +1057,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         settings: next,
         stage: 'setup',
         layouts,
+        // 退出联机时恢复本地昵称，避免热座 / 单机继续显示房间里的联机昵称
+        profiles: loadProfiles(),
         confirmed: setupConfirmedFor(next),
         setupSeat: HUMAN_SEAT,
         setupSelected: null,
@@ -1076,6 +1093,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         roomDuel: false,
         swapRequest: null,
         restartVotes: emptyReady(),
+        roomSpectators: [],
+        chatMessages: [],
+        spectating: false,
         systemLogs: [...current.systemLogs, '已退出联机房间'],
       })
       return
@@ -1346,6 +1366,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   addComment: (index, text) => {
+    if (get().replayIndex === null) return
     set({ comments: { ...get().comments, [index]: text } })
   },
 
@@ -1371,6 +1392,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomDuel: false,
       swapRequest: null,
       restartVotes: emptyReady(),
+      roomSpectators: [],
+      chatMessages: [],
+      spectating: false,
       drawRequester: null,
       drawDeadline: null,
     })
@@ -1401,10 +1425,64 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomDuel: false,
       swapRequest: null,
       restartVotes: emptyReady(),
+      roomSpectators: [],
+      chatMessages: [],
+      spectating: false,
       drawRequester: null,
       drawDeadline: null,
     })
     sendNet({ type: 'join', roomId: id, name, token: getToken(), version: RULES_VERSION })
+  },
+
+  onlineSpectate: (roomId) => {
+    const id = roomId.trim().toUpperCase()
+    if (!id) return
+    const state = get()
+    const name = getOnlineName()
+    forgetRoom()
+    leaveNetRoom(false)
+    const settings = { ...state.settings, mode: 'online' as const }
+    saveSettings(settings)
+    set({
+      settings,
+      onlineConn: 'connecting',
+      onlineError: null,
+      modal: 'online',
+      roomId: null,
+      roomStatus: null,
+      roomSeats: emptyRoomSeats(),
+      mySeat: null,
+      hostSeat: null,
+      turnDeadline: null,
+      onlineVotes: emptyVotes(),
+      roomDuel: false,
+      swapRequest: null,
+      restartVotes: emptyReady(),
+      roomSpectators: [],
+      chatMessages: [],
+      spectating: false,
+      drawRequester: null,
+      drawDeadline: null,
+    })
+    sendNet({
+      type: 'join',
+      roomId: id,
+      name,
+      token: getToken(),
+      version: RULES_VERSION,
+      spectate: true,
+    })
+  },
+
+  refreshRooms: () => {
+    sendNet({ type: 'rooms' })
+  },
+
+  sendChat: (text) => {
+    const trimmed = text.trim().slice(0, 200)
+    if (!trimmed) return
+    if (get().roomId === null) return
+    sendNet({ type: 'chat', text: trimmed })
   },
 
   onlineLeave: () => {
@@ -1417,6 +1495,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       settings,
       stage: 'setup',
       layouts,
+      // 联机昵称只存在于房间快照里，退出后恢复本地保存的昵称
+      profiles: loadProfiles(),
       confirmed: emptyConfirmed(),
       setupSeat: 0,
       setupSelected: null,
@@ -1452,6 +1532,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomDuel: false,
       swapRequest: null,
       restartVotes: emptyReady(),
+      roomSpectators: [],
+      chatMessages: [],
+      spectating: false,
       systemLogs: [...state.systemLogs, '已退出联机房间'],
     })
   },
@@ -1506,7 +1589,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       const info = snapshot.seats[profile.seat]
       return info && info.name !== profile.name ? { ...profile, name: info.name } : profile
     })
-    rememberRoom(snapshot.roomId, seatName(profiles, you))
+    rememberRoom(
+      snapshot.roomId,
+      you === null ? getOnlineName() : seatName(profiles, you),
+      you === null,
+    )
 
     const base = {
       settings: { ...state.settings, mode: 'online' as const, visibility: snapshot.visibility },
@@ -1515,7 +1602,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomId: snapshot.roomId,
       roomStatus: snapshot.status,
       roomSeats: snapshot.seats,
+      roomSpectators: snapshot.spectators ?? [],
       mySeat: you,
+      spectating: you === null,
       hostSeat: snapshot.host,
       turnDeadline: snapshot.deadline,
       onlineVotes: snapshot.drawVotes,
@@ -1523,14 +1612,44 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomDuel: Boolean(snapshot.duel),
       swapRequest: snapshot.swapRequest ?? null,
       restartVotes: snapshot.restartVotes ?? emptyReady(),
+      chatMessages: snapshot.chat ?? [],
       strikes: snapshot.strikes,
       drawRequester: snapshot.drawRequester,
-      perspective: state.mySeat === you ? state.perspective : you,
+      perspective:
+        you === null ? state.perspective : state.mySeat === you ? state.perspective : you,
       profiles,
       systemLogs: snapshot.logs,
     }
 
     if (snapshot.status === 'setup') {
+      if (you === null) {
+        const modal: ModalKind =
+          state.modal === 'swap' || state.modal === 'result' || state.modal === 'draw'
+            ? 'none'
+            : state.modal
+        set({
+          ...base,
+          stage: 'setup',
+          layouts: snapshot.layouts,
+          confirmed: snapshot.confirmed,
+          setupSelected: null,
+          setupErrors: [],
+          lastDispatchSeat: null,
+          game: null,
+          timeline: [],
+          replayIndex: null,
+          replayOrigin: null,
+          handoff: null,
+          selected: null,
+          legalTargets: [],
+          effect: null,
+          autoPlay: false,
+          lastScores: null,
+          lastScoreNote: null,
+          modal,
+        })
+        return
+      }
       // 轮询快照里未提交的自家阵型为空，保留本地正在调整的阵型，避免被其他玩家提交时重置
       const localMine =
         state.mySeat !== null && state.mySeat !== you
@@ -1683,6 +1802,9 @@ setNetHandlers({
     if (status === 'closed' && useJunqi.getState().roomId) {
       useJunqi.getState().showToast('联机连接已断开，正在尝试重连')
     }
+  },
+  onRoomList: (rooms) => {
+    useJunqi.setState({ roomList: rooms })
   },
 })
 

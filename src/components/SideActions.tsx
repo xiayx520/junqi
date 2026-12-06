@@ -11,6 +11,8 @@ export function SideActions() {
   }, [state.game?.turn, state.stage])
 
   if (state.settings.mode === 'online') {
+    // 旁观者不参与布阵、行棋与新局准备
+    if (state.spectating) return null
     if (state.stage === 'setup') {
       if (state.mySeat !== null && state.confirmed[state.mySeat]) {
         return (

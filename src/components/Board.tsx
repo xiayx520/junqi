@@ -340,7 +340,10 @@ export function Board() {
   const onlineMode = settings.mode === 'online'
   const viewerSeat: Seat | null =
     stage === 'setup'
-      ? state.setupSeat
+      ? // 联机旁观者在布阵阶段不查看任何一家的真实阵型
+        onlineMode && state.mySeat === null
+        ? null
+        : state.setupSeat
       : replayIndex !== null || stage === 'end' || displayGame?.winner != null
         ? null
         : aiMode
@@ -467,7 +470,11 @@ export function Board() {
 
       {pieceEntries.map(([nodeId, piece]) => {
         const p = positions[nodeId]
-        const faceUp = canSeePiece(piece, viewerSeat, settings.visibility, revealedFlags)
+        const faceUp =
+          stage === 'setup'
+            ? // 布阵阶段只亮明当前布阵方的棋子，其他家保持翻面，开局后才按明暗模式展示
+              viewerSeat !== null && piece.owner === viewerSeat
+            : canSeePiece(piece, viewerSeat, settings.visibility, revealedFlags)
         const territory = nodesById[nodeId]?.seat ?? null
         // 棋子方向跟随所在场地；中央九宫无归属，统一横向
         const vertical = territory !== null && seatIsVertical(territory, perspective)

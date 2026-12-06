@@ -28,15 +28,17 @@ export function TopBar() {
         </span>
         <span className="mode-chip subtle">
           {state.settings.mode === 'online'
-            ? state.roomStatus === 'setup'
-              ? '联机布阵'
-              : state.roomStatus === 'end'
-                ? '联机结算'
-                : state.roomStatus === 'play'
-                  ? state.roomDuel
-                    ? '联机双人'
-                    : '联机对战'
-                  : '联机未连接'
+            ? state.spectating
+              ? '联机旁观'
+              : state.roomStatus === 'setup'
+                ? '联机布阵'
+                : state.roomStatus === 'end'
+                  ? '联机结算'
+                  : state.roomStatus === 'play'
+                    ? state.roomDuel
+                      ? '联机双人'
+                      : '联机对战'
+                    : '联机未连接'
             : state.stage === 'setup'
               ? state.settings.mode === 'ai'
                 ? '单机布阵'

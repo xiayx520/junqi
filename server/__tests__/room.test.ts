@@ -9,7 +9,11 @@ import {
   cancelLayout,
   createRoom,
   joinRoom,
+  joinSpectator,
+  leaveRoom,
   markConnected,
+  markSpectatorConnected,
+  removeSpectator,
   renameSeat,
   requestRoomDraw,
   requestSwap,
@@ -18,8 +22,10 @@ import {
   roomMove,
   roomPass,
   roomSurrender,
+  sendChat,
   setReplayStatus,
   submitLayout,
+  summarizeRoom,
   timeoutRoom,
   voteRoomDraw,
 } from '../room'
@@ -202,6 +208,8 @@ describe('联机房间状态机', () => {
     expect(room.confirmed[0]).toBe(true)
     expect(cancelLayout(room, TOKENS[0])).toBeNull()
     expect(room.confirmed[0]).toBe(false)
+    // 取消调度后从房间棋盘中撤下已提交的阵型
+    expect(room.layouts[0]).toEqual({})
     expect(room.status).toBe('setup')
     for (let seat = 1; seat < 4; seat += 1) {
       expect(submitLayout(room, TOKENS[seat], layouts[seat as Seat])).toBeNull()
@@ -380,5 +388,179 @@ describe('联机房间状态机', () => {
     expect(room.deadline).not.toBeNull()
     // 求和投票不应消耗原本约 20 秒的回合思考时间
     expect((room.deadline as number) - Date.now()).toBeGreaterThan(15_000)
+  })
+})
+
+describe('联机旁观与聊天', () => {
+  it('对局中仍可旁观，旁观者不占座位且能看到完整棋盘', () => {
+    const room = createReadyRoom()
+    // 四家坐满且已经开局，普通加入会被拒绝
+    expect(joinRoom(room, 'spec', '观棋').ok).toBe(false)
+    expect(joinSpectator(room, 'spec', '观棋').ok).toBe(true)
+    expect(room.seats.filter((slot) => slot !== null).length).toBe(4)
+    expect(room.spectators.length).toBe(1)
+
+    const snapshot = buildSnapshot(room, null)
+    expect(snapshot.you).toBeNull()
+    expect(snapshot.spectators[0]?.name).toBe('观棋')
+    expect(snapshot.game).not.toBeNull()
+    for (const [nodeId, piece] of Object.entries(room.game!.board)) {
+      if (!piece) continue
+      // 四暗房间的旁观者依然收到真实棋种，避免旁观时全是暗子
+      expect(snapshot.game!.board[nodeId]?.type).toBe(piece.type)
+    }
+  })
+
+  it('旁观令牌支持掉线重连，离开后从旁观列表移除', () => {
+    const room = createReadyRoom()
+    expect(joinSpectator(room, 'spec', '观棋').ok).toBe(true)
+    expect(joinSpectator(room, 'spec', '观棋').ok).toBe(true)
+    expect(room.spectators.length).toBe(1)
+
+    markSpectatorConnected(room, 'spec', false)
+    expect(buildSnapshot(room, 0).spectators[0]?.connected).toBe(false)
+    markSpectatorConnected(room, 'spec', true)
+    expect(buildSnapshot(room, 0).spectators[0]?.connected).toBe(true)
+
+    removeSpectator(room, 'spec')
+    expect(room.spectators.length).toBe(0)
+  })
+
+  it('玩家与旁观者都能聊天，内容随快照下发并限制长度', () => {
+    const room = createReadyRoom()
+    expect(joinSpectator(room, 'spec', '观棋').ok).toBe(true)
+    expect(sendChat(room, TOKENS[1], '  大家好  ')).toBeNull()
+    expect(sendChat(room, 'spec', '我来旁观')).toBeNull()
+    expect(sendChat(room, 'outsider', '不在房间')).toBe('你不在房间中')
+    expect(sendChat(room, TOKENS[1], '   ')).toBe('聊天内容不能为空')
+
+    const chat = buildSnapshot(room, 0).chat
+    expect(chat).toHaveLength(2)
+    expect(chat[0]).toMatchObject({ seat: 1, name: NAMES[1], text: '大家好' })
+    expect(chat[1]).toMatchObject({ seat: null, name: '观棋', text: '我来旁观' })
+
+    expect(sendChat(room, TOKENS[1], 'x'.repeat(300))).toBeNull()
+    expect(room.chat[room.chat.length - 1]?.text.length).toBe(200)
+  })
+})
+
+describe('主动退出房间', () => {
+  it('对局中退出视为逃跑，结算与布阵阶段退出释放座位并减少人数', () => {
+    const room = createReadyRoom()
+    // 对局进行中主动退出：本局立即结束，座位释放
+    leaveRoom(room, TOKENS[1])
+    expect(room.status).toBe('end')
+    expect(room.seats[1]).toBeNull()
+    expect(summarizeRoom(room).players).toBe(3)
+
+    room.replaying[0] = true
+    leaveRoom(room, TOKENS[0])
+    expect(room.seats[0]).toBeNull()
+    expect(room.replaying[0]).toBe(false)
+    expect(summarizeRoom(room).players).toBe(2)
+
+    const setupRoom = createRoom('SETUP', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(setupRoom, TOKENS[1], NAMES[1]).ok).toBe(true)
+    leaveRoom(setupRoom, TOKENS[1])
+    expect(setupRoom.seats[1]).toBeNull()
+    expect(summarizeRoom(setupRoom).players).toBe(1)
+  })
+
+  it('双人局对方逃跑判我方胜，并结束对局', () => {
+    const room = createRoom('DUEL', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    expect(requestSwap(room, TOKENS[1], 2)).toBeNull()
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+    expect(submitLayout(room, TOKENS[1], layouts[2])).toBeNull()
+    expect(room.status).toBe('play')
+    expect(room.duel).toBe(true)
+
+    leaveRoom(room, TOKENS[1])
+    expect(room.status).toBe('end')
+    expect(room.game?.winner).toBe(0)
+    expect(room.scores?.[2]).toBe(-2)
+    expect(room.seats[2]).toBeNull()
+  })
+
+  it('四人局中逃跑者队友已出局时判对方胜', () => {
+    const room = createReadyRoom()
+    // 座位 1 已出局，座位 3 是其队友；座位 3 逃跑
+    room.game!.eliminated[1] = true
+    leaveRoom(room, TOKENS[3])
+    expect(room.status).toBe('end')
+    expect(room.game?.winner).toBe(0)
+    expect(room.scores?.[1]).toBe(-2)
+    expect(room.scores?.[3]).toBe(-2)
+    expect(room.seats[3]).toBeNull()
+  })
+
+  it('四人局双方队友都未出局时逃跑，双方不计分', () => {
+    const room = createReadyRoom()
+    leaveRoom(room, TOKENS[3])
+    expect(room.status).toBe('end')
+    expect(room.game?.winner).toBe('draw')
+    expect(room.scoreNote).toBe('有人逃跑，双方不计分')
+    expect(Object.values(room.scores ?? {}).every((score) => score === 0)).toBe(true)
+    expect(room.seats[3]).toBeNull()
+  })
+
+  it('结算阶段未准备的玩家退出后，剩余已准备玩家可以开始新局', () => {
+    const room = createReadyRoom()
+    room.status = 'end'
+    room.game!.winner = 0
+    expect(restartRoom(room, TOKENS[0])).toBeNull()
+    expect(restartRoom(room, TOKENS[2])).toBeNull()
+    expect(restartRoom(room, TOKENS[3])).toBeNull()
+    expect(room.status).toBe('end')
+    // 唯一未准备的玩家退出，剩余在线玩家均已准备
+    leaveRoom(room, TOKENS[1])
+    expect(room.seats[1]).toBeNull()
+    expect(room.status).toBe('setup')
+    expect(room.restartVotes).toEqual({ 0: false, 1: false, 2: false, 3: false })
+  })
+
+  it('对局结束后的空位可以加入，对局进行中不能中途加入', () => {
+    const room = createReadyRoom()
+    room.status = 'end'
+    room.game!.winner = 0
+    leaveRoom(room, TOKENS[3])
+    expect(joinRoom(room, 'late', '后来者').ok).toBe(true)
+    expect(room.seats[3]?.name).toBe('后来者')
+
+    room.seats[2] = null
+    room.status = 'play'
+    expect(joinRoom(room, 'late2', '路人').ok).toBe(false)
+  })
+})
+
+describe('布阵阶段的阵型可见性', () => {
+  it('完成调度不向其他玩家展示真实棋种，取消后撤下，开局后才按全明展示', () => {
+    const room = createRoom('OPEN', TOKENS[0], NAMES[0], 'open')
+    for (let seat = 1; seat < 4; seat += 1) {
+      expect(joinRoom(room, TOKENS[seat], NAMES[seat]).ok).toBe(true)
+    }
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[0])).toBeNull()
+
+    // 自己看到真实阵型，便于继续调整
+    expect(buildSnapshot(room, 0).layouts[0]).toEqual(layouts[0])
+    // 其他玩家与旁观者只看到翻面占位
+    const otherView = buildSnapshot(room, 1).layouts[0]
+    expect(Object.keys(otherView).sort()).toEqual(Object.keys(layouts[0]).sort())
+    expect(Object.values(otherView).every((type) => type === HIDDEN_PIECE_TYPE)).toBe(true)
+    const spectatorView = buildSnapshot(room, null).layouts[0]
+    expect(Object.values(spectatorView).every((type) => type === HIDDEN_PIECE_TYPE)).toBe(true)
+
+    // 取消调度后棋盘上撤下该家棋子
+    expect(cancelLayout(room, TOKENS[0])).toBeNull()
+    expect(buildSnapshot(room, 1).layouts[0]).toEqual({})
+
+    // 重新提交并开局后，全明模式展示真实棋种
+    for (let seat = 0; seat < 4; seat += 1) {
+      expect(submitLayout(room, TOKENS[seat], layouts[seat as Seat])).toBeNull()
+    }
+    expect(room.status).toBe('play')
+    expect(buildSnapshot(room, 1).layouts[0]).toEqual(layouts[0])
   })
 })

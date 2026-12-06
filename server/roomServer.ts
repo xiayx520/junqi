@@ -8,8 +8,11 @@ import {
   createRoom,
   ensureHost,
   joinRoom,
+  joinSpectator,
   leaveRoom,
   markConnected,
+  markSpectatorConnected,
+  removeSpectator,
   renameSeat,
   requestRoomDraw,
   requestSwap,
@@ -19,19 +22,22 @@ import {
   roomPass,
   roomSurrender,
   seatOfToken,
+  sendChat,
   setReplayStatus,
   submitLayout,
+  summarizeRoom,
   timeoutRoom,
   voteRoomDraw,
   type JunqiRoom,
 } from './room.ts'
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-const ROOM_CLEANUP_MS = 5 * 60_000
+const ROOM_CLEANUP_MS = 60_000
 
 interface ConnState {
   roomId: string | null
   token: string
+  spectating: boolean
 }
 
 const rooms = new Map<string, JunqiRoom>()
@@ -120,6 +126,10 @@ export const broadcast = (room: JunqiRoom) => {
   for (const client of roomSockets(room.id)) {
     const state = connectionState.get(client)
     if (!state) continue
+    if (state.spectating) {
+      sendJson(client, buildSnapshot(room, null))
+      continue
+    }
     const seat = seatOfToken(room, state.token)
     if (seat === null) continue
     sendJson(client, buildSnapshot(room, seat))
@@ -148,6 +158,13 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
   const token = sanitizeToken((message as { token?: string }).token)
 
   switch (message.type) {
+    case 'rooms': {
+      const list = [...rooms.values()]
+        .map(summarizeRoom)
+        .sort((a, b) => a.id.localeCompare(b.id))
+      sendJson(ws, { type: 'room-list', rooms: list })
+      return
+    }
     case 'create': {
       if (message.version !== RULES_VERSION) {
         sendError(ws, '客户端版本已更新，请刷新页面后重新加入')
@@ -157,10 +174,12 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         const previous = currentRoom(state)
         state.roomId = null
         if (previous) {
-          leaveRoom(previous, state.token)
+          if (state.spectating) removeSpectator(previous, state.token)
+          else leaveRoom(previous, state.token)
           broadcast(previous)
         }
       }
+      state.spectating = false
       const roomId = generateRoomId()
       const room = createRoom(
         roomId,
@@ -189,18 +208,33 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         const previous = currentRoom(state)
         state.roomId = null
         if (previous) {
-          leaveRoom(previous, state.token)
+          if (state.spectating) removeSpectator(previous, state.token)
+          else leaveRoom(previous, state.token)
           broadcast(previous)
         }
       }
-      const result = joinRoom(room, token, sanitizeName(message.name, '玩家'))
-      if (!result.ok) {
-        sendError(ws, result.error)
-        return
+      const asSpectator = Boolean(message.spectate) && seatOfToken(room, token) === null
+      const playerName = sanitizeName(message.name, asSpectator ? '旁观者' : '玩家')
+      if (asSpectator) {
+        const result = joinSpectator(room, token, playerName)
+        if (!result.ok) {
+          sendError(ws, result.error)
+          return
+        }
+        state.roomId = roomId
+        state.token = token
+        state.spectating = true
+      } else {
+        const result = joinRoom(room, token, playerName)
+        if (!result.ok) {
+          sendError(ws, result.error)
+          return
+        }
+        state.roomId = roomId
+        state.token = token
+        state.spectating = false
+        markConnected(room, token, true)
       }
-      state.roomId = roomId
-      state.token = token
-      markConnected(room, token, true)
       broadcast(room)
       return
     }
@@ -209,9 +243,11 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       // 先清空房间上下文，避免离开者又收到原房间的快照
       state.roomId = null
       if (room) {
-        leaveRoom(room, state.token)
+        if (state.spectating) removeSpectator(room, state.token)
+        else leaveRoom(room, state.token)
         broadcast(room)
       }
+      state.spectating = false
       return
     }
     default:
@@ -225,6 +261,9 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
   }
 
   switch (message.type) {
+    case 'chat':
+      applyAction(ws, room, () => sendChat(room, state.token, message.text))
+      return
     case 'rename':
       applyAction(ws, room, () => renameSeat(room, state.token, message.name))
       return
@@ -271,13 +310,14 @@ const handleClose = (ws: WebSocket) => {
   if (!state?.roomId) return
   const room = rooms.get(state.roomId)
   if (!room) return
-  markConnected(room, state.token, false)
+  if (state.spectating) markSpectatorConnected(room, state.token, false)
+  else markConnected(room, state.token, false)
   ensureHost(room)
   broadcast(room)
 }
 
 const handleConnection = (ws: WebSocket) => {
-  connectionState.set(ws, { roomId: null, token: '' })
+  connectionState.set(ws, { roomId: null, token: '', spectating: false })
   ws.on('message', (raw) => {
     const state = connectionState.get(ws)
     if (!state) return

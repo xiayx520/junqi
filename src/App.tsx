@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AiController } from './components/AiController'
 import { Board } from './components/Board'
-import { CommentBox } from './components/CommentBox'
+import { ChatPanel } from './components/ChatPanel'
 import { HandoffOverlay } from './components/HandoffOverlay'
 import { Modals } from './components/Modals'
 import { PlayerCard } from './components/PlayerCard'
@@ -55,7 +55,7 @@ export default function App() {
           <StatsPanel />
           <SideActions />
           <StepPanel />
-          <CommentBox />
+          <ChatPanel />
           <SetupBar />
           <HandoffOverlay />
           <AiController />

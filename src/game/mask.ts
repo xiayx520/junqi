@@ -48,6 +48,15 @@ export const maskGameFor = (
   return next
 }
 
+// 布阵阶段统一使用翻面占位，避免其他玩家根据已提交的阵型调整自己的布局
+export const maskLayoutPieces = (layout: Layout): Layout => {
+  const masked: Layout = {}
+  for (const [nodeId] of Object.entries(layout)) {
+    masked[nodeId] = HIDDEN_PIECE_TYPE
+  }
+  return masked
+}
+
 // 布阵阶段同样按座位裁剪：只把自己的阵型下发为真实棋种，其余家保留落点占位。
 export const maskLayoutFor = (
   layout: Layout,
@@ -56,9 +65,5 @@ export const maskLayoutFor = (
   visibility: VisibilityMode,
 ): Layout => {
   if (seatVisible(owner, viewer, visibility)) return { ...layout }
-  const masked: Layout = {}
-  for (const [nodeId] of Object.entries(layout)) {
-    masked[nodeId] = HIDDEN_PIECE_TYPE
-  }
-  return masked
+  return maskLayoutPieces(layout)
 }

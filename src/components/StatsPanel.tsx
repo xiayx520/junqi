@@ -26,7 +26,7 @@ export function StatsPanel() {
     .map((snapshot) => snapshot.record)
     .filter((record): record is NonNullable<typeof record> => Boolean(record))
   const logRef = useRef<HTMLDivElement>(null)
-  const onlineWaiting = state.settings.mode === 'online' && state.mySeat === null
+  const onlineWaiting = state.settings.mode === 'online' && state.roomId === null
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight

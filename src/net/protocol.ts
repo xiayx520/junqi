@@ -1,7 +1,7 @@
 import type { GameState, Layout, Seat, VisibilityMode } from '../game/types'
 
 // 规则或协议变更时递增，用于拒绝仍在运行旧代码的联机客户端
-export const RULES_VERSION = 5
+export const RULES_VERSION = 6
 
 export const DRAW_SECONDS = 15
 
@@ -15,6 +15,29 @@ export interface SeatInfo {
   replaying: boolean
 }
 
+export interface SpectatorInfo {
+  name: string
+  connected: boolean
+}
+
+export interface ChatMessage {
+  id: number
+  seat: Seat | null
+  name: string
+  text: string
+  time: number
+}
+
+export interface RoomSummary {
+  id: string
+  status: RoomStatus
+  visibility: VisibilityMode
+  host: string
+  players: number
+  spectators: number
+  duel: boolean
+}
+
 export interface SwapRequest {
   from: Seat
   to: Seat
@@ -22,8 +45,17 @@ export interface SwapRequest {
 
 export type ClientMessage =
   | { type: 'create'; name: string; visibility: VisibilityMode; token: string; version: number }
-  | { type: 'join'; roomId: string; name: string; token: string; version: number }
+  | {
+      type: 'join'
+      roomId: string
+      name: string
+      token: string
+      version: number
+      spectate?: boolean
+    }
   | { type: 'leave' }
+  | { type: 'rooms' }
+  | { type: 'chat'; text: string }
   | { type: 'rename'; name: string }
   | { type: 'swap-request'; targetSeat: Seat }
   | { type: 'swap-response'; accept: boolean }
@@ -41,11 +73,13 @@ export interface Snapshot {
   type: 'snapshot'
   version: number
   roomId: string
-  you: Seat
+  // 旁观者的 you 为 null
+  you: Seat | null
   host: Seat
   status: RoomStatus
   visibility: VisibilityMode
   seats: Array<SeatInfo | null>
+  spectators: SpectatorInfo[]
   layouts: Record<Seat, Layout>
   confirmed: Record<Seat, boolean>
   game: GameState | null
@@ -58,11 +92,13 @@ export interface Snapshot {
   drawVotes: Record<Seat, boolean | null>
   drawDeadline: number | null
   restartVotes: Record<Seat, boolean>
+  chat: ChatMessage[]
   logs: string[]
   scores: Record<Seat, number> | null
   scoreNote: string | null
 }
 
 export type ErrorMessage = { type: 'error'; message: string }
+export type RoomListMessage = { type: 'room-list'; rooms: RoomSummary[] }
 
-export type ServerMessage = Snapshot | ErrorMessage
+export type ServerMessage = Snapshot | ErrorMessage | RoomListMessage

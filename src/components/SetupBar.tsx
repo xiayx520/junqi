@@ -3,6 +3,18 @@ import { useJunqi } from '../store/gameStore'
 export function SetupBar() {
   const state = useJunqi()
   if (state.stage !== 'setup') return null
+  if (state.settings.mode === 'online' && state.spectating) {
+    return (
+      <div className="setup-bar">
+        <div className="setup-main">
+          <span className="setup-tag">联机旁观</span>
+          <span className="setup-player">房间 {state.roomId ?? '未连接'}</span>
+          <span className="setup-valid good">旁观中</span>
+          <span className="setup-hint">你正在旁观本局，进入复盘后可查看棋谱并发表评论</span>
+        </div>
+      </div>
+    )
+  }
   const profile = state.profiles.find((item) => item.seat === state.setupSeat)
   const error = state.setupErrors[0]
   const online = state.settings.mode === 'online'

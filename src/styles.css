@@ -682,6 +682,68 @@
   font-family: 'STKaiti', 'KaiTi', serif;
 }
 
+.copy-invite {
+  margin-left: auto;
+}
+
+.spectator-line {
+  margin: -2px 0 10px;
+  font-size: 11px;
+  color: #b3bf91;
+}
+
+.spectator-line span {
+  margin-right: 8px;
+  color: #d7dfb5;
+}
+
+.spectator-line span.offline {
+  color: rgba(183, 194, 141, 0.55);
+}
+
+.room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.room-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(140, 155, 86, 0.3);
+  background: rgba(22, 31, 12, 0.38);
+}
+
+.room-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: #b7c28d;
+}
+
+.room-row-info b {
+  font-size: 15px;
+  letter-spacing: 3px;
+  color: #ffe9a8;
+}
+
+.room-row-info .room-host {
+  color: rgba(183, 194, 141, 0.75);
+}
+
+.room-row-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
 .room-seat.empty {
   opacity: 0.55;
   border-style: dashed;
@@ -741,6 +803,40 @@
   background: rgba(24, 34, 13, 0.5);
   color: #c3cfa1;
   font-size: 11px;
+}
+
+.leave-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(150, 165, 94, 0.45);
+  background: rgba(20, 30, 11, 0.5);
+  color: #dde4c1;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.leave-notice p {
+  margin: 0;
+}
+
+.leave-notice.danger {
+  border-color: rgba(239, 154, 58, 0.6);
+  background: rgba(80, 44, 16, 0.35);
+  color: #f4d9b0;
+}
+
+.leave-icon {
+  flex: none;
+  font-size: 16px;
+  line-height: 1.4;
+  color: #e3bd6a;
+}
+
+.leave-notice.danger .leave-icon {
+  color: #ef9a3a;
 }
 
 
@@ -1680,6 +1776,137 @@
   bottom: 6px;
   font-size: 9px;
   color: rgba(153, 168, 108, 0.65);
+}
+
+/* ---------------- 聊天面板 ---------------- */
+
+.chat-tabs {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 4px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 1;
+}
+
+.chat-tab {
+  border: 0;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: transparent;
+  color: #aeba81;
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
+.chat-tab.active {
+  color: #3a2a0b;
+  background: linear-gradient(180deg, #f6d786, #d79c33);
+  box-shadow: inset 0 1px 0 #fff3c0;
+}
+
+.chat-tab-hint {
+  margin-left: auto;
+  font-size: 9px;
+  color: rgba(153, 168, 108, 0.65);
+}
+
+.chat-list {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 28px;
+  bottom: 42px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.comment-box.with-tabs .chat-list {
+  top: 34px;
+}
+
+.chat-line {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #d4dcb0;
+  word-break: break-word;
+}
+
+.chat-name {
+  margin-right: 6px;
+  color: #aee7ff;
+}
+
+.chat-name.seat-0 {
+  color: #b9ef7e;
+}
+
+.chat-name.seat-1 {
+  color: #8fd0ff;
+}
+
+.chat-name.seat-2 {
+  color: #f6c07a;
+}
+
+.chat-name.seat-3 {
+  color: #d5a6f0;
+}
+
+.chat-name.spectator {
+  color: #cbbd8d;
+}
+
+.chat-text {
+  color: #dde4c1;
+}
+
+.chat-empty {
+  padding-top: 8px;
+  font-size: 11px;
+  color: rgba(147, 162, 101, 0.62);
+}
+
+.chat-input {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 7px;
+  display: flex;
+  gap: 6px;
+}
+
+.chat-input input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(137, 156, 78, 0.5);
+  outline: none;
+  background: rgba(18, 26, 10, 0.55);
+  color: #e2e8c4;
+  font-size: 11px;
+}
+
+.chat-input input::placeholder {
+  color: rgba(147, 162, 101, 0.55);
+}
+
+.chat-input .btn {
+  flex: none;
+  height: 26px;
+}
+
+.comment-box.with-tabs textarea {
+  top: 36px;
+  bottom: 20px;
 }
 
 /* ---------------- 布阵条 ---------------- */

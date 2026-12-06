@@ -1,4 +1,10 @@
-import { RULES_VERSION, type ClientMessage, type ServerMessage, type Snapshot } from './protocol'
+import {
+  RULES_VERSION,
+  type ClientMessage,
+  type RoomSummary,
+  type ServerMessage,
+  type Snapshot,
+} from './protocol'
 
 export type NetStatus = 'idle' | 'connecting' | 'open' | 'closed'
 
@@ -6,6 +12,7 @@ interface NetHandlers {
   onSnapshot: (snapshot: Snapshot) => void
   onError: (message: string) => void
   onStatus: (status: NetStatus) => void
+  onRoomList: (rooms: RoomSummary[]) => void
 }
 
 const TOKEN_KEY = 'junqi.online.token'
@@ -19,7 +26,7 @@ let queue: ClientMessage[] = []
 let reconnectTimer: number | undefined
 let retryCount = 0
 let shouldReconnect = false
-let currentRoom: { roomId: string; name: string } | null = null
+let currentRoom: { roomId: string; name: string; spectate: boolean } | null = null
 
 const setStatus = (next: NetStatus) => {
   if (status === next) return
@@ -99,6 +106,10 @@ const handleMessage = (raw: string) => {
     handlers?.onSnapshot(message)
     return
   }
+  if (message.type === 'room-list') {
+    handlers?.onRoomList(message.rooms)
+    return
+  }
   if (message.type === 'error') handlers?.onError(message.message)
 }
 
@@ -125,6 +136,7 @@ export const connect = () => {
           name: currentRoom.name,
           token: getToken(),
           version: RULES_VERSION,
+          spectate: currentRoom.spectate,
         } satisfies ClientMessage),
       )
     }
@@ -150,8 +162,8 @@ export const send = (message: ClientMessage) => {
   flush()
 }
 
-export const rememberRoom = (roomId: string, name: string) => {
-  currentRoom = { roomId, name }
+export const rememberRoom = (roomId: string, name: string, spectate = false) => {
+  currentRoom = { roomId, name, spectate }
   shouldReconnect = true
   try {
     localStorage.setItem(ROOM_KEY, JSON.stringify(currentRoom))
@@ -198,9 +210,9 @@ export const restoreSession = (enabled: boolean) => {
   try {
     const raw = localStorage.getItem(ROOM_KEY)
     if (!raw) return
-    const saved = JSON.parse(raw) as { roomId?: string; name?: string }
+    const saved = JSON.parse(raw) as { roomId?: string; name?: string; spectate?: boolean }
     if (!saved.roomId || !saved.name) return
-    currentRoom = { roomId: saved.roomId, name: saved.name }
+    currentRoom = { roomId: saved.roomId, name: saved.name, spectate: Boolean(saved.spectate) }
     connect()
   } catch {
     // 忽略损坏的本地记录
