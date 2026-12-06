@@ -21,10 +21,16 @@ export function StatsPanel() {
             ? state.mySeat
             : (state.game?.turn ?? null)
   const names = state.profiles.map((item) => item.name)
+  // 复盘时间线里超时、投降等非走子状态可能沿用上一步的 record，按步号去重后再展示
+  const seenRecords = new Set<number>()
   const records = state.timeline
     .slice(1, displayIndex + 1)
     .map((snapshot) => snapshot.record)
-    .filter((record): record is NonNullable<typeof record> => Boolean(record))
+    .filter((record): record is NonNullable<typeof record> => {
+      if (!record || seenRecords.has(record.index)) return false
+      seenRecords.add(record.index)
+      return true
+    })
   const logRef = useRef<HTMLDivElement>(null)
   const onlineWaiting = state.settings.mode === 'online' && state.roomId === null
 

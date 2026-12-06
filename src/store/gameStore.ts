@@ -11,6 +11,7 @@ import {
 } from '../game/engine'
 import { computeScores } from '../game/levels'
 import { findMovePath, getLegalMoves } from '../game/moves'
+import { mergeOnlineTimeline } from '../game/onlineTimeline.ts'
 import { teamOf } from '../game/pieces'
 import {
   createRandomLayout,
@@ -1825,18 +1826,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     } else if (state.stage !== 'play' || timeline.length === 0) {
       timeline = [cloneGame(incoming)]
     } else {
-      const last = timeline[timeline.length - 1]
-      const eliminatedChanged = ([0, 1, 2, 3] as const).some(
-        (seat) => incoming.eliminated[seat] !== last.eliminated[seat],
-      )
-      const changed =
-        incoming.moveCount !== last.moveCount ||
-        incoming.turn !== last.turn ||
-        incoming.winner !== last.winner ||
-        eliminatedChanged
-      timeline = changed
-        ? [...timeline, cloneGame(incoming)]
-        : [...timeline.slice(0, -1), cloneGame(incoming)]
+      timeline = mergeOnlineTimeline(timeline, incoming)
     }
 
     const previousRecordIndex = state.game?.record?.index ?? 0
