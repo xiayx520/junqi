@@ -96,6 +96,12 @@ export interface BoardEffect {
   nodeId: string
 }
 
+export interface ReplayEvent {
+  id: number
+  step: number
+  text: string
+}
+
 interface JunqiStore {
   stage: Stage
   settings: Settings
@@ -129,6 +135,8 @@ interface JunqiStore {
   lastScoreNote: string | null
   savedLayouts: SavedLayout[]
   systemLogs: string[]
+  // 复盘事件：跳过/超时/投降/逃跑/求和等非走子信息，按复盘步数归档
+  replayEvents: ReplayEvent[]
   onlineConn: NetStatus
   onlineError: string | null
   roomId: string | null
@@ -260,6 +268,7 @@ const startPartial = (
     lastScores: null,
     lastScoreNote: null,
     systemLogs: [...systemLogs, `对局开始，由 ${profiles[0].name} 先走`],
+    replayEvents: [] as ReplayEvent[],
   }
 }
 
@@ -309,6 +318,27 @@ const finishedState = (
     drawDeadline: null,
   }
 }
+
+let replayEventCounter = 0
+// 战斗过程中的非走子事件归入当前复盘步，供复盘战报按步展示
+const appendReplayEvents = (
+  events: ReplayEvent[],
+  step: number,
+  lines: string[],
+): ReplayEvent[] => {
+  const valid = lines.map((line) => line.trim()).filter(Boolean)
+  if (!valid.length) return events
+  return [
+    ...events,
+    ...valid.map((text) => ({
+      id: (replayEventCounter += 1),
+      step: Math.max(0, step),
+      text,
+    })),
+  ]
+}
+
+const REPLAY_EVENT_PATTERN = /(超时|跳过|投降|逃跑|求和|和棋|判负|获胜|掉线|重连|代管|出局)/
 
 const soundForOutcome = (record: MoveRecord | null): SoundKind => {
   if (!record) return 'move'
@@ -386,6 +416,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   lastScoreNote: null,
   savedLayouts: loadSavedLayouts(),
   systemLogs: ['欢迎来到四国军棋 · 角色版', '新的一局开始，请依次布阵'],
+  replayEvents: [],
   onlineConn: 'idle',
   onlineError: null,
   roomId: null,
@@ -426,6 +457,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       timeline: [],
       replayIndex: null,
       replayOrigin: null,
+      replayEvents: [],
       selected: null,
       legalTargets: [],
       perspective: 0,
@@ -782,6 +814,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       profiles,
       timeline,
       systemLogs,
+      replayEvents,
       strikes,
     } = state
     if (
@@ -810,13 +843,21 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (count >= 5) {
       const next = eliminateSeat(game, seat)
       const nextTimeline = [...timeline, cloneGame(next)]
-      const logs = [
-        ...systemLogs,
+      const eventLines = [
         `${name} ${reasonLabel}累计达到 5 次，判负`,
         ...othersEliminatedSince(next),
       ]
+      const logs = [...systemLogs, ...eventLines]
       if (next.winner !== null) {
-        set({ ...finishedState(next, profiles, logs, nextTimeline), strikes: nextStrikes })
+        set({
+          ...finishedState(next, profiles, logs, nextTimeline),
+          strikes: nextStrikes,
+          replayEvents: appendReplayEvents(
+            replayEvents,
+            nextTimeline.length - 1,
+            eventLines,
+          ),
+        })
         playSound('dead', settings.sound)
         return
       }
@@ -830,6 +871,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         legalTargets: [],
         effect: null,
         systemLogs: logs,
+        replayEvents: appendReplayEvents(
+          replayEvents,
+          nextTimeline.length - 1,
+          eventLines,
+        ),
       })
       get().showToast(`${name} 跳过/超时累计 5 次，判负`)
       playSound('dead', settings.sound)
@@ -843,13 +889,21 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         (item) => next.eliminated[item] && !game.eliminated[item],
       )
     const nextTimeline = changed ? [...timeline, cloneGame(next)] : timeline
-    const logs = [
-      ...systemLogs,
+    const eventLines = [
       `${name} ${reason === 'timeout' ? '超时未行动' : '选择跳过'}（${count}/5）`,
       ...othersEliminatedSince(next),
     ]
+    const logs = [...systemLogs, ...eventLines]
     if (next.winner !== null) {
-      set({ ...finishedState(next, profiles, logs, nextTimeline), strikes: nextStrikes })
+      set({
+        ...finishedState(next, profiles, logs, nextTimeline),
+        strikes: nextStrikes,
+        replayEvents: appendReplayEvents(
+          replayEvents,
+          nextTimeline.length - 1,
+          eventLines,
+        ),
+      })
       playSound('dead', settings.sound)
       return
     }
@@ -863,6 +917,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       legalTargets: [],
       effect: null,
       systemLogs: logs,
+      replayEvents: appendReplayEvents(
+        replayEvents,
+        nextTimeline.length - 1,
+        eventLines,
+      ),
     })
     get().showToast(reason === 'timeout' ? '思考超时，本回合已跳过' : '已跳过本回合')
   },
@@ -883,8 +942,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'draw' })
       return
     }
-    const { stage, game, replayIndex, handoff, modal, settings, profiles, timeline, systemLogs } =
-      state
+    const {
+      stage,
+      game,
+      replayIndex,
+      handoff,
+      modal,
+      settings,
+      profiles,
+      timeline,
+      systemLogs,
+      replayEvents,
+    } = state
     if (
       stage !== 'play' ||
       !game ||
@@ -904,8 +973,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       const next = cloneGame(game)
       next.winner = 'draw'
       const nextTimeline = [...timeline, cloneGame(next)]
-      const logs = [...systemLogs, `${name} 请求求和，其他三家电脑均同意`]
-      set(finishedState(next, profiles, logs, nextTimeline))
+      const eventLines = [`${name} 请求求和，其他三家电脑均同意`]
+      const logs = [...systemLogs, ...eventLines]
+      set({
+        ...finishedState(next, profiles, logs, nextTimeline),
+        replayEvents: appendReplayEvents(
+          replayEvents,
+          nextTimeline.length - 1,
+          eventLines,
+        ),
+      })
       get().showToast('其他三家已同意，本局和棋')
       playSound('lose', settings.sound)
       return
@@ -916,6 +993,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       drawRequester: seat,
       drawDeadline: null,
       systemLogs: [...systemLogs, `${name} 请求求和`],
+      replayEvents: appendReplayEvents(replayEvents, timeline.length - 1, [
+        `${name} 请求求和`,
+      ]),
     })
     playSound('select', settings.sound)
   },
@@ -926,8 +1006,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const next = cloneGame(state.game)
     next.winner = 'draw'
     const nextTimeline = [...state.timeline, cloneGame(next)]
-    const logs = [...state.systemLogs, '其他玩家均同意求和，本局和棋']
-    set(finishedState(next, state.profiles, logs, nextTimeline))
+    const eventLines = ['其他玩家均同意求和，本局和棋']
+    const logs = [...state.systemLogs, ...eventLines]
+    set({
+      ...finishedState(next, state.profiles, logs, nextTimeline),
+      replayEvents: appendReplayEvents(
+        state.replayEvents,
+        nextTimeline.length - 1,
+        eventLines,
+      ),
+    })
     playSound('lose', state.settings.sound)
   },
 
@@ -935,14 +1023,15 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const state = get()
     if (state.drawRequester === null) return
     const timeout = reason === 'timeout'
+    const text = timeout ? '求和请求超时，已取消' : '求和请求被拒绝'
     set({
       modal: 'none',
       drawRequester: null,
       drawDeadline: null,
-      systemLogs: [
-        ...state.systemLogs,
-        timeout ? '求和请求超时，已取消' : '求和请求被拒绝',
-      ],
+      systemLogs: [...state.systemLogs, text],
+      replayEvents: appendReplayEvents(state.replayEvents, state.timeline.length - 1, [
+        text,
+      ]),
     })
     get().showToast(timeout ? '求和请求超时，已取消' : '求和请求被拒绝')
     playSound('select', state.settings.sound)
@@ -973,8 +1062,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'surrender' })
       return
     }
-    const { stage, game, replayIndex, handoff, modal, settings, profiles, timeline, systemLogs } =
-      state
+    const {
+      stage,
+      game,
+      replayIndex,
+      handoff,
+      modal,
+      settings,
+      profiles,
+      timeline,
+      systemLogs,
+      replayEvents,
+    } = state
     if (
       stage !== 'play' ||
       !game ||
@@ -994,10 +1093,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const extraLogs = ([0, 1, 2, 3] as const)
       .filter((item) => item !== seat && next.eliminated[item] && !game.eliminated[item])
       .map((item) => `${seatName(profiles, item)} 出局`)
-    const logs = [...systemLogs, `${name} 投降，退出本局`, ...extraLogs]
+    const eventLines = [`${name} 投降，退出本局`, ...extraLogs]
+    const logs = [...systemLogs, ...eventLines]
 
     if (next.winner !== null) {
-      set(finishedState(next, profiles, logs, nextTimeline))
+      set({
+        ...finishedState(next, profiles, logs, nextTimeline),
+        replayEvents: appendReplayEvents(
+          replayEvents,
+          nextTimeline.length - 1,
+          eventLines,
+        ),
+      })
       playSound('dead', settings.sound)
       return
     }
@@ -1011,6 +1118,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       legalTargets: [],
       effect: null,
       systemLogs: logs,
+      replayEvents: appendReplayEvents(
+        replayEvents,
+        nextTimeline.length - 1,
+        eventLines,
+      ),
     })
     get().showToast(`${name} 已投降`)
     playSound('dead', settings.sound)
@@ -1099,6 +1211,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         replayIndex: null,
         replayForward: false,
         replayOrigin: null,
+        replayEvents: [],
         autoPlay: false,
         selected: null,
         legalTargets: [],
@@ -1181,6 +1294,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         timeline: [],
         replayIndex: null,
         replayOrigin: null,
+        replayEvents: [],
         selected: null,
         legalTargets: [],
         perspective: HUMAN_SEAT,
@@ -1441,6 +1555,21 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         return
       }
       const last = timeline[timeline.length - 1]
+      const events: ReplayEvent[] = []
+      if (Array.isArray(data.events)) {
+        for (const raw of data.events) {
+          if (!raw || typeof raw !== 'object') continue
+          const item = raw as { step?: unknown; text?: unknown }
+          const step = Number(item.step)
+          const text = typeof item.text === 'string' ? item.text.trim() : ''
+          if (!Number.isFinite(step) || !text) continue
+          events.push({
+            id: (replayEventCounter += 1),
+            step: Math.max(0, Math.min(Math.round(step), timeline.length - 1)),
+            text,
+          })
+        }
+      }
       set({
         game: cloneGame(last),
         timeline,
@@ -1448,6 +1577,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         replayIndex: 0,
         replayForward: false,
         replayOrigin: 'import',
+        replayEvents: events,
         stage: 'end',
         handoff: null,
         modal: 'none',
@@ -1455,7 +1585,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         selected: null,
         legalTargets: [],
         effect: null,
-        systemLogs: [...get().systemLogs, '已调入复盘文件'],
+        systemLogs: ['已调入复盘文件'],
       })
       get().showToast('复盘调入成功')
     } catch {
@@ -1464,7 +1594,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   exportReplay: () => {
-    const { stage, timeline, profiles } = get()
+    const { stage, timeline, profiles, replayEvents } = get()
     if (stage !== 'end') {
       get().showToast('对局结束后才能导出复盘')
       return
@@ -1478,6 +1608,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       kind: 'replay',
       players: profiles.map((profile) => profile.name),
       timeline,
+      events: replayEvents,
     })
     get().showToast('复盘已导出')
   },
@@ -1631,6 +1762,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       timeline: [],
       replayIndex: null,
       replayOrigin: null,
+      replayEvents: [],
       selected: null,
       legalTargets: [],
       perspective: 0,
@@ -1775,6 +1907,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           marks: {},
           replayIndex: null,
           replayOrigin: null,
+          replayEvents: [],
           handoff: null,
           selected: null,
           legalTargets: [],
@@ -1821,6 +1954,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         marks: {},
         replayIndex: null,
         replayOrigin: null,
+        replayEvents: [],
         handoff: null,
         selected: null,
         legalTargets: [],
@@ -1868,7 +2002,17 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (state.roomStatus === 'setup' && you !== null && snapshot.status === 'play') {
       playSound('begin', state.settings.sound)
     }
-    const newLogs = snapshot.logs.slice(state.systemLogs.length)
+    // 只有日志连续增长时才按增量归档事件；首次快照 / 重连拿到的是整段历史日志，
+    // 无法还原每一步的归属，交给实时战报展示，避免把旧事件全部堆到当前步
+    const logsContinuous =
+      state.roomStatus === 'play' &&
+      state.stage === 'play' &&
+      snapshot.logs.length >= state.systemLogs.length
+    const newLogs = logsContinuous ? snapshot.logs.slice(state.systemLogs.length) : []
+    const eventLines = newLogs.filter((line) => REPLAY_EVENT_PATTERN.test(line))
+    const replayEvents = eventLines.length
+      ? appendReplayEvents(state.replayEvents, Math.max(0, timeline.length - 1), eventLines)
+      : state.replayEvents
     const defeatEnded =
       state.roomStatus === 'play' &&
       finished &&
@@ -1894,6 +2038,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       timeline,
       replayIndex: keepReplay ? state.replayIndex : null,
       replayOrigin: keepReplay ? state.replayOrigin : null,
+      replayEvents,
       handoff: null,
       selected: null,
       legalTargets: [],
