@@ -121,9 +121,16 @@ const railPath = (
 function BoardLines({
   perspective,
   occupied,
+  slotGhostId = null,
+  slotGhostKey = null,
+  slotGhostDelay = 0,
 }: {
   perspective: Seat
   occupied: Set<string>
+  // 棋子正在走向目标格时，目标方框要保留到棋子真正落点
+  slotGhostId?: string | null
+  slotGhostKey?: number | null
+  slotGhostDelay?: number
 }) {
   const positions = useMemo(() => {
     const result: Record<string, Vec> = {}
@@ -225,13 +232,29 @@ function BoardLines({
       <g className="slots">
         {nodes.map((node) => {
           if (node.kind !== 'normal' || node.seat === null) return null
-          // 棋子会完整覆盖方格，因此有棋子时不再绘制方格
-          if (occupied.has(node.id)) return null
+          // 只有目标格在落子后仍被占用时才需要临时方框；
+          // 同归于尽的目标格最终为空，应正常保留棋盘方框
+          const slotGhost = node.id === slotGhostId && occupied.has(node.id)
+          // 棋子会完整覆盖方格，因此有棋子时不再绘制方格；行走中的目标格例外
+          if (occupied.has(node.id) && !slotGhost) return null
           const p = positions[node.id]
           const { w, h } = slotSize(node, perspective)
           const rx = Math.min(w, h) * 0.24
           return (
-            <g key={`slot-${node.id}`}>
+            <g
+              key={
+                slotGhost
+                  ? `slot-ghost-${node.id}-${slotGhostKey ?? 0}`
+                  : `slot-${node.id}`
+              }
+              className={slotGhost ? 'slot-ghost' : undefined}
+              data-node={node.id}
+              style={
+                slotGhost
+                  ? { ['--slot-hide-delay' as string]: `${slotGhostDelay}ms` }
+                  : undefined
+              }
+            >
               <rect
                 x={p.x - w / 2}
                 y={p.y - h / 2}
@@ -348,6 +371,8 @@ export function Board() {
   const { stage, layouts, game, timeline, replayIndex, perspective, settings } = state
   // 实时对局始终播放；复盘只有向前步进时播放，后退直接定位到目标局面
   const animateMoveStep = replayIndex === null || state.replayForward
+  // 复盘回退时棋子直接定位，避免棋子滑动期间目标方格提前消失
+  const replayBackward = replayIndex !== null && !state.replayForward
   const displayGame = replayIndex !== null ? timeline[replayIndex] : game
   const displayBoard =
     stage === 'setup' ? boardFromLayouts(layouts) : (displayGame?.board ?? {})
@@ -583,6 +608,10 @@ export function Board() {
     return territory !== null && seatIsVertical(territory, perspective)
   }
   // 同归于尽、被对方吃掉或踩雷时，进攻方不会停在目标点，仍保留攻击位置红框
+  const destinationSlotId =
+    animateMoveStep && lastMove !== null && moveRecord !== null && trailPoints.length > 1
+      ? lastMove.to
+      : null
   const attackFramePos =
     lastMove &&
     (displayGame?.record?.outcome === 'bothDie' || displayGame?.record?.outcome === 'defenderWins')
@@ -593,7 +622,9 @@ export function Board() {
   return (
     <>
       <div
-        className={`board stage-${stage}${state.handoff ? ' is-handoff' : ''}`}
+        className={`board stage-${stage}${state.handoff ? ' is-handoff' : ''}${
+          replayBackward ? ' is-replay-back' : ''
+        }`}
         style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}
       >
       <div className="board-emblem" aria-hidden="true">
@@ -628,7 +659,13 @@ export function Board() {
         </svg>
       </div>
       <div className="board-vignette" />
-      <BoardLines perspective={perspective} occupied={occupied} />
+      <BoardLines
+        perspective={perspective}
+        occupied={occupied}
+        slotGhostId={destinationSlotId}
+        slotGhostKey={moveRecord?.index ?? null}
+        slotGhostDelay={travelMs + 30}
+      />
 
       {movePath &&
         movePath.slice(0, -1).map((nodeId, index) => {

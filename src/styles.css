@@ -1003,12 +1003,16 @@
     transform 0.15s ease;
 }
 
+/* 复盘回退直接定位，棋子不滑动，目标方格与棋子同时更新 */
+.board.is-replay-back .piece {
+  transition: none;
+}
+
 .piece::before {
   content: '';
   position: absolute;
   left: 1px;
-  right: 1px;
-  top: 1px;
+  right: 1px;  top: 1px;
   height: 38%;
   border-radius: 3px 3px 8px 8px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0));
@@ -1443,6 +1447,16 @@
 .move-marker.capture.vertical {
   width: 32px;
   height: 44px;
+}
+
+.slot-ghost {
+  animation: slotGhostHide 0s linear var(--slot-hide-delay, 0ms) forwards;
+}
+
+@keyframes slotGhostHide {
+  to {
+    visibility: hidden;
+  }
 }
 
 .last-move-frame {

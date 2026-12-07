@@ -743,7 +743,9 @@ describe('断线托管与安全校验', () => {
     )
     expect(ownNode).toBeTruthy()
     const piece = room.game!.board[ownNode as string]!
-    room.game!.board[ownNode as string] = { ...piece, type: 'bomb' }
+    // 随机阵型中该位置可能本来就是炸弹，必须换成不同棋种才能验证篡改检测
+    const tamperedType = piece.type === 'bomb' ? 'companyCommander' : 'bomb'
+    room.game!.board[ownNode as string] = { ...piece, type: tamperedType }
     expect(verifyRoomReplay(room)).not.toBeNull()
   })
 })
