@@ -174,7 +174,7 @@ function BoardLines({
             x2={b.x}
             y2={b.y}
             stroke="#25340f"
-            strokeWidth="3"
+            strokeWidth="4"
             strokeLinecap="round"
             opacity="0.45"
           />
@@ -187,7 +187,7 @@ function BoardLines({
             x2={b.x}
             y2={b.y}
             stroke="#9ec473"
-            strokeWidth="1.5"
+            strokeWidth="2.2"
             strokeLinecap="round"
             opacity="0.9"
           />
@@ -317,7 +317,7 @@ function BoardLines({
                 r={CAMP_RADIUS}
                 fill="url(#ring-fill)"
                 stroke="#3d2812"
-                strokeWidth="5.8"
+                strokeWidth="5.2"
               />
               <circle
                 cx={p.x}
@@ -325,7 +325,7 @@ function BoardLines({
                 r={CAMP_RADIUS - 0.6}
                 fill="none"
                 stroke="#e19f60"
-                strokeWidth="3.4"
+                strokeWidth="3.1"
               />
             </g>
           )

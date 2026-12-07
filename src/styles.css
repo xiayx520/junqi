@@ -368,16 +368,16 @@
 
 /* 角色卡按屏幕方位排列，随视角一起旋转 */
 .player-card.pos-0 {
-  left: 686px;
+  left: 720px;
   top: 604px;
   width: 180px;
   height: 248px;
 }
 
 .player-card.pos-1 {
-  left: 958px;
+  left: 1015px;
   top: 296px;
-  width: 172px;
+  width: 162px;
   height: 250px;
 }
 
@@ -389,9 +389,9 @@
 }
 
 .player-card.pos-3 {
-  left: 8px;
+  left: 0;
   top: 304px;
-  width: 166px;
+  width: 156px;
   height: 238px;
 }
 
@@ -927,8 +927,8 @@
   left: 50%;
   top: 50%;
   z-index: 0;
-  width: 252px;
-  height: 252px;
+  width: 264px;
+  height: 264px;
   transform: translate(-50%, -50%);
   opacity: 0.24;
   pointer-events: none;
@@ -1070,9 +1070,9 @@
   z-index: 1;
   color: #fffdf4;
   font-family: 'STKaiti', 'KaiTi', 'Kaiti SC', 'FangSong', serif;
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 1000;
-  letter-spacing: 0.5px;
+  letter-spacing: 0;
   line-height: 1;
   white-space: nowrap;
   text-shadow:
@@ -1081,7 +1081,7 @@
 }
 
 .piece.one-word .piece-label {
-  font-size: 20px;
+  font-size: 21px;
 }
 
 /* 暗棋保留所属方的棋子颜色，仅压暗一些以区分未翻开的棋子 */
@@ -2359,9 +2359,9 @@
 
 .setup-bar {
   position: absolute;
-  left: 395px;
-  top: 50px;
-  width: 590px;
+  left: 715px;
+  top: 52px;
+  width: 260px;
   z-index: 40;
   padding: 4px 8px;
   border-radius: 8px;
@@ -2376,9 +2376,10 @@
 
 .setup-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  white-space: nowrap;
+  gap: 4px 6px;
+  white-space: normal;
 }
 
 .setup-tag {
@@ -2422,9 +2423,11 @@
 
 .setup-hint {
   flex: none;
+  width: 100%;
   font-size: 9px;
+  line-height: 1.4;
   color: #a6b27d;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .setup-progress {
@@ -3528,8 +3531,6 @@
 
 .scene.mobile .board-scaler {
   position: relative;
-  width: 800px;
-  height: 800px;
   transform-origin: top left;
 }
 

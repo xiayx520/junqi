@@ -79,7 +79,10 @@ function MobileBoardStage({ zoomed }: { zoomed: boolean }) {
             className="board-shell"
             style={{ width: BOARD_SIZE * scale, height: BOARD_SIZE * scale }}
           >
-            <div className="board-scaler" style={{ transform: `scale(${scale})` }}>
+            <div
+              className="board-scaler"
+              style={{ width: BOARD_SIZE, height: BOARD_SIZE, transform: `scale(${scale})` }}
+            >
               <Board />
             </div>
           </div>
