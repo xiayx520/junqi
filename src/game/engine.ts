@@ -162,6 +162,7 @@ export const applyMove = (state: GameState, move: Move): ApplyResult => {
 
   const capturedType = result.defenderDies ? (defender?.type ?? null) : null
   const capturedOwner = result.defenderDies ? (defender?.owner ?? null) : null
+  const flagDown = result.defenderDies && defender?.type === 'flag'
   const commanderDown =
     (result.defenderDies && defender?.type === 'commander') ||
     (result.attackerDies && piece.type === 'commander')
@@ -204,6 +205,7 @@ export const applyMove = (state: GameState, move: Move): ApplyResult => {
     capturedOwner,
     outcome: result.outcome,
     commanderDown,
+    flagDown,
   }
 
   if (next.winner === null && next.noCaptureMoves >= 70) {

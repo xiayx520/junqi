@@ -360,6 +360,7 @@ describe('战斗与胜负', () => {
     put(state, 'h1-5-2', 'companyCommander', 1)
     const result = applyMove(state, { from: 'h0-5-1', to: 'h0-0-1' })
     expect(result.record.outcome).toBe('bothDie')
+    expect(result.record.flagDown).toBe(true)
     expect(result.state.board['h0-5-1']).toBeNull()
     expect(result.state.board['h0-0-1']).toBeNull()
     expect(result.state.eliminated[1]).toBe(true)

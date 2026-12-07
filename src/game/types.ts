@@ -90,6 +90,8 @@ export interface MoveRecord {
   outcome: CombatOutcome
   // 司令是否在本步阵亡：属于公开信息，暗棋模式下也不裁剪
   commanderDown: boolean
+  // 军旗是否在本步被夺或被炸：属于公开信息，用于结算音效优先级
+  flagDown?: boolean
 }
 
 export interface GameState {

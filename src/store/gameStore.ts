@@ -312,8 +312,10 @@ const finishedState = (
 
 const soundForOutcome = (record: MoveRecord | null): SoundKind => {
   if (!record) return 'move'
-  // 军旗被夺属于失败结算，播放军旗倒下音
-  if (record.outcome === 'flagCaptured') return 'dead'
+  // 军旗被夺（包括炸弹与军旗同归于尽）优先于炸弹、司令阵亡等其他战斗音
+  if (record.outcome === 'flagCaptured' || record.flagDown || record.capturedType === 'flag') {
+    return 'dead'
+  }
   // 司令阵亡时军旗亮出，播放亮旗音
   if (record.commanderDown) return 'showflag'
   if (record.outcome === 'bothDie') return 'boom'
@@ -1060,10 +1062,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const clamped = Math.max(0, Math.min(index, timeline.length - 1))
     const forward = replayIndex === null || clamped > replayIndex
     if (clamped !== replayIndex) {
-      // 复盘步进时按该步的战报播放对应音效；后退则播放轻提示音
+      // 复盘步进时只有进入新的走子才播放对应音效；跳过/超时快照会沿用上一条战报，
+      // 不能重复播放上一次行动的声音。后退则播放轻提示音。
       if (forward) {
         const snapshot = timeline[clamped]
-        if (snapshot) playOutcomeSound(snapshot, settings.sound)
+        const previousRecordIndex =
+          replayIndex !== null ? (timeline[replayIndex]?.record?.index ?? 0) : 0
+        const nextRecordIndex = snapshot?.record?.index ?? 0
+        if (snapshot && nextRecordIndex > 0 && nextRecordIndex !== previousRecordIndex) {
+          playOutcomeSound(snapshot, settings.sound)
+        }
       } else {
         playSound('select', settings.sound)
       }
