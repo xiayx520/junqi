@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { PIECE_DEFS } from '../game/pieces'
 import type { Piece, PieceMark, Vec } from '../game/types'
-import { PIECE_H, PIECE_W } from '../ui/constants'
+import { PIECE_H, PIECE_W, travelDuration } from '../ui/constants'
 import { PieceMarkBadge } from './PieceMark'
 
 export interface PieceTravel {
@@ -28,6 +28,8 @@ interface PieceViewProps {
   // 棋子在战斗后消失（被吃 / 同归于尽）时由补位棋子挂载即播放，并在抵达后隐藏
   animateOnMount?: boolean
   hideOnArrive?: boolean
+  // 静态棋子延时隐藏：被吃棋子在进攻方抵达前保持可见
+  hideAfterMs?: number
 }
 
 export function PieceView({
@@ -48,6 +50,7 @@ export function PieceView({
   travel,
   animateOnMount = false,
   hideOnArrive = false,
+  hideAfterMs,
 }: PieceViewProps) {
   const def = PIECE_DEFS[piece.type]
   const label = wordMode === 'one' ? def.oneChar : def.name
@@ -77,7 +80,7 @@ export function PieceView({
 
     const points = current.points
     const segments = points.length - 1
-    const duration = Math.max(140, Math.min(520, segments * 55))
+    const duration = travelDuration(segments)
     element.style.transition = 'none'
     element.style.visibility = ''
     const animation = element.animate(
@@ -100,6 +103,20 @@ export function PieceView({
     }
   }, [travelKey, width, height, hideOnArrive])
 
+  // 被吃棋子先停留在目标点，等进攻方抵达后再消失
+  useLayoutEffect(() => {
+    const element = elementRef.current
+    if (!element || hideAfterMs === undefined) return
+    element.style.visibility = ''
+    const timer = window.setTimeout(() => {
+      element.style.visibility = 'hidden'
+    }, hideAfterMs)
+    return () => {
+      window.clearTimeout(timer)
+      element.style.visibility = ''
+    }
+  }, [hideAfterMs])
+
   const classes = [
     'piece',
     `owner-${piece.owner}`,
@@ -120,6 +137,7 @@ export function PieceView({
       ref={elementRef}
       className={classes}
       data-node={nodeId}
+      data-piece-id={piece.id}
       style={{
         left: x - width / 2,
         top: y - height / 2,

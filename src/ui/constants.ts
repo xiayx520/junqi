@@ -14,6 +14,9 @@ export const toBoardPx = (point: Vec): Vec => ({
 
 export const PIECE_W = 38
 export const PIECE_H = 27
+// 棋子行走动画时长：按路径段数递增，用于动画与战斗撞击特效同步
+export const travelDuration = (segments: number) =>
+  Math.max(140, Math.min(520, segments * 55))
 export const NODE_HIT = 38
 export const CELL_LONG = 34
 export const CELL_SHORT = 26

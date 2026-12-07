@@ -1574,6 +1574,23 @@
   transform: rotate(calc(var(--i) * 36deg)) translate(0, 0);
 }
 
+/* 战斗特效延迟到进攻方抵达目标点时播放 */
+.fx-delayed {
+  visibility: hidden;
+  animation: fxReveal 0s linear var(--fx-delay, 0ms) forwards;
+}
+
+.fx-delayed .fx-core,
+.fx-delayed .fx-particles i {
+  animation-delay: var(--fx-delay, 0ms);
+}
+
+@keyframes fxReveal {
+  to {
+    visibility: visible;
+  }
+}
+
 @keyframes fxRipple {
   from {
     transform: translate(-50%, -50%) scale(0.4);

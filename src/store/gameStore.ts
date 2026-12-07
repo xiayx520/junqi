@@ -863,7 +863,6 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       systemLogs: logs,
     })
     get().showToast(reason === 'timeout' ? '思考超时，本回合已跳过' : '已跳过本回合')
-    playSound('select', settings.sound)
   },
 
   requestDraw: () => {

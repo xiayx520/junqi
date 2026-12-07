@@ -28,6 +28,7 @@ import {
   HQ_RADIUS,
   NODE_HIT,
   toBoardPx,
+  travelDuration,
 } from '../ui/constants'
 import { useIsMobile } from '../ui/responsive.ts'
 import { MarkPicker } from './PieceMark'
@@ -522,6 +523,60 @@ export function Board() {
       : null
   const ghostTerritory = combatGhost ? (nodesById[combatGhost.nodeId]?.seat ?? null) : null
   const ghostTilt = ghostTerritory !== null ? seatTilt(ghostTerritory, perspective) : 0
+  const travelMs = travelDuration(Math.max(0, trailPoints.length - 1))
+  // 被吃 / 同归于尽时防守方会立即从棋盘移除，用临时棋子保留到进攻方抵达的那一刻
+  const capturedOwner = moveRecord?.capturedOwner ?? null
+  const capturedType = moveRecord?.capturedType ?? null
+  const defenderPiece: Piece | null =
+    capturedOwner !== null
+      ? {
+          id: `captured-${moveRecord?.index ?? 0}`,
+          type: capturedType ?? 'platoonCommander',
+          owner: capturedOwner,
+        }
+      : null
+  const defenderGhost =
+    animateMoveStep &&
+    lastMove !== null &&
+    moveRecord !== null &&
+    defenderPiece !== null &&
+    trailPoints.length > 1 &&
+    (moveRecord.outcome === 'attackerWins' || moveRecord.outcome === 'bothDie')
+      ? {
+          piece: defenderPiece,
+          nodeId: lastMove.to,
+          x: positions[lastMove.to]?.x ?? 0,
+          y: positions[lastMove.to]?.y ?? 0,
+          faceUp: capturedType !== null && isPieceFaceUp(defenderPiece),
+        }
+      : null
+  const defenderTerritory = defenderGhost
+    ? (nodesById[defenderGhost.nodeId]?.seat ?? null)
+    : null
+  const defenderTilt =
+    defenderTerritory !== null ? seatTilt(defenderTerritory, perspective) : 0
+  // 战斗特效延迟到进攻方抵达时再播放；复盘向前步进同样生效
+  const impactKind =
+    animateMoveStep && moveRecord !== null && trailPoints.length > 1
+      ? moveRecord.outcome === 'bothDie'
+        ? 'boom'
+        : moveRecord.outcome === 'attackerWins' || moveRecord.outcome === 'defenderWins'
+          ? 'capture'
+          : moveRecord.outcome === 'flagCaptured'
+            ? 'flag'
+            : null
+      : null
+  const impactPos = moveRecord ? positions[moveRecord.to] : null
+  const delayedImpact =
+    impactKind !== null && impactPos && moveRecord !== null
+      ? {
+          key: moveRecord.index,
+          kind: impactKind,
+          x: impactPos.x,
+          y: impactPos.y,
+          delay: travelMs,
+        }
+      : null
   const [hoveredNode, setHoveredNode] = useState<string | null>(null)
   const isVerticalNode = (nodeId: string) => {
     const territory = nodesById[nodeId]?.seat ?? null
@@ -698,6 +753,27 @@ export function Board() {
         )
       })}
 
+      {defenderGhost && (
+        <PieceView
+          key={`combat-defender-${moveRecord?.index ?? 0}`}
+          piece={defenderGhost.piece}
+          nodeId={defenderGhost.nodeId}
+          x={defenderGhost.x}
+          y={defenderGhost.y}
+          wordMode={settings.wordMode}
+          faceUp={defenderGhost.faceUp}
+          selected={false}
+          invalid={false}
+          active={false}
+          hovered={false}
+          justMoved={false}
+          vertical={defenderTerritory !== null && seatIsVertical(defenderTerritory, perspective)}
+          textRotation={defenderTilt === -1 ? 90 : defenderTilt === 1 ? -90 : 0}
+          mark={null}
+          hideAfterMs={travelMs + 60}
+        />
+      )}
+
       {combatGhost && (
         <PieceView
           key={`combat-ghost-${combatGhost.record.index}`}
@@ -721,13 +797,36 @@ export function Board() {
         />
       )}
 
-      {state.effect && effectPos && (
+      {state.effect &&
+        effectPos &&
+        !(delayedImpact && state.effect.kind === delayedImpact.kind) && (
         <div
           key={state.effect.id}
           className={`fx fx-${state.effect.kind}`}
           style={{ left: effectPos.x, top: effectPos.y }}
         >
           {state.effect.kind === 'boom' && (
+            <span className="fx-particles">
+              {Array.from({ length: 10 }, (_, index) => (
+                <i key={index} style={{ ['--i' as string]: index }} />
+              ))}
+            </span>
+          )}
+          <span className="fx-core" />
+        </div>
+      )}
+
+      {delayedImpact && (
+        <div
+          key={`impact-${delayedImpact.key}-${delayedImpact.kind}`}
+          className={`fx fx-${delayedImpact.kind} fx-delayed`}
+          style={{
+            left: delayedImpact.x,
+            top: delayedImpact.y,
+            ['--fx-delay' as string]: `${delayedImpact.delay}ms`,
+          }}
+        >
+          {delayedImpact.kind === 'boom' && (
             <span className="fx-particles">
               {Array.from({ length: 10 }, (_, index) => (
                 <i key={index} style={{ ['--i' as string]: index }} />
