@@ -62,4 +62,77 @@ describe('暗子信念全量战报约束', () => {
     const belief = buildBelief(game, 0, 'partner')
     expect(belief.hidden.has(1)).toBe(false)
   })
+
+  it('只有工兵能走的铁路直角弯会锁定为工兵', () => {
+    // 从前沿铁路拐进侧边铁路必须经过直角路口，普通棋子不能转向
+    const from = homeNodeId(0, 5, 1)
+    const to = homeNodeId(0, 4, 0)
+    const layouts = emptyLayouts()
+    layouts[1][to] = 'commander'
+    const game = createGame(layouts)
+    const piece = game.board[to]
+    expect(piece).not.toBeNull()
+    const record: MoveRecord = {
+      index: 1,
+      seat: 1,
+      from,
+      to,
+      pieceType: 'commander',
+      pieceId: piece!.id,
+      capturedType: null,
+      capturedOwner: null,
+      outcome: 'move',
+      commanderDown: false,
+    }
+    const belief = buildBelief(game, 0, 'dark', [], [record])
+    expect(belief.seats.get(1)?.allowed.get(to)).toEqual(['engineer'])
+  })
+
+  it('吃掉地雷并存活会锁定为工兵', () => {
+    const mineNode = homeNodeId(0, 2, 1)
+    const layouts = emptyLayouts()
+    layouts[1][mineNode] = 'commander'
+    const game = createGame(layouts)
+    const piece = game.board[mineNode]
+    expect(piece).not.toBeNull()
+    const record: MoveRecord = {
+      index: 1,
+      seat: 1,
+      from: homeNodeId(1, 5, 0),
+      to: mineNode,
+      pieceType: 'engineer',
+      pieceId: piece!.id,
+      capturedType: 'mine',
+      capturedOwner: 0,
+      outcome: 'attackerWins',
+      commanderDown: false,
+    }
+    const belief = buildBelief(game, 0, 'dark', [], [record])
+    expect(belief.seats.get(1)?.allowed.get(mineNode)).toEqual(['engineer'])
+  })
+
+  it('移动次数越多，暗子是炸弹的抽样权重越低', () => {
+    const to = homeNodeId(0, 4, 1)
+    const layouts = emptyLayouts()
+    layouts[1][to] = 'companyCommander'
+    const game = createGame(layouts)
+    const piece = game.board[to]
+    expect(piece).not.toBeNull()
+    const records: MoveRecord[] = [1, 2, 3].map((index) => ({
+      index,
+      seat: 1,
+      // 公路相邻移动，不会触发工兵的铁路弯道推断
+      from: homeNodeId(0, 4, 2),
+      to,
+      pieceType: 'companyCommander',
+      pieceId: piece!.id,
+      capturedType: null,
+      capturedOwner: null,
+      outcome: 'move',
+      commanderDown: false,
+    }))
+    const belief = buildBelief(game, 0, 'dark', [], records)
+    const weights = belief.seats.get(1)?.weights.get(to)
+    expect(weights?.bomb).toBeCloseTo(0.65 ** 3)
+  })
 })

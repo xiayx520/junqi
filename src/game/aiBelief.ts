@@ -1,4 +1,10 @@
-import { nodesById } from './board.ts'
+import {
+  nodesById,
+  railEdgeById,
+  railIncidence,
+  railTransition,
+  roadAdjacency,
+} from './board.ts'
 import { PIECE_DEFS, PIECE_ORDER } from './pieces.ts'
 import { canSeePiece, visibleSeats } from './view.ts'
 import type {
@@ -20,6 +26,8 @@ export interface HiddenSeatBelief {
   counts: TypeCounts
   // 每个暗子落点允许的棋种，结合军旗/地雷/炸弹位置与战报推断
   allowed: Map<string, PieceType[]>
+  // 走子行为似然权重：在 allowed 基础上调整抽样概率，而不是直接排除
+  weights: Map<string, TypeCounts>
   flagNodes: string[]
 }
 
@@ -62,6 +70,34 @@ export const collectHistoryRecords = (
   const result: MoveRecord[] = []
   byIndex.forEach((record) => result.push(record))
   return result.sort((a, b) => a.index - b.index)
+}
+
+// 普通棋子只能沿铁路直行或在弧形弯道转弯；若某一步只有工兵能走通，
+// 说明这枚暗子确定是工兵（这里只看线路规则，不关心当时的棋子阻挡）
+const onlyEngineerRailMove = (from: string, to: string): boolean => {
+  if (from === to) return false
+  if ((roadAdjacency[from] ?? []).includes(to)) return false
+  if (!railIncidence[from]?.length || !railIncidence[to]?.length) return false
+  const walk = (current: string, prevEdgeId: string, visited: Set<string>): boolean => {
+    const edge = railEdgeById[prevEdgeId]
+    const next = edge.a === current ? edge.b : edge.a
+    if (next === to) return true
+    // 大本营可以进入但不能穿过，与正常铁路走法保持一致
+    if (nodesById[next].kind === 'hq') return false
+    const key = `${next}|${prevEdgeId}`
+    if (visited.has(key)) return false
+    visited.add(key)
+    for (const inc of railIncidence[next] ?? []) {
+      if (inc.edgeId === prevEdgeId) continue
+      if (!railTransition(next, prevEdgeId, inc.edgeId).allowed) continue
+      if (walk(next, inc.edgeId, visited)) return true
+    }
+    return false
+  }
+  for (const inc of railIncidence[from] ?? []) {
+    if (walk(from, inc.edgeId, new Set())) return false
+  }
+  return true
 }
 
 const emptyCounts = (): TypeCounts => {
@@ -111,6 +147,12 @@ export const buildBelief = (
   Object.entries(game.board).forEach(([nodeId, piece]) => {
     if (piece) nodeByPieceId.set(piece.id, nodeId)
   })
+  const movesByPiece = new Map<string, MoveRecord[]>()
+  for (const record of knownRecords) {
+    const list = movesByPiece.get(record.pieceId)
+    if (list) list.push(record)
+    else movesByPiece.set(record.pieceId, [record])
+  }
   const lastTouchIndex = new Map<string, number>()
   knownRecords.forEach((record) => {
     lastTouchIndex.set(record.from, Math.max(lastTouchIndex.get(record.from) ?? 0, record.index))
@@ -175,30 +217,81 @@ export const buildBelief = (
         if (!attackerNode || !nodeSet.has(attackerNode)) continue
         const piece = game.board[attackerNode]
         if (!piece || piece.owner !== owner) continue
-        const defenderRank = PIECE_DEFS[record.capturedType].rank
         const current = allowed.get(attackerNode) ?? []
+        // 能吃掉我方地雷并存活下来的暗子只可能是工兵
+        if (record.capturedType === 'mine') {
+          if (current.includes('engineer')) allowed.set(attackerNode, ['engineer'])
+          continue
+        }
+        const defenderRank = PIECE_DEFS[record.capturedType].rank
         const filtered = current.filter((type) => PIECE_DEFS[type].rank > defenderRank)
         if (filtered.length) allowed.set(attackerNode, filtered)
       }
+    }
+
+    // 走子行为似然：只有工兵能走的铁路弯道直接锁定工兵，
+    // 其余行为只调整抽样权重，避免过度推断
+    const weights = new Map<string, TypeCounts>()
+    for (const nodeId of nodeIds) {
+      const piece = game.board[nodeId] as Piece
+      const moves = movesByPiece.get(piece.id) ?? []
+      let list = allowed.get(nodeId) ?? []
+      if (
+        list.includes('engineer') &&
+        moves.some((move) => onlyEngineerRailMove(move.from, move.to))
+      ) {
+        list = ['engineer']
+        allowed.set(nodeId, list)
+      }
+      const weight: TypeCounts = {}
+      for (const type of list) weight[type] = 1
+      // 炸弹一般留在后场威慑，移动次数越多越不像炸弹
+      if ((weight.bomb ?? 0) > 0 && moves.length > 0) {
+        weight.bomb = Math.max(0.2, 0.65 ** moves.length)
+      }
+      // 依赖铁路长距离调动的暗子更像工兵
+      if (
+        (weight.engineer ?? 0) > 0 &&
+        moves.some(
+          (move) =>
+            (railIncidence[move.from]?.length ?? 0) > 0 &&
+            (railIncidence[move.to]?.length ?? 0) > 0,
+        )
+      ) {
+        weight.engineer = (weight.engineer ?? 1) * 1.5
+      }
+      weights.set(nodeId, weight)
     }
 
     // 军旗落点同步过滤为当前允许棋种
     const finalFlagNodes = flagNodes.filter((nodeId) =>
       (allowed.get(nodeId) ?? []).includes('flag'),
     )
-    seats.set(owner, { nodes: nodeIds, counts, allowed, flagNodes: finalFlagNodes })
+    seats.set(owner, {
+      nodes: nodeIds,
+      counts,
+      allowed,
+      weights,
+      flagNodes: finalFlagNodes,
+    })
   })
 
   return { hidden, seats }
 }
 
-const pickWeighted = (types: PieceType[], counts: TypeCounts, rng: () => number): PieceType => {
+const pickWeighted = (
+  types: PieceType[],
+  counts: TypeCounts,
+  weights: TypeCounts | undefined,
+  rng: () => number,
+): PieceType => {
+  const weightOf = (type: PieceType) => (counts[type] ?? 0) * (weights?.[type] ?? 1)
   let total = 0
-  for (const type of types) total += counts[type] ?? 0
+  for (const type of types) total += weightOf(type)
   if (total <= 0) return types[Math.floor(rng() * types.length)] ?? 'engineer'
   let roll = rng() * total
   for (const type of types) {
-    roll -= counts[type] ?? 0
+    roll -= weightOf(type)
     if (roll <= 0) return type
   }
   return types[types.length - 1]
@@ -238,7 +331,12 @@ export const sampleBoardFromBelief = (
       const pool = candidates.length
         ? candidates
         : PIECE_ORDER.filter((type) => (remaining[type] ?? 0) > 0)
-      const type = pickWeighted(pool.length ? pool : PIECE_ORDER, remaining, rng)
+      const type = pickWeighted(
+        pool.length ? pool : PIECE_ORDER,
+        remaining,
+        seatBelief.weights.get(nodeId),
+        rng,
+      )
       remaining[type] = (remaining[type] ?? 0) - 1
       const piece = game.board[nodeId] as Piece
       board[nodeId] = { ...piece, type }
