@@ -3657,6 +3657,7 @@
 }
 
 .scene.mobile .mobile-tool {
+  position: relative;
   height: 30px;
   padding: 0 12px;
   border-radius: 15px;
@@ -3676,6 +3677,58 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 246, 205, 0.3),
     0 0 9px rgba(255, 210, 110, 0.35);
+}
+
+/* 未读聊天提示：有未读消息时按钮轻微发亮，右上角显示数量 */
+.scene.mobile .mobile-tool.has-unread {
+  border-color: #ffd875;
+  animation: mobileToolGlow 1.6s ease-in-out infinite;
+}
+
+.scene.mobile .mobile-tool-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #ff6b4a, #d8341f);
+  color: #fff;
+  font-size: 10px;
+  line-height: 17px;
+  letter-spacing: 0;
+  text-align: center;
+  box-shadow:
+    0 0 0 2px rgba(22, 30, 12, 0.92),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+  animation: mobileBadgePop 0.28s ease-out;
+  pointer-events: none;
+}
+
+@keyframes mobileBadgePop {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes mobileToolGlow {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 246, 205, 0.25),
+      0 0 6px rgba(255, 196, 88, 0.28);
+  }
+  50% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 246, 205, 0.35),
+      0 0 12px rgba(255, 196, 88, 0.55);
+  }
 }
 
 .scene.mobile .quick-chat {

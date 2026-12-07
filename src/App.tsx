@@ -95,8 +95,22 @@ export default function App() {
   const stage = useJunqi((state) => state.stage)
   const mode = useJunqi((state) => state.settings.mode)
   const replaying = useJunqi((state) => state.replayIndex !== null)
+  const chatMessages = useJunqi((state) => state.chatMessages)
+  const chatRoomId = useJunqi((state) => state.roomId)
+  const mySeat = useJunqi((state) => state.mySeat)
   const [panel, setPanel] = useState<'none' | 'stats' | 'chat'>('none')
   const [boardZoomed, setBoardZoomed] = useState(false)
+  const latestChatId = chatMessages.length > 0 ? chatMessages[chatMessages.length - 1].id : 0
+  const [chatRead, setChatRead] = useState<{ roomId: string | null; readId: number }>({
+    roomId: chatRoomId,
+    readId: 0,
+  })
+  if (chatRead.roomId !== chatRoomId) {
+    // 进入新房间或退出时把当时已有的聊天视为已读，只统计之后收到的新消息
+    setChatRead({ roomId: chatRoomId, readId: latestChatId })
+  }
+  const readChatId = chatRead.roomId === chatRoomId ? chatRead.readId : latestChatId
+  const markChatRead = () => setChatRead({ roomId: chatRoomId, readId: latestChatId })
 
   useEffect(() => {
     document.title = '四国军棋 · 角色版'
@@ -105,6 +119,20 @@ export default function App() {
   const showChat = mode === 'online' || replaying
   // 联机房间退出或复盘结束后，聊天面板不再存在，避免留下空抽屉
   const activePanel = panel === 'chat' && !showChat ? 'none' : panel
+  // 移动端聊天是抽屉：关闭时统计他人发来的未读消息，在「聊天」按钮上显示
+  const unreadChat =
+    mobile && showChat && activePanel !== 'chat'
+      ? chatMessages.filter((message) => message.id > readChatId && message.seat !== mySeat)
+          .length
+      : 0
+  const closePanel = () => {
+    if (activePanel === 'chat') markChatRead()
+    setPanel('none')
+  }
+  const togglePanel = (next: 'stats' | 'chat') => {
+    if (activePanel === 'chat') markChatRead()
+    setPanel((current) => (current === next ? 'none' : next))
+  }
   const playerCards = ([0, 1, 2, 3] as Seat[]).map((seat) => (
     <PlayerCard key={seat} seat={seat} />
   ))
@@ -145,17 +173,24 @@ export default function App() {
                   <button
                     type="button"
                     className={`mobile-tool${activePanel === 'stats' ? ' is-on' : ''}`}
-                    onClick={() => setPanel((current) => (current === 'stats' ? 'none' : 'stats'))}
+                    onClick={() => togglePanel('stats')}
                   >
                     战报
                   </button>
                   {showChat && (
                     <button
                       type="button"
-                      className={`mobile-tool${activePanel === 'chat' ? ' is-on' : ''}`}
-                      onClick={() => setPanel((current) => (current === 'chat' ? 'none' : 'chat'))}
+                      className={`mobile-tool${activePanel === 'chat' ? ' is-on' : ''}${
+                        unreadChat > 0 ? ' has-unread' : ''
+                      }`}
+                      onClick={() => togglePanel('chat')}
                     >
                       {mode === 'online' ? '聊天' : '评论'}
+                      {unreadChat > 0 && (
+                        <span className="mobile-tool-badge">
+                          {unreadChat > 99 ? '99+' : unreadChat}
+                        </span>
+                      )}
                     </button>
                   )}
                   <button
@@ -175,12 +210,12 @@ export default function App() {
               <Toast />
               {activePanel !== 'none' && (
                 <>
-                  <div className="mobile-sheet-backdrop" onClick={() => setPanel('none')} />
+                  <div className="mobile-sheet-backdrop" onClick={closePanel} />
                   <button
                     type="button"
                     className="mobile-sheet-close"
                     aria-label="关闭面板"
-                    onClick={() => setPanel('none')}
+                    onClick={closePanel}
                   >
                     ×
                   </button>

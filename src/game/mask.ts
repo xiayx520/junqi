@@ -18,7 +18,13 @@ const seatVisible = (
 ): boolean => {
   if (visibility === 'open') return true
   if (owner === viewer) return true
-  if (visibility === 'partner' && owner === partnerOf(viewer)) return true
+  if (visibility === 'partner') {
+    // 对位在四人局是队友，在对位双人局是对手；双明房间下双方都应可见
+    if (owner === partnerOf(viewer)) return true
+    const viewerTeam = context?.teams?.[viewer] ?? teamOf(viewer)
+    const ownerTeam = context?.teams?.[owner] ?? teamOf(owner)
+    if (viewerTeam === ownerTeam) return true
+  }
   // 暗棋模式下自己出局后，队友的棋子对本家明牌
   if (context?.eliminated?.[viewer] && owner !== viewer) {
     const viewerTeam = context.teams?.[viewer] ?? teamOf(viewer)

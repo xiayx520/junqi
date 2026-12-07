@@ -48,15 +48,24 @@ describe('战报暗棋信息隔离', () => {
     expect(enemy).not.toContain(PIECE_DEFS.commander.name)
   })
 
-  it('双明模式按自定义阵营判断对家', () => {
+  it('双明模式按自定义阵营判断队友', () => {
     const teams = { 0: 0, 1: 0, 2: 1, 3: 1 } as Record<Seat, 0 | 1>
     const teammate = describeRecord(record({ capturedOwner: 1 }), 0, 'partner', names, {
       teams,
     })
     expect(teammate).toContain(`吃掉${PIECE_DEFS.commander.name}`)
-    const enemy = describeRecord(record({ capturedOwner: 2 }), 0, 'partner', names, { teams })
+    const enemy = describeRecord(record({ capturedOwner: 3 }), 0, 'partner', names, { teams })
     expect(enemy).toContain('吃掉对方棋子')
     expect(enemy).not.toContain(PIECE_DEFS.commander.name)
+  })
+
+  it('双明模式下对位双人的对手互相可见', () => {
+    // 联机双人对战：0/2 对位但阵营互斥，双明房间应互相亮棋
+    const duelTeams = { 0: 0, 1: 0, 2: 1, 3: 0 } as Record<Seat, 0 | 1>
+    const opponent = describeRecord(record({ capturedOwner: 2 }), 0, 'partner', names, {
+      teams: duelTeams,
+    })
+    expect(opponent).toContain(`吃掉${PIECE_DEFS.commander.name}`)
   })
 
   it('自己出局后队友明牌，敌方仍不显示棋种', () => {

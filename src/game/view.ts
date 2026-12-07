@@ -14,6 +14,14 @@ const teammatesOf = (seat: Seat, teams?: Record<Seat, Team>): Seat[] => {
   )
 }
 
+// 双明的可见范围：队友 + 对位座位。
+// 四人局对位就是队友；对位双人局里对位是对手，但房间选择双明即表示双方明棋。
+const partnerSeatsOf = (seat: Seat, teams?: Record<Seat, Team>): Seat[] => {
+  const seats = new Set<Seat>([partnerOf(seat)])
+  for (const teammate of teammatesOf(seat, teams)) seats.add(teammate)
+  return [...seats]
+}
+
 export const visibleSeats = (
   viewer: Seat | null,
   visibility: VisibilityMode,
@@ -22,7 +30,7 @@ export const visibleSeats = (
   if (viewer === null || visibility === 'open') return null
   const seats = new Set<Seat>([viewer])
   if (visibility === 'partner') {
-    for (const teammate of teammatesOf(viewer, context?.teams)) seats.add(teammate)
+    for (const partner of partnerSeatsOf(viewer, context?.teams)) seats.add(partner)
   }
   // 暗棋模式下自己出局后，队友的棋子对本家明牌
   if (context?.eliminated?.[viewer]) {

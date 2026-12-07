@@ -89,6 +89,21 @@ describe('联机信息裁剪', () => {
     }
   })
 
+  it('对位双人局双明模式双方互相可见', () => {
+    // 双人局 0/2 阵营互斥，但双明房间下对位双方应互相亮棋；空位 1/3 没有棋子
+    const layouts = createRandomLayouts()
+    layouts[1] = {}
+    layouts[3] = {}
+    const game = createGame(layouts, { 0: 0, 1: 0, 2: 1, 3: 0 })
+    game.eliminated[1] = true
+    game.eliminated[3] = true
+    const masked = maskGameFor(game, 0, 'partner')
+    for (const [nodeId, piece] of Object.entries(masked.board)) {
+      if (!piece) continue
+      expect(piece.type).toBe(game.board[nodeId]?.type)
+    }
+  })
+
   it('军旗在司令阵亡后公开真实类型', () => {
     const game = createGame(createRandomLayouts())
     const flagNode = Object.entries(game.board).find(
