@@ -191,11 +191,20 @@ export const chooseMcts = (
   const priors = moves.map((move) => {
     let total = 0
     for (const board of priorBoards) total += quickMoveScore(board, move, () => 0)
-    return (
+    let prior =
       total / priorBoards.length +
       openingBonus(game, seat, move) +
       tacticalBonus(game, seat, move, belief)
-    )
+    // 避免同一枚棋子在原地反复折返，减少无意义的循环
+    if (
+      game.record?.seat === seat &&
+      game.lastMove &&
+      move.from === game.lastMove.to &&
+      move.to === game.lastMove.from
+    ) {
+      prior -= 8
+    }
+    return prior
   })
   const minPrior = Math.min(...priors)
   const offset = minPrior < 0 ? -minPrior + 1 : 1

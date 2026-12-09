@@ -25,6 +25,17 @@ describe('极小残局精确搜索', () => {
     expect(shouldUseEndgameSearch(small)).toBe(true)
   })
 
+  it('精确搜索阈值提高到 10 枚棋子', () => {
+    const entries = (count: number): Array<[string, PieceType, Seat]> =>
+      Array.from({ length: count }, (_, index) => [
+        homeNodeId(0, Math.floor(index / 5), index % 5),
+        'platoonCommander',
+        0,
+      ])
+    expect(shouldUseEndgameSearch(stateWith(entries(10)))).toBe(true)
+    expect(shouldUseEndgameSearch(stateWith(entries(11)))).toBe(false)
+  })
+
   it('能找到直接夺旗的着法', () => {
     const game = stateWith([
       [homeNodeId(0, 1, 1), 'commander', 0],

@@ -203,46 +203,123 @@ const heuristicScores = (
   belief: BeliefModel,
 ): number[] => {
   const endgame = isEndgame(game)
-  // 预计算每个抽样局面中对手的合法着法，用于“走完是否会被吃”的威胁检查
-  const enemyReplies = samples.map((sample) => {
+  // 预计算每个抽样局面中对手可以攻击到的落点，用于“走完是否会被吃”的威胁检查
+  const enemyRepliesByTarget = samples.map((sample) => {
     const state: GameState = { ...game, board: sample }
+    const targets = new Map<string, Move[]>()
+    for (const enemy of opponentsOf(game, seat)) {
+      for (const reply of getAllLegalMoves(state, enemy)) {
+        const list = targets.get(reply.to)
+        if (list) list.push(reply)
+        else targets.set(reply.to, [reply])
+      }
+    }
+    return targets
+  })
+  // 我方可以走到各落点的棋子，用于判断被吃后能否反吃
+  const ourMovesByTarget = samples.map((sample) => {
+    const state: GameState = { ...game, board: sample }
+    const targets = new Map<string, string[]>()
+    for (const move of getAllLegalMoves(state, seat)) {
+      const list = targets.get(move.to)
+      if (list) list.push(move.from)
+      else targets.set(move.to, [move.from])
+    }
+    return targets
+  })
+  // 吃子后目标格归属改变，预计算的地图不包含对手对原己方棋子的攻击，
+  // 需要按落子后的局面临时生成一次对手攻击
+  const repliesTo = (
+    sampleIndex: number,
+    board: Board,
+    target: string,
+    isCapture: boolean,
+  ): Move[] => {
+    if (!isCapture) return enemyRepliesByTarget[sampleIndex].get(target) ?? []
+    const state: GameState = { ...game, board }
     const replies: Move[] = []
     for (const enemy of opponentsOf(game, seat)) {
-      replies.push(...getAllLegalMoves(state, enemy))
+      for (const reply of getAllLegalMoves(state, enemy)) {
+        if (reply.to === target) replies.push(reply)
+      }
     }
     return replies
-  })
+  }
 
   return moves.map((move) => {
     let total = 0
     samples.forEach((sample, sampleIndex) => {
       const simulation = simulateMove(sample, move)
       total += evaluateBoard(simulation.board, seat, simulation.flagCaptured, endgame, game.teams)
-      // 我方走到的棋子若会被对手立即吃掉，扣除该棋子大部分价值
+      // 我方走到的棋子若会被对手立即吃掉，按交换后的真实损失扣分
       const moved = simulation.board[move.to]
       if (
         moved &&
         teamOfSeat(game, moved.owner) === teamOfSeat(game, seat) &&
         PIECE_VALUE[moved.type] > 0
       ) {
-        let bestThreatValue = 0
-        enemyReplies[sampleIndex].forEach((reply) => {
-          if (reply.to !== move.to) return
+        let worstLoss = 0
+        const isCapture = Boolean(sample[move.to])
+        for (const reply of repliesTo(sampleIndex, simulation.board, move.to, isCapture)) {
           const attacker = simulation.board[reply.from]
-          if (!attacker || teamOfSeat(game, attacker.owner) === teamOfSeat(game, seat)) return
-          const result = resolveCombat(attacker, moved)
-          if (result.outcome === 'attackerWins' || result.outcome === 'bothDie') {
-            bestThreatValue = Math.max(bestThreatValue, PIECE_VALUE[attacker.type])
+          if (
+            !attacker ||
+            teamOfSeat(game, attacker.owner) === teamOfSeat(game, seat)
+          ) {
+            continue
           }
-        })
-        if (bestThreatValue > 0) {
-          // 炸弹与来袭棋子同归于尽：对方是大棋时不应因为“会被吃”而过度扣分
-          const penalty =
-            moved.type === 'bomb'
-              ? Math.max(0, PIECE_VALUE.bomb - bestThreatValue)
-              : PIECE_VALUE[moved.type] * 0.7
-          total -= penalty
+          const result = resolveCombat(attacker, moved)
+          if (result.outcome === 'defenderWins') continue
+
+          if (moved.type === 'bomb') {
+            // 炸弹被攻击时双方同归于尽，按交换净值衡量
+            worstLoss = Math.max(
+              worstLoss,
+              Math.max(0, PIECE_VALUE.bomb - PIECE_VALUE[attacker.type]),
+            )
+            continue
+          }
+          if (result.outcome === 'bothDie') {
+            // 同归于尽：只有对方棋子更小时才算亏损
+            worstLoss = Math.max(
+              worstLoss,
+              Math.max(0, PIECE_VALUE[moved.type] - PIECE_VALUE[attacker.type]),
+            )
+            continue
+          }
+
+          // 敌方吃掉我方棋子：检查我方能否反吃，按最佳交换结果修正损失
+          let loss = PIECE_VALUE[moved.type] * 0.8
+          for (const source of ourMovesByTarget[sampleIndex].get(move.to) ?? []) {
+            if (source === move.from) continue
+            const recapturer = simulation.board[source]
+            if (
+              !recapturer ||
+              teamOfSeat(game, recapturer.owner) !== teamOfSeat(game, seat)
+            ) {
+              continue
+            }
+            const recapture = resolveCombat(recapturer, attacker)
+            if (recapture.outcome === 'attackerWins') {
+              loss = Math.min(
+                loss,
+                Math.max(0, PIECE_VALUE[moved.type] - PIECE_VALUE[attacker.type]),
+              )
+            } else if (recapture.outcome === 'bothDie') {
+              loss = Math.min(
+                loss,
+                Math.max(
+                  0,
+                  PIECE_VALUE[moved.type] +
+                    PIECE_VALUE[recapturer.type] -
+                    PIECE_VALUE[attacker.type],
+                ),
+              )
+            }
+          }
+          worstLoss = Math.max(worstLoss, loss)
         }
+        total -= worstLoss
       }
     })
     let score = total / samples.length
@@ -396,15 +473,13 @@ export const chooseAiMove = (
     options.history ?? [],
     options.records,
   )
-  // 极小残局使用确定化 alpha-beta 精确搜索，普通对局继续使用 MCTS
-  if (difficulty !== 'heuristic' && shouldUseEndgameSearch(game)) {
-    const endgameMove = chooseEndgameSearch(
-      game,
-      seat,
-      belief,
-      rng,
-      options.timeBudgetMs ?? 800,
-    )
+  // 极小残局使用确定化 alpha-beta 精确搜索；启发式难度也启用，但限制预算保持响应
+  if (shouldUseEndgameSearch(game)) {
+    const budget =
+      difficulty === 'heuristic'
+        ? Math.min(options.timeBudgetMs ?? 800, 400)
+        : (options.timeBudgetMs ?? 800)
+    const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget)
     if (endgameMove) return endgameMove
   }
   if (difficulty === 'mcts') {

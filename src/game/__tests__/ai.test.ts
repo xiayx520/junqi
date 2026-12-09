@@ -191,4 +191,27 @@ describe('单机 AI', () => {
       expect(beatsCompany).toBe(true)
     }
   })
+
+  it('信念抽样遵守军旗与地雷落点约束，并完整使用剩余棋种', () => {
+    const game = createGame(createRandomLayouts(mulberry32(31)))
+    const belief = buildBelief(game, 0, 'dark')
+    const rng = mulberry32(2026)
+    for (let round = 0; round < 25; round += 1) {
+      const board = sampleBoardFromBelief(game, belief, rng)
+      belief.seats.forEach((seatBelief) => {
+        const sampled: Partial<Record<PieceType, number>> = {}
+        for (const nodeId of seatBelief.nodes) {
+          const type = board[nodeId]?.type as PieceType | undefined
+          expect(type).toBeTruthy()
+          if (!type) continue
+          sampled[type] = (sampled[type] ?? 0) + 1
+          if (type === 'flag') expect(nodesById[nodeId].kind).toBe('hq')
+          if (type === 'mine') expect(nodesById[nodeId].r).toBeLessThanOrEqual(1)
+        }
+        for (const [type, expected] of Object.entries(seatBelief.counts)) {
+          expect(sampled[type as PieceType] ?? 0).toBe(expected)
+        }
+      })
+    }
+  })
 })

@@ -249,16 +249,14 @@ export const buildBelief = (
       if ((weight.bomb ?? 0) > 0 && moves.length > 0) {
         weight.bomb = Math.max(0.2, 0.65 ** moves.length)
       }
-      // 依赖铁路长距离调动的暗子更像工兵
-      if (
-        (weight.engineer ?? 0) > 0 &&
-        moves.some(
-          (move) =>
-            (railIncidence[move.from]?.length ?? 0) > 0 &&
-            (railIncidence[move.to]?.length ?? 0) > 0,
-        )
-      ) {
-        weight.engineer = (weight.engineer ?? 1) * 1.5
+      // 依赖铁路长距离调动的暗子更像工兵；多次机动继续累加权重
+      const railMoves = moves.filter(
+        (move) =>
+          (railIncidence[move.from]?.length ?? 0) > 0 &&
+          (railIncidence[move.to]?.length ?? 0) > 0,
+      )
+      if ((weight.engineer ?? 0) > 0 && railMoves.length > 0) {
+        weight.engineer = Math.min(4, 1.5 * 1.25 ** (railMoves.length - 1))
       }
       weights.set(nodeId, weight)
     }
@@ -310,20 +308,66 @@ export const sampleBoardFromBelief = (
     const remaining: TypeCounts = { ...seatBelief.counts }
     const pending = [...nodeIds]
 
-    // 先把军旗放到信念允许的大本营，避免把前沿暗子误判为军旗
-    if ((remaining.flag ?? 0) > 0 && seatBelief.flagNodes.length > 0) {
-      const index = Math.floor(rng() * seatBelief.flagNodes.length)
-      const flagNode = seatBelief.flagNodes[index]
-      const piece = game.board[flagNode] as Piece
-      board[flagNode] = { ...piece, type: 'flag' }
-      remaining.flag = (remaining.flag ?? 0) - 1
-      pending.splice(pending.indexOf(flagNode), 1)
+    const removePending = (nodeId: string) => {
+      const index = pending.indexOf(nodeId)
+      if (index >= 0) pending.splice(index, 1)
     }
 
+    // 先把军旗放到信念允许的大本营，避免把前沿暗子误判为军旗
+    if ((remaining.flag ?? 0) > 0) {
+      const candidates = seatBelief.flagNodes.filter((nodeId) => pending.includes(nodeId))
+      if (candidates.length > 0) {
+        const flagNode = candidates[Math.floor(rng() * candidates.length)]
+        const piece = game.board[flagNode] as Piece
+        board[flagNode] = { ...piece, type: 'flag' }
+        remaining.flag = (remaining.flag ?? 0) - 1
+        removePending(flagNode)
+      }
+    }
+
+    // 地雷的合法落点最受限制，先于普通棋种分配；
+    // 可选棋种越少、越靠近候选军旗的暗子，越可能是地雷。
+    while ((remaining.mine ?? 0) > 0) {
+      const candidates: Array<{ nodeId: string; weight: number }> = []
+      for (const nodeId of pending) {
+        const allowed = seatBelief.allowed.get(nodeId) ?? []
+        if (!allowed.includes('mine')) continue
+        const nearFlag = seatBelief.flagNodes.some((flagNode) =>
+          (roadAdjacency[flagNode] ?? []).includes(nodeId),
+        )
+        const weight =
+          (seatBelief.weights.get(nodeId)?.mine ?? 1) *
+          (1 / Math.max(1, allowed.length)) *
+          (nearFlag ? 1.4 : 1)
+        candidates.push({ nodeId, weight })
+      }
+      if (candidates.length === 0) break
+      const total = candidates.reduce((sum, item) => sum + item.weight, 0)
+      let roll = rng() * total
+      let chosen = candidates[candidates.length - 1]
+      for (const item of candidates) {
+        roll -= item.weight
+        if (roll <= 0) {
+          chosen = item
+          break
+        }
+      }
+      const piece = game.board[chosen.nodeId] as Piece
+      board[chosen.nodeId] = { ...piece, type: 'mine' }
+      remaining.mine = (remaining.mine ?? 0) - 1
+      removePending(chosen.nodeId)
+    }
+
+    // 先洗牌再按可选棋种数量升序分配，优先满足最受限制的落点，
+    // 降低出现“唯一合法棋种被其他落点抢占”的概率。
     for (let i = pending.length - 1; i > 0; i -= 1) {
       const j = Math.floor(rng() * (i + 1))
       ;[pending[i], pending[j]] = [pending[j], pending[i]]
     }
+    pending.sort(
+      (a, b) =>
+        (seatBelief.allowed.get(a) ?? []).length - (seatBelief.allowed.get(b) ?? []).length,
+    )
 
     for (const nodeId of pending) {
       const allowed = seatBelief.allowed.get(nodeId) ?? []
