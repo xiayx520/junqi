@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createAiGameLayouts, createAiLayout, replaceAiSeats } from '../aiLayout'
-import { hqNodeIds, nodesById, roadAdjacency } from '../board'
+import { homeNodeId, hqNodeIds, nodesById, roadAdjacency } from '../board'
 import { createRandomLayouts, mulberry32, validateLayout } from '../setup'
 import type { Seat } from '../types'
 
@@ -50,6 +50,52 @@ describe('规则化 AI 布阵', () => {
     const layouts = createAiGameLayouts(mulberry32(99))
     for (const seat of [0, 1, 2, 3] as Seat[]) {
       expect(validateLayout(seat, layouts[seat])).toEqual([])
+    }
+  })
+
+  it('固定骨架：角落地雷、军旗前地雷、炸弹在师长 / 军长后排', () => {
+    for (const seat of [0, 1, 2, 3] as Seat[]) {
+      for (let seed = 0; seed < 12; seed += 1) {
+        const layout = createAiLayout(seat, mulberry32(seed * 17 + seat + 3))
+        expect(validateLayout(seat, layout)).toEqual([])
+
+        const flagNode = findPieceNode(layout, 'flag')
+        expect(flagNode).toBeTruthy()
+        if (!flagNode) continue
+        const flag = nodesById[flagNode]
+
+        const mineNodes = Object.entries(layout)
+          .filter(([, type]) => type === 'mine')
+          .map(([nodeId]) => nodeId)
+        expect(mineNodes).toHaveLength(3)
+        expect(mineNodes.every((nodeId) => nodesById[nodeId].r === 1)).toBe(true)
+        // 两颗地雷在倒数第二排的两个角落
+        expect(
+          mineNodes.filter((nodeId) => {
+            const node = nodesById[nodeId]
+            return node.c === 0 || node.c === 4
+          }),
+        ).toHaveLength(2)
+        // 一颗地雷在军旗正前方
+        expect(mineNodes).toContain(homeNodeId(seat, 1, flag.c))
+
+        const bombNodes = Object.entries(layout)
+          .filter(([, type]) => type === 'bomb')
+          .map(([nodeId]) => nodeId)
+        expect(bombNodes).toHaveLength(2)
+        for (const bombNode of bombNodes) {
+          const bomb = nodesById[bombNode]
+          expect(bomb.r).toBe(2)
+          const anchor = layout[homeNodeId(seat, 3, bomb.c)]
+          expect(['divisionCommander', 'armyCommander']).toContain(anchor)
+        }
+
+        expect(layout[homeNodeId(seat, 2, 2)]).toBe('commander')
+        const otherHq = hqNodeIds.find(
+          (nodeId) => nodesById[nodeId].seat === seat && nodeId !== flagNode,
+        )
+        expect(layout[otherHq as string]).toBe('platoonCommander')
+      }
     }
   })
 
