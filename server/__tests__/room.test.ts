@@ -17,6 +17,7 @@ import {
   markSpectatorConnected,
   normalizeRestoredRoom,
   removeSpectator,
+  rebuildTimeline,
   renameSeat,
   requestRoomDraw,
   requestSwap,
@@ -249,6 +250,25 @@ describe('联机房间状态机', () => {
     expect(room.status).toBe('end')
     expect(room.game?.winner).toBe('draw')
     expect(room.scores).toEqual({ 0: 0, 1: 0, 2: 0, 3: 0 })
+    // 求和产生的和棋不应触发安全回放校验失败
+    expect(room.settlementError).toBeNull()
+    expect(verifyRoomReplay(room)).toBeNull()
+    // 服务重启重建时间线时同样允许投票和棋
+    expect(rebuildTimeline(room)).toBeNull()
+    expect(room.timeline[room.timeline.length - 1]?.winner).toBe('draw')
+  })
+
+  it('准备新局时保留上一局布阵，并重新等待各家确认', () => {
+    const room = createReadyRoom()
+    const before = JSON.stringify(room.layouts)
+    room.status = 'end'
+    for (const token of TOKENS) {
+      expect(restartRoom(room, token)).toBeNull()
+    }
+    expect(room.status).toBe('setup')
+    expect(room.game).toBeNull()
+    expect(JSON.stringify(room.layouts)).toBe(before)
+    expect(room.confirmed).toEqual({ 0: false, 1: false, 2: false, 3: false })
   })
 
   it('任意一家拒绝求和则请求失效', () => {

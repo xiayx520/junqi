@@ -437,13 +437,15 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   marks: {},
 
   newGame: () => {
-    if (get().settings.mode === 'online') {
-      get().onlineRestart()
+    const current = get()
+    if (current.settings.mode === 'online') {
+      current.onlineRestart()
       return
     }
-    const settings = get().settings
-    const layouts = settings.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
+    const settings = current.settings
     const aiMode = settings.mode === 'ai'
+    // 新开局沿用上一局阵型；单机模式只重新生成电脑三家，玩家阵型保留
+    const layouts = aiMode ? replaceAiSeats(current.layouts) : current.layouts
     set({
       stage: 'setup',
       layouts,
@@ -472,7 +474,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       lastScores: null,
       lastScoreNote: null,
       systemLogs: [
-        aiMode ? '新的一局开始，电脑已在其余三方就位，请布置你的阵型' : '新的一局开始，请依次布阵',
+        aiMode
+          ? '新的一局开始，你的阵型已保留，电脑已重新布阵'
+          : '新的一局开始，已保留上一局布阵，请确认或调整',
       ],
     })
   },

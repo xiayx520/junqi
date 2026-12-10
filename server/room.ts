@@ -28,6 +28,7 @@ export type RoomAction =
   | { kind: 'pass'; seat: Seat }
   | { kind: 'eliminate'; seat: Seat }
   | { kind: 'escape'; seat: Seat }
+  | { kind: 'draw' }
 
 export interface SeatSlot {
   token: string
@@ -736,6 +737,9 @@ const replayRoomActions = (room: JunqiRoom): RoomReplay | { error: string } => {
         replay = advanceTurnFrom(replay, action.seat)
       } else if (action.kind === 'eliminate') {
         replay = eliminateSeat(replay, action.seat)
+      } else if (action.kind === 'draw') {
+        // 求和投票通过：和棋由终局直接写入操作序列，供回放与重启恢复校验
+        replay = { ...replay, winner: 'draw' }
       } else {
         // escape 为人工结束，不参与规则回放
         continue
@@ -771,7 +775,10 @@ export const verifyRoomReplay = (room: JunqiRoom): string | null => {
     for (const seat of SEATS) {
       if (result.replay.eliminated[seat] !== game.eliminated[seat]) return '出局状态不一致'
     }
-    if (result.replay.winner !== game.winner) return '胜负判定不一致'
+    // 求和和棋由投票直接写入终局，无法从操作序列推导；
+    // 其余终局仍必须与回放胜负一致，避免掩盖真实的状态漂移。
+    const drawByVote = game.winner === 'draw' && result.replay.winner === null
+    if (result.replay.winner !== game.winner && !drawByVote) return '胜负判定不一致'
   }
   return null
 }
@@ -801,7 +808,8 @@ export const rebuildTimeline = (room: JunqiRoom): string | null => {
       }
     }
     // 和棋由终局状态直接写入，无法从操作序列推导
-    if (result.replay.winner !== game.winner && game.winner !== 'draw') {
+    const drawByVote = game.winner === 'draw' && result.replay.winner === null
+    if (result.replay.winner !== game.winner && !drawByVote) {
       room.timeline = [cloneGame(game)]
       return '胜负判定不一致'
     }
@@ -1072,6 +1080,7 @@ export const voteRoomDraw = (
   if (voters.some((item) => room.drawVotes[item] === null)) return null
 
   if (voters.every((item) => room.drawVotes[item] === true)) {
+    room.actionLog.push({ kind: 'draw' })
     const next = cloneGame(room.game)
     next.winner = 'draw'
     room.game = next
@@ -1126,7 +1135,7 @@ const maybeStartNextGame = (room: JunqiRoom, connected?: Seat[]) => {
 
 const startNextGame = (room: JunqiRoom) => {
   room.status = 'setup'
-  room.layouts = emptyLayouts()
+  // 保留上一局各家阵型，回到布阵阶段后只需确认或微调
   room.confirmed = emptyConfirmed()
   room.game = null
   room.timeline = []
@@ -1147,7 +1156,7 @@ const startNextGame = (room: JunqiRoom) => {
   room.settlementError = null
   room.scores = null
   room.scoreNote = null
-  pushLog(room, '所有在线玩家已准备，新的一局开始，请各家重新布阵')
+  pushLog(room, '所有在线玩家已准备，新的一局开始，已保留上一局布阵，请确认或调整后完成调度')
 }
 
 export const setReplayStatus = (
