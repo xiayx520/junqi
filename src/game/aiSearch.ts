@@ -3,8 +3,9 @@ import { resolveCombat, teamOfSeat } from './engine.ts'
 import { materialEval, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
 import { tacticalBonus } from './aiTactics.ts'
+import { analyzeThreats } from './aiThreats.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
-import type { GameState, Move, Seat, Team } from './types.ts'
+import type { Board, GameState, Move, Seat, Team } from './types.ts'
 import type { BeliefModel } from './aiBelief.ts'
 import { sampleBoardFromBelief } from './aiBelief.ts'
 
@@ -179,15 +180,15 @@ export const chooseMcts = (
   rng: Rng,
   timeBudgetMs: number,
   maxIterations = 4000,
+  sampleBoard?: () => Board,
 ): Move | null => {
   const moves = getAllLegalMoves(game, seat)
   if (moves.length === 0) return null
 
   const endgame = isEndgame(game)
+  const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
   // 启发式先验：在信念抽样局面上用快速评估预排候选，并叠加开局库偏好
-  const priorBoards = Array.from({ length: endgame ? 10 : 6 }, () =>
-    sampleBoardFromBelief(game, belief, rng),
-  )
+  const priorBoards = Array.from({ length: endgame ? 10 : 6 }, () => drawBoard())
   const priors = moves.map((move) => {
     let total = 0
     for (const board of priorBoards) total += quickMoveScore(board, move, () => 0)
@@ -206,6 +207,18 @@ export const chooseMcts = (
     }
     return prior
   })
+  // 完整威胁图修正根节点先验：只检查先验靠前的候选，控制成本
+  const threatBoard = priorBoards[0]
+  if (threatBoard) {
+    const threatIndices = priors
+      .map((_, index) => index)
+      .sort((a, b) => priors[b] - priors[a])
+      .slice(0, 8)
+    for (const index of threatIndices) {
+      const after = applyFast({ ...game, board: threatBoard }, moves[index])
+      priors[index] -= analyzeThreats(game, seat, after.board).loss
+    }
+  }
   const minPrior = Math.min(...priors)
   const offset = minPrior < 0 ? -minPrior + 1 : 1
   const sum = priors.reduce((acc, value) => acc + value + offset, 0) || 1
@@ -213,7 +226,7 @@ export const chooseMcts = (
 
   const determinizations = Array.from(
     { length: endgame ? ENDGAME.mctsDeterminizations : 24 },
-    () => sampleBoardFromBelief(game, belief, rng),
+    () => drawBoard(),
   )
   const stats: RootStat[] = moves.map((_, index) => ({
     visits: 0,

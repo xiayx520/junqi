@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { chooseAiMove } from '../ai'
-import { buildBelief, sampleBoardFromBelief } from '../aiBelief'
+import { buildBelief, createBeliefSampler, sampleBoardFromBelief } from '../aiBelief'
 import { homeNodeId, hqNodeIds, nodesById } from '../board'
 import { applyMove, createGame } from '../engine'
 import { getAllLegalMoves } from '../moves'
@@ -210,6 +210,23 @@ describe('单机 AI', () => {
         }
         for (const [type, expected] of Object.entries(seatBelief.counts)) {
           expect(sampled[type as PieceType] ?? 0).toBe(expected)
+        }
+      })
+    }
+  })
+
+  it('粒子滤波采样器保持信念约束，并可连续产出候选局面', () => {
+    const game = createGame(createRandomLayouts(mulberry32(77)))
+    const belief = buildBelief(game, 0, 'dark')
+    const sampler = createBeliefSampler(game, belief, mulberry32(9), { poolSize: 48 })
+    for (let round = 0; round < 40; round += 1) {
+      const board = sampler()
+      belief.seats.forEach((seatBelief) => {
+        for (const nodeId of seatBelief.nodes) {
+          const type = board[nodeId]?.type as PieceType | undefined
+          expect(type).toBeTruthy()
+          if (type === 'flag') expect(nodesById[nodeId].kind).toBe('hq')
+          if (type === 'mine') expect(nodesById[nodeId].r).toBeLessThanOrEqual(1)
         }
       })
     }

@@ -4,7 +4,7 @@ import { applyFast } from './aiSearch.ts'
 import { advanceTurnFrom, teamOfSeat } from './engine.ts'
 import { getAllLegalMoves } from './moves.ts'
 import { quickMoveScore } from './aiEval.ts'
-import type { GameState, Move, Seat } from './types.ts'
+import type { Board, GameState, Move, Seat } from './types.ts'
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 const FLAG_CAPTURE_BONUS = 5000
@@ -114,6 +114,7 @@ export const chooseEndgameSearch = (
   belief: BeliefModel,
   rng: () => number,
   timeBudgetMs: number,
+  sampleBoard?: () => Board,
 ): Move | null => {
   const rootMoves = getAllLegalMoves(game, seat)
   if (rootMoves.length === 0) return null
@@ -121,9 +122,8 @@ export const chooseEndgameSearch = (
   const sampleCount = total <= 6 ? 4 : total <= 8 ? 3 : 2
   const maxDepth = total <= 6 ? 6 : total <= 8 ? 5 : 4
   const deadline = now() + Math.max(50, timeBudgetMs)
-  const samples = Array.from({ length: sampleCount }, () =>
-    sampleBoardFromBelief(game, belief, rng),
-  )
+  const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
+  const samples = Array.from({ length: sampleCount }, () => drawBoard())
   // 先按快速评估排序，保证夺旗等关键着法在时间耗尽前先被搜索
   const orderingBoard = samples[0] ?? game.board
   let orderedMoves = [...rootMoves].sort(

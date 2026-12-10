@@ -2,12 +2,13 @@ import { nodesById, railNodeIds } from './board.ts'
 import { findMovePath, getAllLegalMoves } from './moves.ts'
 import { teamOf } from './pieces.ts'
 import { resolveCombat } from './engine.ts'
-import { buildBelief, sampleBoardFromBelief, type BeliefModel } from './aiBelief.ts'
+import { buildBelief, createBeliefSampler, type BeliefModel } from './aiBelief.ts'
 import { chooseMcts } from './aiSearch.ts'
 import { chooseEndgameSearch, shouldUseEndgameSearch } from './aiEndgameSearch.ts'
 import { materialEval, PIECE_VALUE, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
 import { tacticalBonus } from './aiTactics.ts'
+import { analyzeThreats } from './aiThreats.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
 import type {
   AiDifficulty,
@@ -203,125 +204,12 @@ const heuristicScores = (
   belief: BeliefModel,
 ): number[] => {
   const endgame = isEndgame(game)
-  // 预计算每个抽样局面中对手可以攻击到的落点，用于“走完是否会被吃”的威胁检查
-  const enemyRepliesByTarget = samples.map((sample) => {
-    const state: GameState = { ...game, board: sample }
-    const targets = new Map<string, Move[]>()
-    for (const enemy of opponentsOf(game, seat)) {
-      for (const reply of getAllLegalMoves(state, enemy)) {
-        const list = targets.get(reply.to)
-        if (list) list.push(reply)
-        else targets.set(reply.to, [reply])
-      }
-    }
-    return targets
-  })
-  // 我方可以走到各落点的棋子，用于判断被吃后能否反吃
-  const ourMovesByTarget = samples.map((sample) => {
-    const state: GameState = { ...game, board: sample }
-    const targets = new Map<string, string[]>()
-    for (const move of getAllLegalMoves(state, seat)) {
-      const list = targets.get(move.to)
-      if (list) list.push(move.from)
-      else targets.set(move.to, [move.from])
-    }
-    return targets
-  })
-  // 吃子后目标格归属改变，预计算的地图不包含对手对原己方棋子的攻击，
-  // 需要按落子后的局面临时生成一次对手攻击
-  const repliesTo = (
-    sampleIndex: number,
-    board: Board,
-    target: string,
-    isCapture: boolean,
-  ): Move[] => {
-    if (!isCapture) return enemyRepliesByTarget[sampleIndex].get(target) ?? []
-    const state: GameState = { ...game, board }
-    const replies: Move[] = []
-    for (const enemy of opponentsOf(game, seat)) {
-      for (const reply of getAllLegalMoves(state, enemy)) {
-        if (reply.to === target) replies.push(reply)
-      }
-    }
-    return replies
-  }
-
   return moves.map((move) => {
     let total = 0
-    samples.forEach((sample, sampleIndex) => {
+    for (const sample of samples) {
       const simulation = simulateMove(sample, move)
       total += evaluateBoard(simulation.board, seat, simulation.flagCaptured, endgame, game.teams)
-      // 我方走到的棋子若会被对手立即吃掉，按交换后的真实损失扣分
-      const moved = simulation.board[move.to]
-      if (
-        moved &&
-        teamOfSeat(game, moved.owner) === teamOfSeat(game, seat) &&
-        PIECE_VALUE[moved.type] > 0
-      ) {
-        let worstLoss = 0
-        const isCapture = Boolean(sample[move.to])
-        for (const reply of repliesTo(sampleIndex, simulation.board, move.to, isCapture)) {
-          const attacker = simulation.board[reply.from]
-          if (
-            !attacker ||
-            teamOfSeat(game, attacker.owner) === teamOfSeat(game, seat)
-          ) {
-            continue
-          }
-          const result = resolveCombat(attacker, moved)
-          if (result.outcome === 'defenderWins') continue
-
-          if (moved.type === 'bomb') {
-            // 炸弹被攻击时双方同归于尽，按交换净值衡量
-            worstLoss = Math.max(
-              worstLoss,
-              Math.max(0, PIECE_VALUE.bomb - PIECE_VALUE[attacker.type]),
-            )
-            continue
-          }
-          if (result.outcome === 'bothDie') {
-            // 同归于尽：只有对方棋子更小时才算亏损
-            worstLoss = Math.max(
-              worstLoss,
-              Math.max(0, PIECE_VALUE[moved.type] - PIECE_VALUE[attacker.type]),
-            )
-            continue
-          }
-
-          // 敌方吃掉我方棋子：检查我方能否反吃，按最佳交换结果修正损失
-          let loss = PIECE_VALUE[moved.type] * 0.8
-          for (const source of ourMovesByTarget[sampleIndex].get(move.to) ?? []) {
-            if (source === move.from) continue
-            const recapturer = simulation.board[source]
-            if (
-              !recapturer ||
-              teamOfSeat(game, recapturer.owner) !== teamOfSeat(game, seat)
-            ) {
-              continue
-            }
-            const recapture = resolveCombat(recapturer, attacker)
-            if (recapture.outcome === 'attackerWins') {
-              loss = Math.min(
-                loss,
-                Math.max(0, PIECE_VALUE[moved.type] - PIECE_VALUE[attacker.type]),
-              )
-            } else if (recapture.outcome === 'bothDie') {
-              loss = Math.min(
-                loss,
-                Math.max(
-                  0,
-                  PIECE_VALUE[moved.type] +
-                    PIECE_VALUE[recapturer.type] -
-                    PIECE_VALUE[attacker.type],
-                ),
-              )
-            }
-          }
-          worstLoss = Math.max(worstLoss, loss)
-        }
-        total -= worstLoss
-      }
-    })
+    }
     let score = total / samples.length
 
     // 接近 70 步无吃子和棋：领先时主动寻找吃子避免被拖和，落后时保留和棋机会
@@ -363,6 +251,42 @@ const heuristicScores = (
   })
 }
 
+const THREAT_TOP_MOVES = 8
+const THREAT_ENDGAME_TOP_MOVES = 10
+
+// 完整威胁图修正：只对基础评分靠前的着法推演走完后的全盘即时威胁，
+// 覆盖军旗、司令、队友棋子、反吃交换与多路分兵威胁。
+const refineThreatScores = (
+  game: GameState,
+  seat: Seat,
+  moves: Move[],
+  scores: number[],
+  samples: Board[],
+): void => {
+  if (samples.length === 0) return
+  const endgame = isEndgame(game)
+  const topLimit = Math.min(
+    endgame ? THREAT_ENDGAME_TOP_MOVES : THREAT_TOP_MOVES,
+    moves.length,
+  )
+  const indices = moves
+    .map((_, index) => index)
+    .sort((a, b) => scores[b] - scores[a])
+    .slice(0, topLimit)
+  // 普通局面用 2 个抽样局面，残局用 3 个，降低单粒子类型噪声
+  const boards = samples.slice(0, endgame ? 3 : 2)
+  for (const index of indices) {
+    let loss = 0
+    for (const board of boards) {
+      const simulation = simulateMove(board, moves[index])
+      // 已经夺旗的着法不再需要防守修正
+      if (simulation.flagCaptured) continue
+      loss += analyzeThreats(game, seat, simulation.board).loss
+    }
+    scores[index] -= loss / boards.length
+  }
+}
+
 const chooseBest = (moves: Move[], scores: number[], rng: Rng): Move => {
   let best = -Infinity
   let bestMoves: Move[] = []
@@ -390,6 +314,7 @@ const chooseShallow = (
 ): Move => {
   const endgame = isEndgame(game)
   const base = heuristicScores(game, seat, moves, samples, rng, coordination, belief)
+  refineThreatScores(game, seat, moves, base, samples)
   const topLimit = endgame ? ENDGAME.shallowTopMoves : SHALLOW_TOP_MOVES
   const ranked = moves
     .map((move, index) => ({ move, index, score: base[index] }))
@@ -473,20 +398,24 @@ export const chooseAiMove = (
     options.history ?? [],
     options.records,
   )
+  const endgame = isEndgame(game)
+  // 粒子滤波采样器：本回合只生成一次粒子池，后续残局搜索 / MCTS / 启发式共用
+  const sampler = createBeliefSampler(game, belief, rng, {
+    poolSize: endgame ? 96 : 64,
+  })
   // 极小残局使用确定化 alpha-beta 精确搜索；启发式难度也启用，但限制预算保持响应
   if (shouldUseEndgameSearch(game)) {
     const budget =
       difficulty === 'heuristic'
         ? Math.min(options.timeBudgetMs ?? 800, 400)
         : (options.timeBudgetMs ?? 800)
-    const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget)
+    const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget, sampler)
     if (endgameMove) return endgameMove
   }
   if (difficulty === 'mcts') {
-    return chooseMcts(game, seat, belief, rng, options.timeBudgetMs ?? 800)
+    return chooseMcts(game, seat, belief, rng, options.timeBudgetMs ?? 800, 4000, sampler)
   }
 
-  const endgame = isEndgame(game)
   const sampleCount =
     difficulty === 'search'
       ? endgame
@@ -497,16 +426,14 @@ export const chooseAiMove = (
         : SAMPLE_COUNT
   const samples: Board[] = []
   for (let i = 0; i < sampleCount; i += 1) {
-    samples.push(sampleBoardFromBelief(game, belief, rng))
+    samples.push(sampler())
   }
   const coordination = buildCoordination(game, seat, samples)
 
   if (difficulty === 'search') {
     return chooseShallow(game, seat, moves, samples, rng, coordination, belief)
   }
-  return chooseBest(
-    moves,
-    heuristicScores(game, seat, moves, samples, rng, coordination, belief),
-    rng,
-  )
+  const scores = heuristicScores(game, seat, moves, samples, rng, coordination, belief)
+  refineThreatScores(game, seat, moves, scores, samples)
+  return chooseBest(moves, scores, rng)
 }

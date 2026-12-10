@@ -2,6 +2,7 @@ import {
   nodesById,
   railEdgeById,
   railIncidence,
+  railNodeIds,
   railTransition,
   roadAdjacency,
 } from './board.ts'
@@ -34,6 +35,8 @@ export interface HiddenSeatBelief {
 export interface BeliefModel {
   hidden: Map<Seat, string[]>
   seats: Map<Seat, HiddenSeatBelief>
+  // 已知战报，供粒子滤波按走子证据重新加权
+  evidence: MoveRecord[]
 }
 
 const collectHidden = (
@@ -274,7 +277,7 @@ export const buildBelief = (
     })
   })
 
-  return { hidden, seats }
+  return { hidden, seats, evidence: knownRecords }
 }
 
 const pickWeighted = (
@@ -387,4 +390,125 @@ export const sampleBoardFromBelief = (
     }
   })
   return board
+}
+
+interface ParticleEvidence {
+  moves: number
+  engineerOnly: boolean
+  railMoves: number
+}
+
+// 把战报压缩成每个棋子 ID 的走子证据，避免每个粒子重复推导
+const collectParticleEvidence = (records: MoveRecord[]): Map<string, ParticleEvidence> => {
+  const evidence = new Map<string, ParticleEvidence>()
+  for (const record of records) {
+    const item = evidence.get(record.pieceId) ?? {
+      moves: 0,
+      engineerOnly: false,
+      railMoves: 0,
+    }
+    item.moves += 1
+    if (onlyEngineerRailMove(record.from, record.to)) item.engineerOnly = true
+    if (
+      (railIncidence[record.from]?.length ?? 0) > 0 &&
+      (railIncidence[record.to]?.length ?? 0) > 0
+    ) {
+      item.railMoves += 1
+    }
+    evidence.set(record.pieceId, item)
+  }
+  return evidence
+}
+
+// 粒子的对数似然：走子能力、铁路机动、炸弹移动次数与关键棋子的位置先验
+const particleLogWeight = (
+  belief: BeliefModel,
+  board: Board,
+  evidence: Map<string, ParticleEvidence>,
+): number => {
+  let log = 0
+  for (const [owner, nodeIds] of belief.hidden) {
+    if (!belief.seats.has(owner)) continue
+    for (const nodeId of nodeIds) {
+      const piece = board[nodeId]
+      if (!piece) return Number.NEGATIVE_INFINITY
+      const observed = evidence.get(piece.id)
+      const moves = observed?.moves ?? 0
+      // 地雷和军旗不可能移动；只有工兵能走的铁路弯道也只能是工兵
+      if ((piece.type === 'mine' || piece.type === 'flag') && moves > 0) {
+        return Number.NEGATIVE_INFINITY
+      }
+      if (observed?.engineerOnly) {
+        if (piece.type !== 'engineer') return Number.NEGATIVE_INFINITY
+        log += 0.8
+      }
+      const node = nodesById[nodeId]
+      if (piece.type === 'engineer') {
+        log += Math.min(1.2, (observed?.railMoves ?? 0) * 0.25)
+        if (railNodeIds.has(nodeId)) log += 0.2
+      }
+      if (piece.type === 'bomb') {
+        log -= Math.min(2.4, moves * 0.55)
+        if (node.r >= 4) log -= 1.2
+      }
+      if (piece.type === 'commander' || piece.type === 'armyCommander') {
+        if (node.r === 5) log -= 2.5
+        else if (node.r <= 1) log -= 0.6
+      }
+      if (piece.type === 'divisionCommander' && node.r === 5) log -= 1.8
+      if (
+        (piece.type === 'companyCommander' || piece.type === 'platoonCommander') &&
+        node.r <= 1
+      ) {
+        log -= 0.4
+      }
+    }
+  }
+  return log
+}
+
+export interface BeliefSamplerOptions {
+  // 粒子池越大，后验越稳定，但每回合首次采样成本越高
+  poolSize?: number
+}
+
+/**
+ * 历史加权粒子采样器：
+ * - 先按当前信念生成一组候选局面（粒子）；
+ * - 用全部已知战报的走子证据对粒子重新加权；
+ * - 后续所有采样都从加权粒子池中抽取，而不是每回合重新独立随机。
+ *
+ * 这样同一个暗子在上一步走过铁路弯道后，后续搜索中仍会持续以更高概率
+ * 被视为工兵，而不是只在当前回合生效一次。
+ */
+export const createBeliefSampler = (
+  game: GameState,
+  belief: BeliefModel,
+  rng: () => number,
+  options: BeliefSamplerOptions = {},
+): (() => Board) => {
+  const poolSize = Math.max(16, Math.min(160, options.poolSize ?? 64))
+  const pool: Board[] = []
+  for (let index = 0; index < poolSize; index += 1) {
+    pool.push(sampleBoardFromBelief(game, belief, rng))
+  }
+  const evidence = collectParticleEvidence(belief.evidence)
+  const logs = pool.map((board) => particleLogWeight(belief, board, evidence))
+  const maxLog = Math.max(...logs)
+  const weights = logs.map((log) =>
+    Number.isFinite(log) ? Math.exp(log - maxLog) : 0,
+  )
+  const total = weights.reduce((sum, value) => sum + value, 0)
+
+  const sampleUniform = () => pool[Math.floor(rng() * pool.length)]
+  if (total <= 0) return sampleUniform
+
+  return () => {
+    let roll = rng() * total
+    for (let index = 0; index < pool.length; index += 1) {
+      roll -= weights[index]
+      if (roll <= 0) return pool[index]
+    }
+    return pool[pool.length - 1]
+  }
 }
