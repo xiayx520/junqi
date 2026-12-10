@@ -1,10 +1,12 @@
 import { getAllLegalMoves } from './moves.ts'
-import { resolveCombat, teamOfSeat } from './engine.ts'
+import { eliminateSeat, resolveCombat, teamOfSeat } from './engine.ts'
 import { materialEval, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
 import { tacticalBonus } from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
+import { styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
+import { TranspositionTable, hashGameState } from './aiTransposition.ts'
 import type { Board, GameState, Move, Seat, Team } from './types.ts'
 import type { BeliefModel } from './aiBelief.ts'
 import { sampleBoardFromBelief } from './aiBelief.ts'
@@ -32,22 +34,6 @@ const removeOwnerPieces = (state: GameState, owner: Seat) => {
   for (const [nodeId, piece] of Object.entries(state.board)) {
     if (piece?.owner === owner) state.board[nodeId] = null
   }
-}
-
-const eliminateFast = (state: GameState, seat: Seat): GameState => {
-  if (state.eliminated[seat]) return state
-  const next: GameState = {
-    ...state,
-    board: { ...state.board },
-    eliminated: { ...state.eliminated, [seat]: true },
-    revealedFlags: { ...state.revealedFlags },
-  }
-  removeOwnerPieces(next, seat)
-  if (state.winner === null && teamEliminated(next, teamOfSeat(next, seat))) {
-    next.winner = teamOfSeat(next, seat) === 0 ? 1 : 0
-  }
-  next.turn = nextAliveTurn(seat, next.eliminated)
-  return next
 }
 
 // 轻量走子：不生成战报与完整时间线，供 MCTS / 残局搜索快速推演
@@ -114,64 +100,280 @@ export const applyFast = (state: GameState, move: Move): GameState => {
   return next
 }
 
-// 推演策略：以较高概率走快速评估最好的着法，保留少量随机探索
-const rolloutMove = (state: GameState, rng: Rng): Move | null => {
-  const moves = getAllLegalMoves(state, state.turn)
-  if (moves.length === 0) return null
-  if (rng() < 0.9) {
-    let best = moves[0]
-    let bestScore = -Infinity
-    for (const move of moves) {
-      const score = quickMoveScore(state.board, move, rng)
-      if (score > bestScore) {
-        bestScore = score
-        best = move
-      }
-    }
-    return best
-  }
-  return moves[Math.floor(rng() * moves.length)]
-}
-
-// 启发式引导的推演：终局按队伍胜负，未终局按静态评估
-const rollout = (
-  start: GameState,
-  seat: Seat,
-  rng: Rng,
-  depth: number,
-  endgame: boolean,
-): number => {
-  const team = teamOfSeat(start, seat)
-  let state = start
-  for (let step = 0; step < depth; step += 1) {
-    if (state.winner !== null) break
-    const move = rolloutMove(state, rng)
-    if (!move) {
-      state = eliminateFast(state, state.turn)
-      if (state.winner !== null) break
-      continue
-    }
-    state = applyFast(state, move)
-  }
+const terminalScore = (state: GameState, seat: Seat): number | null => {
+  if (state.winner === null) return null
   if (state.winner === 'draw') return 0
-  if (state.winner !== null) return state.winner === team ? 100_000 : -100_000
-  return endgame
-    ? endgameEval(state.board, seat, start.teams)
-    : materialEval(state.board, seat, start.teams)
+  return state.winner === teamOfSeat(state, seat) ? 100_000 : -100_000
 }
 
-interface RootStat {
-  visits: number
-  value: number
-  prior: number
+const evaluateForSeat = (state: GameState, seat: Seat): number =>
+  isEndgame(state)
+    ? endgameEval(state.board, seat, state.teams)
+    : materialEval(state.board, seat, state.teams)
+
+const FLAG_CAPTURE_BONUS = 5_000
+const QUIESCENCE_DEPTH = 4
+const QUIESCENCE_ENDGAME_DEPTH = 6
+
+export interface QuiescenceOptions {
+  depth?: number
+  deadline?: number
+  table?: TranspositionTable
+  context?: { timedOut: boolean }
 }
 
 /**
- * 确定化 UCT / MCTS：
- * - 用启发式先验引导未访问着法的探索顺序
- * - 每轮从暗子信念抽样一个可能局面
- * - 推演不再纯随机，而是按快速评估做贪心带噪走子
- * - 时间预算耗尽后取访问次数最多的着法
+ * 吃子静态搜索（quiescence）：
+ * - 叶节点先取静态评估作为 stand-pat，再只继续推演吃子着法；
+ * - 使用 alpha-beta 与置换表，避免在叶节点把“下一步就被吃回”的局面误判为好棋；
+ * - 只用于搜索评估，不改变最终返回的根着法集合。
+ */
+export const quiescence = (
+  state: GameState,
+  seat: Seat,
+  alpha: number,
+  beta: number,
+  options: QuiescenceOptions = {},
+): number => {
+  const terminal = terminalScore(state, seat)
+  if (terminal !== null) return terminal
+
+  const endgame = isEndgame(state)
+  const remaining = options.depth ?? (endgame ? QUIESCENCE_ENDGAME_DEPTH : QUIESCENCE_DEPTH)
+  const deadline = options.deadline ?? Number.POSITIVE_INFINITY
+  const table = options.table
+  const context = options.context
+  const stand = evaluateForSeat(state, seat)
+  if (remaining <= 0) return stand
+  if (now() >= deadline) {
+    if (context) context.timedOut = true
+    return stand
+  }
+
+  const useTable = table !== undefined && state.noCaptureMoves < 60
+  const key = useTable ? hashGameState(state) : 0
+  const alpha0 = alpha
+  const beta0 = beta
+  if (useTable) {
+    const hit = table.probe(key)
+    if (hit && hit.depth >= remaining) {
+      if (hit.bound === 'exact') return hit.score
+      if (hit.bound === 'lower') alpha = Math.max(alpha, hit.score)
+      else beta = Math.min(beta, hit.score)
+      if (alpha >= beta) return hit.score
+    }
+  }
+
+  const maximizing = teamOfSeat(state, state.turn) === teamOfSeat(state, seat)
+  let best = stand
+  if (maximizing) alpha = Math.max(alpha, stand)
+  else beta = Math.min(beta, stand)
+
+  if (alpha >= beta) {
+    if (useTable) {
+      const bound = best <= alpha0 ? 'upper' : best >= beta0 ? 'lower' : 'exact'
+      table.store(key, remaining, best, bound)
+    }
+    return best
+  }
+
+  // 无棋可走的玩家会出局；静态搜索同样要处理这种情况，否则会漏掉“吃掉最后一子”的胜势
+  const legalMoves = getAllLegalMoves(state, state.turn)
+  if (legalMoves.length === 0) {
+    // 当前玩家无子可走直接出局；不能调用 advanceTurnFrom，否则会跳过本人
+    const advanced = eliminateSeat(state, state.turn)
+    const terminalAfterPass = terminalScore(advanced, seat)
+    if (terminalAfterPass !== null) return terminalAfterPass
+    return quiescence(advanced, seat, alpha, beta, {
+      depth: remaining - 1,
+      deadline,
+      table,
+      context,
+    })
+  }
+
+  // 只保留吃子着法；快速评分用于优先搜索收益最大的交换
+  const moves = legalMoves
+    .filter((move) => state.board[move.to] !== null)
+    .map((move) => ({ move, score: quickMoveScore(state.board, move, () => 0) }))
+    .sort((a, b) => b.score - a.score)
+    .map((item) => item.move)
+
+  if (moves.length === 0) {
+    if (useTable) table.store(key, remaining, best, 'exact')
+    return best
+  }
+
+  const moverIsRootTeam = maximizing
+  for (const move of moves) {
+    if (now() >= deadline) {
+      if (context) context.timedOut = true
+      return best
+    }
+    const defender = state.board[move.to]
+    const child = applyFast(state, move)
+    let bonus = 0
+    if (defender?.type === 'flag' && child.winner === null) {
+      bonus = moverIsRootTeam ? FLAG_CAPTURE_BONUS : -FLAG_CAPTURE_BONUS
+    }
+    const score =
+      quiescence(child, seat, alpha, beta, {
+        depth: remaining - 1,
+        deadline,
+        table,
+        context,
+      }) + bonus
+    if (maximizing) {
+      if (score > best) best = score
+      if (best > alpha) alpha = best
+    } else {
+      if (score < best) best = score
+      if (best < beta) beta = best
+    }
+    if (alpha >= beta) break
+  }
+
+  if (useTable && !context?.timedOut) {
+    const bound = best <= alpha0 ? 'upper' : best >= beta0 ? 'lower' : 'exact'
+    table.store(key, remaining, best, bound)
+  }
+  return best
+}
+
+// 评估值以子力分为单位（几十到上百），探索常数需要与旧 UCT 的探索量级接近
+const PUCT_C = 80
+const PUCT_BRANCH = 12
+const PUCT_ROOT_BRANCH = 32
+const PUCT_DEPTH = 6
+const PUCT_ENDGAME_DEPTH = 8
+
+interface PuctNode {
+  state: GameState
+  depth: number
+  visits: number
+  value: number
+  // 走到该节点的玩家阵营，用于从根视角换算备份值
+  moverTeam: Team | null
+  move: Move | null
+  children: PuctNode[] | null
+  priors: number[] | null
+}
+
+const moveKey = (move: Move): string => `${move.from}|${move.to}`
+
+const createPuctNode = (
+  state: GameState,
+  depth: number,
+  moverTeam: Team | null,
+  move: Move | null,
+): PuctNode => ({
+  state,
+  depth,
+  visits: 0,
+  value: 0,
+  moverTeam,
+  move,
+  children: null,
+  priors: null,
+})
+
+const createPuctChildren = (
+  node: PuctNode,
+  branch: number,
+  rootPriors: Map<string, number> | null,
+): boolean => {
+  const legal = getAllLegalMoves(node.state, node.state.turn)
+  if (legal.length === 0) return false
+  const scored = legal.map((move) => ({
+    move,
+    prior:
+      rootPriors?.get(moveKey(move)) ??
+      quickMoveScore(node.state.board, move, () => 0),
+  }))
+  scored.sort((a, b) => b.prior - a.prior)
+  const picked = scored.slice(0, Math.min(branch, scored.length))
+  const minPrior = Math.min(...picked.map((item) => item.prior))
+  const offset = minPrior <= 0 ? -minPrior + 0.5 : 0.5
+  const sum = picked.reduce((total, item) => total + item.prior + offset, 0) || 1
+  const moverTeam = teamOfSeat(node.state, node.state.turn)
+  node.priors = picked.map((item) => (item.prior + offset) / sum)
+  node.children = picked.map((item) =>
+    createPuctNode(applyFast(node.state, item.move), node.depth + 1, moverTeam, item.move),
+  )
+  return true
+}
+
+const selectPuctChild = (node: PuctNode, rng: Rng): PuctNode => {
+  const children = node.children as PuctNode[]
+  const priors = node.priors as number[]
+  const sqrtVisits = Math.sqrt(node.visits + 1)
+  let best = children[0]
+  let bestScore = -Infinity
+  children.forEach((child, index) => {
+    const q = child.visits > 0 ? child.value / child.visits : 0
+    const u = (PUCT_C * priors[index] * sqrtVisits) / (1 + child.visits)
+    const score = q + u + rng() * 1e-6
+    if (score > bestScore) {
+      bestScore = score
+      best = child
+    }
+  })
+  return best
+}
+
+interface PuctSimulationOptions {
+  seat: Seat
+  maxDepth: number
+  deadline: number
+  table: TranspositionTable
+  rootPriors: Map<string, number> | null
+  rng: Rng
+}
+
+// 单次 PUCT 模拟：选择 → 扩展 → 吃子静态搜索 → 交替符号备份
+const runPuctSimulation = (root: PuctNode, options: PuctSimulationOptions): void => {
+  const { seat, maxDepth, deadline, table, rootPriors, rng } = options
+  let node = root
+  const path: PuctNode[] = [node]
+  while (node.state.winner === null && node.depth < maxDepth) {
+    if (!node.children) {
+      const expanded = createPuctChildren(
+        node,
+        node.depth === 0 ? PUCT_ROOT_BRANCH : PUCT_BRANCH,
+        node.depth === 0 ? rootPriors : null,
+      )
+      if (!expanded) break
+    }
+    node = selectPuctChild(node, rng)
+    path.push(node)
+  }
+
+  const terminal = terminalScore(node.state, seat)
+  const value =
+    terminal !== null
+      ? terminal
+      : quiescence(node.state, seat, -Infinity, Infinity, {
+          depth: isEndgame(node.state) ? QUIESCENCE_ENDGAME_DEPTH : QUIESCENCE_DEPTH,
+          deadline,
+          table,
+        })
+  // 叶子节点保存的是“走子方（父节点玩家）”视角的分数，之后逐层取反
+  const rootTeam = teamOfSeat(node.state, seat)
+  let backup = node.moverTeam === rootTeam ? value : -value
+  for (let index = path.length - 1; index >= 0; index -= 1) {
+    const item = path[index]
+    item.visits += 1
+    item.value += backup
+    backup = -backup
+  }
+}
+
+/**
+ * 确定化 PUCT / MCTS：
+ * - 每个暗子粒子世界各自维护一棵深度受限的 PUCT 树，避免不同抽样局面互相污染；
+ * - 先验来自快速评估、开局库、战术偏好、对手风格与根节点威胁图；
+ * - 叶节点用吃子静态搜索（置换表加速），减少“下一步被反吃”的误判；
+ * - 时间预算耗尽后聚合各世界根节点的访问次数选择着法。
  */
 export const chooseMcts = (
   game: GameState,
@@ -181,13 +383,14 @@ export const chooseMcts = (
   timeBudgetMs: number,
   maxIterations = 4000,
   sampleBoard?: () => Board,
+  style?: StyleModel,
 ): Move | null => {
   const moves = getAllLegalMoves(game, seat)
   if (moves.length === 0) return null
 
   const endgame = isEndgame(game)
   const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
-  // 启发式先验：在信念抽样局面上用快速评估预排候选，并叠加开局库偏好
+  // 启发式先验：在信念抽样局面上用快速评估预排候选，并叠加开局库、战术与风格偏好
   const priorBoards = Array.from({ length: endgame ? 10 : 6 }, () => drawBoard())
   const priors = moves.map((move) => {
     let total = 0
@@ -195,7 +398,8 @@ export const chooseMcts = (
     let prior =
       total / priorBoards.length +
       openingBonus(game, seat, move) +
-      tacticalBonus(game, seat, move, belief)
+      tacticalBonus(game, seat, move, belief) +
+      styleAdjustment(game, seat, move, style?.team)
     // 避免同一枚棋子在原地反复折返，减少无意义的循环
     if (
       game.record?.seat === seat &&
@@ -223,73 +427,69 @@ export const chooseMcts = (
   const offset = minPrior < 0 ? -minPrior + 1 : 1
   const sum = priors.reduce((acc, value) => acc + value + offset, 0) || 1
   const priorNorm = priors.map((value) => ((value + offset) / sum) * moves.length)
+  const rootPriors = new Map<string, number>()
+  moves.forEach((move, index) => rootPriors.set(moveKey(move), priorNorm[index]))
 
-  const determinizations = Array.from(
-    { length: endgame ? ENDGAME.mctsDeterminizations : 24 },
-    () => drawBoard(),
-  )
-  const stats: RootStat[] = moves.map((_, index) => ({
-    visits: 0,
-    value: 0,
-    prior: priorNorm[index],
-  }))
+  const worldCount = endgame ? 12 : 8
+  const maxDepth = endgame ? PUCT_ENDGAME_DEPTH : PUCT_DEPTH
+  const roots = Array.from({ length: worldCount }, () => {
+    const board = drawBoard()
+    return createPuctNode({ ...game, board }, 0, null, null)
+  })
+  const tables = roots.map(() => new TranspositionTable(24_000))
 
   const budget = Math.max(20, Math.min(timeBudgetMs, 3000))
   const deadline = now() + budget
   const iterationCap = endgame ? Math.max(maxIterations, ENDGAME.mctsMaxIterations) : maxIterations
-  const rolloutDepth = endgame ? ENDGAME.mctsRolloutDepth : 16
   let iterations = 0
-  let totalVisits = 0
 
   while (iterations < iterationCap && now() < deadline) {
-    const board = determinizations[iterations % determinizations.length]
-    let index = -1
-    let bestPrior = -Infinity
-    stats.forEach((stat, itemIndex) => {
-      if (stat.visits === 0 && stat.prior > bestPrior) {
-        bestPrior = stat.prior
-        index = itemIndex
-      }
-    })
-    if (index < 0) {
-      const logN = Math.log(totalVisits + 1)
-      let best = -Infinity
-      stats.forEach((stat, itemIndex) => {
-        const q = stat.value / stat.visits
-        const explore = 130 * Math.sqrt(logN / stat.visits)
-        const priorTerm = (2.2 * stat.prior) / (1 + stat.visits)
-        const ucb = q + explore + priorTerm
-        if (ucb > best) {
-          best = ucb
-          index = itemIndex
-        }
-      })
-    }
-
-    const rootState: GameState = { ...game, board }
-    const value = rollout(
-      applyFast(rootState, moves[index]),
+    const root = roots[iterations % roots.length]
+    runPuctSimulation(root, {
       seat,
+      maxDepth,
+      deadline,
+      table: tables[iterations % roots.length],
+      rootPriors,
       rng,
-      rolloutDepth,
-      endgame,
-    )
-    stats[index].visits += 1
-    stats[index].value += value
-    totalVisits += 1
+    })
     iterations += 1
   }
 
-  let bestIndex = 0
-  let bestVisits = -1
-  let bestAverage = -Infinity
-  stats.forEach((stat, index) => {
-    const average = stat.visits ? stat.value / stat.visits : -Infinity
-    if (stat.visits > bestVisits || (stat.visits === bestVisits && average > bestAverage)) {
-      bestVisits = stat.visits
-      bestAverage = average
-      bestIndex = index
+  interface RootAggregate {
+    move: Move
+    visits: number
+    value: number
+  }
+  const aggregates = new Map<string, RootAggregate>()
+  for (const root of roots) {
+    if (!root.children) continue
+    for (const child of root.children) {
+      if (!child.move) continue
+      const key = moveKey(child.move)
+      const entry = aggregates.get(key) ?? { move: child.move, visits: 0, value: 0 }
+      entry.visits += child.visits
+      entry.value += child.value
+      aggregates.set(key, entry)
     }
-  })
-  return moves[bestIndex]
+  }
+
+  let bestMove: Move | null = null
+  let bestVisits = -1
+  let bestValue = -Infinity
+  for (const entry of aggregates.values()) {
+    if (entry.visits > bestVisits || (entry.visits === bestVisits && entry.value > bestValue)) {
+      bestMove = entry.move
+      bestVisits = entry.visits
+      bestValue = entry.value
+    }
+  }
+  if (bestMove) return bestMove
+
+  // 极短预算下可能还没有展开任何世界，退回先验最高的着法
+  let fallbackIndex = 0
+  for (let index = 1; index < priorNorm.length; index += 1) {
+    if (priorNorm[index] > priorNorm[fallbackIndex]) fallbackIndex = index
+  }
+  return moves[fallbackIndex] ?? moves[0]
 }

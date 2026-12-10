@@ -1,9 +1,10 @@
 import { sampleBoardFromBelief, type BeliefModel } from './aiBelief.ts'
 import { countPieces, endgameEval } from './aiEndgame.ts'
-import { applyFast } from './aiSearch.ts'
-import { advanceTurnFrom, teamOfSeat } from './engine.ts'
+import { applyFast, quiescence } from './aiSearch.ts'
+import { eliminateSeat, teamOfSeat } from './engine.ts'
 import { getAllLegalMoves } from './moves.ts'
 import { quickMoveScore } from './aiEval.ts'
+import { TranspositionTable, hashGameState } from './aiTransposition.ts'
 import type { Board, GameState, Move, Seat } from './types.ts'
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
@@ -48,6 +49,8 @@ const search = (
   beta: number,
   deadline: number,
   context: SearchContext,
+  table: TranspositionTable,
+  quiescenceTable: TranspositionTable,
 ): number => {
   if (state.winner !== null) {
     if (state.winner === 'draw') return 0
@@ -57,38 +60,90 @@ const search = (
     context.timedOut = true
     return endgameEval(state.board, rootSeat, state.teams)
   }
+
+  const useTable = state.noCaptureMoves < 60
+  const key = useTable ? hashGameState(state) : 0
+  const alpha0 = alpha
+  const beta0 = beta
+  let ttMove: Move | undefined
+  if (useTable) {
+    const hit = table.probe(key)
+    if (hit && hit.depth >= depth) {
+      if (hit.bound === 'exact') return hit.score
+      if (hit.bound === 'lower') alpha = Math.max(alpha, hit.score)
+      else beta = Math.min(beta, hit.score)
+      if (alpha >= beta) return hit.score
+    }
+    ttMove = hit?.bestMove
+  }
+  // 叶节点不再直接取静态评估，而是用吃子静态搜索清理“下一步被反吃”的战术
   if (depth <= 0) {
-    return endgameEval(state.board, rootSeat, state.teams)
+    return quiescence(state, rootSeat, alpha, beta, {
+      deadline,
+      table: quiescenceTable,
+      context,
+    })
   }
 
   const moves = getAllLegalMoves(state, state.turn)
   if (moves.length === 0) {
+    // 当前玩家无子可走直接出局；advanceTurnFrom 会跳过本人，不能用于这里
     return search(
-      advanceTurnFrom(state, state.turn),
+      eliminateSeat(state, state.turn),
       rootSeat,
       depth - 1,
       alpha,
       beta,
       deadline,
       context,
+      table,
+      quiescenceTable,
     )
   }
 
-  const maximizing = teamOfSeat(state, state.turn) === teamOfSeat(state, rootSeat)
-  // 用快速评分做走法排序，提高 alpha-beta 剪枝效率
+  // 用快速评分做走法排序；该评分以走子方视角计算，因此极大 / 极小节点都按降序
   const ordered = moves
     .map((move) => ({ move, score: quickMoveScore(state.board, move, () => 0) }))
-    .sort((a, b) => (maximizing ? b.score - a.score : a.score - b.score))
+    .sort((a, b) => b.score - a.score)
     .map((item) => item.move)
+  if (ttMove) {
+    const index = ordered.findIndex(
+      (move) => move.from === ttMove?.from && move.to === ttMove?.to,
+    )
+    if (index > 0) {
+      const [best] = ordered.splice(index, 1)
+      ordered.unshift(best)
+    }
+  }
 
-  if (maximizing) {
+  let bestMove = ordered[0]
+  if (teamOfSeat(state, state.turn) === teamOfSeat(state, rootSeat)) {
     let best = -Infinity
     for (const move of ordered) {
       const { child, bonus } = applyWithFlagBonus(state, move, rootSeat)
-      best = Math.max(best, search(child, rootSeat, depth - 1, alpha, beta, deadline, context) + bonus)
+      const score =
+        search(
+          child,
+          rootSeat,
+          depth - 1,
+          alpha,
+          beta,
+          deadline,
+          context,
+          table,
+          quiescenceTable,
+        ) + bonus
+      if (score > best) {
+        best = score
+        bestMove = move
+      }
       if (context.timedOut) return best
       alpha = Math.max(alpha, best)
       if (alpha >= beta) break
+    }
+    if (useTable && !context.timedOut) {
+      const bound = best <= alpha0 ? 'upper' : best >= beta0 ? 'lower' : 'exact'
+      table.store(key, depth, best, bound, bestMove)
     }
     return best
   }
@@ -96,10 +151,29 @@ const search = (
   let best = Infinity
   for (const move of ordered) {
     const { child, bonus } = applyWithFlagBonus(state, move, rootSeat)
-    best = Math.min(best, search(child, rootSeat, depth - 1, alpha, beta, deadline, context) + bonus)
+    const score =
+      search(
+        child,
+        rootSeat,
+        depth - 1,
+        alpha,
+        beta,
+        deadline,
+        context,
+        table,
+        quiescenceTable,
+      ) + bonus
+    if (score < best) {
+      best = score
+      bestMove = move
+    }
     if (context.timedOut) return best
     beta = Math.min(beta, best)
     if (alpha >= beta) break
+  }
+  if (useTable && !context.timedOut) {
+    const bound = best <= alpha0 ? 'upper' : best >= beta0 ? 'lower' : 'exact'
+    table.store(key, depth, best, bound, bestMove)
   }
   return best
 }
@@ -124,6 +198,9 @@ export const chooseEndgameSearch = (
   const deadline = now() + Math.max(50, timeBudgetMs)
   const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
   const samples = Array.from({ length: sampleCount }, () => drawBoard())
+  // 每个抽样局面各自使用独立的置换表，避免不同暗子类型的世界互相污染
+  const tables = samples.map(() => new TranspositionTable(20_000))
+  const quiescenceTables = samples.map(() => new TranspositionTable(20_000))
   // 先按快速评估排序，保证夺旗等关键着法在时间耗尽前先被搜索
   const orderingBoard = samples[0] ?? game.board
   let orderedMoves = [...rootMoves].sort(
@@ -135,27 +212,43 @@ export const chooseEndgameSearch = (
     const context: SearchContext = { timedOut: false }
     let depthBestMove: Move | null = null
     let depthBestScore = -Infinity
+    let depthBestTieBreak = -Infinity
 
     for (const move of orderedMoves) {
       if (context.timedOut) break
       let totalScore = 0
       const directFlag = samples.some((board) => board[move.to]?.type === 'flag')
-      for (const board of samples) {
-        const sampled: GameState = { ...game, board }
+      for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex += 1) {
+        const sampled: GameState = { ...game, board: samples[sampleIndex] }
         const { child, bonus } = applyWithFlagBonus(sampled, move, seat)
         totalScore +=
-          search(child, seat, depth - 1, -Infinity, Infinity, deadline, context) + bonus
+          search(
+            child,
+            seat,
+            depth - 1,
+            -Infinity,
+            Infinity,
+            deadline,
+            context,
+            tables[sampleIndex],
+            quiescenceTables[sampleIndex],
+          ) + bonus
         if (context.timedOut) break
       }
       if (context.timedOut) break
       // 能立刻夺旗的着法优先于几步之后再夺旗
       if (directFlag) totalScore += FLAG_CAPTURE_BONUS
       const score = totalScore / samples.length
+      // 同分时优先保留快速评估更高的着法，避免在“怎么走都赢”时随机选远路
+      const tieBreak = quickMoveScore(orderingBoard, move, () => 0)
       if (
-        score > depthBestScore ||
-        (Math.abs(score - depthBestScore) < 1e-9 && rng() < 0.5)
+        score > depthBestScore + 1e-9 ||
+        (Math.abs(score - depthBestScore) <= 1e-9 &&
+          (tieBreak > depthBestTieBreak + 1e-9 ||
+            (Math.abs(tieBreak - depthBestTieBreak) <= 1e-9 && rng() < 0.5)))
       ) {
         depthBestScore = score
+        depthBestTieBreak = tieBreak
         depthBestMove = move
       }
     }

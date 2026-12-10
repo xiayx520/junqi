@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createAiGameLayouts, createAiLayout, replaceAiSeats } from '../aiLayout'
-import { homeNodeId, hqNodeIds, nodesById, roadAdjacency } from '../board'
+import { createAiGameLayouts, createAiLayout, replaceAiSeats, FORMATION_IDS } from '../aiLayout'
+import { homeNodeId, hqNodeIds, nodesById, railNodeIds, roadAdjacency } from '../board'
 import { createRandomLayouts, mulberry32, validateLayout } from '../setup'
 import type { Seat } from '../types'
 
@@ -53,48 +53,70 @@ describe('规则化 AI 布阵', () => {
     }
   })
 
-  it('固定骨架：角落地雷、军旗前地雷、炸弹在师长 / 军长后排', () => {
-    for (const seat of [0, 1, 2, 3] as Seat[]) {
-      for (let seed = 0; seed < 12; seed += 1) {
-        const layout = createAiLayout(seat, mulberry32(seed * 17 + seat + 3))
-        expect(validateLayout(seat, layout)).toEqual([])
+  it('四套固定阵容骨架均合法，地雷 / 炸弹 / 工兵落点符合规则', () => {
+    for (const formation of FORMATION_IDS) {
+      for (const seat of [0, 1, 2, 3] as Seat[]) {
+        for (let seed = 0; seed < 6; seed += 1) {
+          const layout = createAiLayout(seat, mulberry32(seed * 29 + seat + 5), formation)
+          expect(validateLayout(seat, layout)).toEqual([])
 
-        const flagNode = findPieceNode(layout, 'flag')
-        expect(flagNode).toBeTruthy()
-        if (!flagNode) continue
-        const flag = nodesById[flagNode]
+          const flagNode = findPieceNode(layout, 'flag')
+          expect(flagNode).toBeTruthy()
+          if (!flagNode) continue
+          const flag = nodesById[flagNode]
 
-        const mineNodes = Object.entries(layout)
-          .filter(([, type]) => type === 'mine')
-          .map(([nodeId]) => nodeId)
-        expect(mineNodes).toHaveLength(3)
-        expect(mineNodes.every((nodeId) => nodesById[nodeId].r === 1)).toBe(true)
-        // 两颗地雷在倒数第二排的两个角落
-        expect(
-          mineNodes.filter((nodeId) => {
-            const node = nodesById[nodeId]
-            return node.c === 0 || node.c === 4
-          }),
-        ).toHaveLength(2)
-        // 一颗地雷在军旗正前方
-        expect(mineNodes).toContain(homeNodeId(seat, 1, flag.c))
+          const mineNodes = Object.entries(layout)
+            .filter(([, type]) => type === 'mine')
+            .map(([nodeId]) => nodeId)
+          expect(mineNodes).toHaveLength(3)
+          expect(mineNodes.every((nodeId) => nodesById[nodeId].r === 1)).toBe(true)
+          expect(
+            mineNodes.filter((nodeId) => {
+              const node = nodesById[nodeId]
+              return node.c === 0 || node.c === 4
+            }),
+          ).toHaveLength(2)
+          expect(mineNodes).toContain(homeNodeId(seat, 1, flag.c))
 
-        const bombNodes = Object.entries(layout)
-          .filter(([, type]) => type === 'bomb')
-          .map(([nodeId]) => nodeId)
-        expect(bombNodes).toHaveLength(2)
-        for (const bombNode of bombNodes) {
-          const bomb = nodesById[bombNode]
-          expect(bomb.r).toBe(2)
-          const anchor = layout[homeNodeId(seat, 3, bomb.c)]
-          expect(['divisionCommander', 'armyCommander']).toContain(anchor)
+          const bombNodes = Object.entries(layout)
+            .filter(([, type]) => type === 'bomb')
+            .map(([nodeId]) => nodeId)
+          expect(bombNodes).toHaveLength(2)
+          expect(bombNodes.every((nodeId) => nodesById[nodeId].r <= 4)).toBe(true)
+          // 至少有一颗炸弹与后方师长 / 军长形成固定配合
+          expect(
+            bombNodes.some((bombNode) => {
+              const bomb = nodesById[bombNode]
+              const anchor = layout[homeNodeId(seat, bomb.r + 1, bomb.c)]
+              return anchor === 'divisionCommander' || anchor === 'armyCommander'
+            }),
+          ).toBe(true)
+
+          const engineerNodes = Object.entries(layout)
+            .filter(([, type]) => type === 'engineer')
+            .map(([nodeId]) => nodeId)
+          expect(engineerNodes).toHaveLength(3)
+          expect(engineerNodes.every((nodeId) => railNodeIds.has(nodeId))).toBe(true)
+
+          const commanderNode = findPieceNode(layout, 'commander')
+          expect(commanderNode).toBeTruthy()
+          if (commanderNode) expect(nodesById[commanderNode].r).toBeLessThan(5)
+
+          const otherHq = hqNodeIds.find(
+            (nodeId) => nodesById[nodeId].seat === seat && nodeId !== flagNode,
+          )
+          expect(layout[otherHq as string]).toBe('platoonCommander')
+
+          if (formation === 'ironGuard') {
+            expect(layout[homeNodeId(seat, 1, 2)]).toBe('bomb')
+            expect(layout[homeNodeId(seat, 2, 2)]).toBe('commander')
+          }
+          if (formation === 'flankRush') {
+            expect(layout[homeNodeId(seat, 3, 0)]).toBe('bomb')
+            expect(layout[homeNodeId(seat, 4, 0)]).toBe('divisionCommander')
+            expect(layout[homeNodeId(seat, 1, 2)]).toBe('commander')
+          }
         }
-
-        expect(layout[homeNodeId(seat, 2, 2)]).toBe('commander')
-        const otherHq = hqNodeIds.find(
-          (nodeId) => nodesById[nodeId].seat === seat && nodeId !== flagNode,
-        )
-        expect(layout[otherHq as string]).toBe('platoonCommander')
       }
     }
   })

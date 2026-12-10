@@ -77,23 +77,147 @@ const pieceNodeWeight = (type: PieceType, nodeId: string): number => {
       return 1 + (front ? 4 : 0) + (node.r >= 2 && node.r <= 4 ? 1 : 0) - (back ? 1 : 0)
     case 'engineer':
       return 1 + (onRail ? 7 : 0) + (node.r >= 1 && node.r <= 3 ? 2 : 0) + (front ? 1 : 0)
-    case 'bomb':
-      // 兜底落点：炸弹不进第一排
-      return 0.5 + (onRail ? 3 : 0) + (node.r >= 2 && node.r <= 3 ? 2 : 0) - (front ? 20 : 0)
     default:
       return 1
   }
 }
 
+export type FormationId = 'doubleWing' | 'mixedWing' | 'ironGuard' | 'flankRush'
+
+export const FORMATION_IDS: FormationId[] = [
+  'doubleWing',
+  'mixedWing',
+  'ironGuard',
+  'flankRush',
+]
+
+type Coord = [number, number]
+
+interface FormationSpec {
+  id: FormationId
+  bombs: Coord[]
+  flanks: [Coord, Coord]
+  mid: Coord[]
+  commander: Coord
+  engineers: Coord[]
+  mixedFlanks: boolean
+}
+
+// 四套固定骨架：核心是军旗 / 角落地雷固定，关键大棋与炸弹形成固定配合
+const FORMATIONS: Record<FormationId, FormationSpec> = {
+  doubleWing: {
+    id: 'doubleWing',
+    bombs: [
+      [2, 0],
+      [2, 4],
+    ],
+    flanks: [
+      [3, 0],
+      [3, 4],
+    ],
+    mid: [
+      [3, 1],
+      [3, 3],
+    ],
+    commander: [2, 2],
+    engineers: [
+      [1, 2],
+      [4, 0],
+      [4, 4],
+    ],
+    mixedFlanks: false,
+  },
+  mixedWing: {
+    id: 'mixedWing',
+    bombs: [
+      [2, 0],
+      [2, 4],
+    ],
+    flanks: [
+      [3, 0],
+      [3, 4],
+    ],
+    mid: [
+      [3, 1],
+      [3, 3],
+    ],
+    commander: [2, 2],
+    engineers: [
+      [1, 2],
+      [4, 0],
+      [4, 4],
+    ],
+    mixedFlanks: true,
+  },
+  ironGuard: {
+    id: 'ironGuard',
+    bombs: [
+      [1, 2],
+      [2, 4],
+    ],
+    flanks: [
+      [3, 0],
+      [3, 4],
+    ],
+    mid: [
+      [3, 1],
+      [3, 3],
+    ],
+    commander: [2, 2],
+    engineers: [
+      [2, 0],
+      [4, 0],
+      [4, 4],
+    ],
+    mixedFlanks: false,
+  },
+  flankRush: {
+    id: 'flankRush',
+    bombs: [
+      [3, 0],
+      [3, 4],
+    ],
+    flanks: [
+      [4, 0],
+      [4, 4],
+    ],
+    mid: [
+      [3, 1],
+      [3, 3],
+    ],
+    commander: [1, 2],
+    engineers: [
+      [2, 0],
+      [5, 0],
+      [5, 4],
+    ],
+    mixedFlanks: false,
+  },
+}
+
+const FORMATION_WEIGHTS: Array<[FormationId, number]> = [
+  ['doubleWing', 0.3],
+  ['mixedWing', 0.25],
+  ['ironGuard', 0.25],
+  ['flankRush', 0.2],
+]
+
+const chooseFormationId = (rng: Rng): FormationId =>
+  pickWeighted(FORMATION_WEIGHTS, ([, weight]) => weight, rng)[0]
+
 /**
- * 规则化 AI 阵型，采用几套固定的关键阵型骨架：
- * - 军旗放在一个大本营，另一个大本营固定放排长守位；
+ * 规则化 AI 阵型，从固定阵容库中选择一套骨架：
+ * - 军旗放在一个大本营，另一个大本营固定放排长；
  * - 三颗地雷集中在倒数第二排：两侧角落 + 军旗正前方；
- * - 双翼「师长 / 军长 + 炸弹」：炸弹固定在师长后一排，形成固定杀招；
- * - 司令居中，另一名军长 / 师长落在中路，工兵占铁路要道；
+ * - 双翼炸弹 / 铁桶守旗 / 边路快攻等骨架决定炸弹、师长、工兵的固定落点；
  * - 剩余棋子按位置权重填充，前场留给连排等小棋。
  */
-export const createAiLayout = (seat: Seat, rng: Rng = Math.random): Layout => {
+export const createAiLayout = (
+  seat: Seat,
+  rng: Rng = Math.random,
+  formation?: FormationId,
+): Layout => {
+  const spec = FORMATIONS[formation ?? chooseFormationId(rng)]
   const layout: Layout = {}
   const seatNodes = nonCampNodeIds[seat]
   const hqs = hqNodeIds.filter((nodeId) => nodesById[nodeId].seat === seat)
@@ -101,7 +225,7 @@ export const createAiLayout = (seat: Seat, rng: Rng = Math.random): Layout => {
   layout[flagNode] = 'flag'
   const flag = nodesById[flagNode]
 
-  // 另一个大本营固定用排长占位，避免地雷分散
+  // 另一个大本营固定用排长占位
   const otherHq = hqs.find((nodeId) => nodeId !== flagNode)
   const pool = remainingPieces()
   if (otherHq) {
@@ -115,52 +239,41 @@ export const createAiLayout = (seat: Seat, rng: Rng = Math.random): Layout => {
     [1, 0],
     [1, nearFlagColumn],
     [1, 4],
-  ] as Array<[number, number]>) {
+  ] as Coord[]) {
     const nodeId = homeNodeId(seat, r, c)
     if (!layout[nodeId]) layout[nodeId] = 'mine'
   }
 
-  const put = (type: PieceType, nodeId: string): boolean => {
+  const put = (type: PieceType, coord: Coord): boolean => {
+    const nodeId = homeNodeId(seat, coord[0], coord[1])
     const node = nodesById[nodeId]
     if (!node || node.seat !== seat || node.kind !== 'normal' || layout[nodeId]) return false
     layout[nodeId] = type
     return true
   }
 
-  // 双翼炸弹骨架：炸弹在师长 / 军长后一排
-  layout[homeNodeId(seat, 2, 0)] = 'bomb'
-  layout[homeNodeId(seat, 2, 4)] = 'bomb'
-
-  // 35% 概率把一翼的师长换成军长，形成两种固定骨架
-  const mixedWing = rng() < 0.35
+  for (const coord of spec.bombs) put('bomb', coord)
   const flip = rng() < 0.5
-  const leftType: PieceType = mixedWing
+  const leftType: PieceType = spec.mixedFlanks
     ? flip
       ? 'armyCommander'
       : 'divisionCommander'
     : 'divisionCommander'
-  const rightType: PieceType = mixedWing
+  const rightType: PieceType = spec.mixedFlanks
     ? flip
       ? 'divisionCommander'
       : 'armyCommander'
     : 'divisionCommander'
+  if (put(leftType, spec.flanks[0])) removePiece(pool, leftType)
+  if (put(rightType, spec.flanks[1])) removePiece(pool, rightType)
 
-  if (put(leftType, homeNodeId(seat, 3, 0))) removePiece(pool, leftType)
-  if (put(rightType, homeNodeId(seat, 3, 4))) removePiece(pool, rightType)
+  if (put('commander', spec.commander)) removePiece(pool, 'commander')
+  const midType: PieceType = spec.mixedFlanks ? 'divisionCommander' : 'armyCommander'
+  const midCoord = spec.mid[Math.floor(rng() * spec.mid.length)]
+  if (put(midType, midCoord)) removePiece(pool, midType)
 
-  // 司令固定坐镇中路；军长 / 剩余师长落在中路两侧
-  if (put('commander', homeNodeId(seat, 2, 2))) removePiece(pool, 'commander')
-  const midType: PieceType = mixedWing ? 'divisionCommander' : 'armyCommander'
-  const midColumn = rng() < 0.5 ? 1 : 3
-  if (put(midType, homeNodeId(seat, 3, midColumn))) removePiece(pool, midType)
-
-  // 工兵优先占铁路要道
-  for (const [r, c] of [
-    [1, 2],
-    [4, 0],
-    [4, 4],
-  ] as Array<[number, number]>) {
-    if (put('engineer', homeNodeId(seat, r, c))) removePiece(pool, 'engineer')
+  for (const coord of spec.engineers) {
+    if (put('engineer', coord)) removePiece(pool, 'engineer')
   }
 
   // 剩余棋子按固定位置权重填充

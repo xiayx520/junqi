@@ -9,6 +9,7 @@ import { materialEval, PIECE_VALUE, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
 import { tacticalBonus } from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
+import { analyzeOpponentStyles, styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
 import type {
   AiDifficulty,
@@ -202,6 +203,7 @@ const heuristicScores = (
   rng: Rng,
   coordination: CoordinationInfo,
   belief: BeliefModel,
+  style?: StyleModel,
 ): number[] => {
   const endgame = isEndgame(game)
   return moves.map((move) => {
@@ -245,6 +247,8 @@ const heuristicScores = (
     score += openingBonus(game, seat, move)
     // 工兵排雷、炸弹换大棋的战术偏好
     score += tacticalBonus(game, seat, move, belief)
+    // 对手风格倾向：爱进攻则回防，偏稳则前出探路
+    score += styleAdjustment(game, seat, move, style?.team)
     // 近似着法之间保留少量随机性，避免每局完全相同的走法
     score += rng() * 0.8
     return score
@@ -311,9 +315,10 @@ const chooseShallow = (
   rng: Rng,
   coordination: CoordinationInfo,
   belief: BeliefModel,
+  style?: StyleModel,
 ): Move => {
   const endgame = isEndgame(game)
-  const base = heuristicScores(game, seat, moves, samples, rng, coordination, belief)
+  const base = heuristicScores(game, seat, moves, samples, rng, coordination, belief, style)
   refineThreatScores(game, seat, moves, base, samples)
   const topLimit = endgame ? ENDGAME.shallowTopMoves : SHALLOW_TOP_MOVES
   const ranked = moves
@@ -403,6 +408,7 @@ export const chooseAiMove = (
   const sampler = createBeliefSampler(game, belief, rng, {
     poolSize: endgame ? 96 : 64,
   })
+  const style = analyzeOpponentStyles(game, seat, belief.evidence)
   // 极小残局使用确定化 alpha-beta 精确搜索；启发式难度也启用，但限制预算保持响应
   if (shouldUseEndgameSearch(game)) {
     const budget =
@@ -413,7 +419,7 @@ export const chooseAiMove = (
     if (endgameMove) return endgameMove
   }
   if (difficulty === 'mcts') {
-    return chooseMcts(game, seat, belief, rng, options.timeBudgetMs ?? 800, 4000, sampler)
+    return chooseMcts(game, seat, belief, rng, options.timeBudgetMs ?? 800, 4000, sampler, style)
   }
 
   const sampleCount =
@@ -431,9 +437,9 @@ export const chooseAiMove = (
   const coordination = buildCoordination(game, seat, samples)
 
   if (difficulty === 'search') {
-    return chooseShallow(game, seat, moves, samples, rng, coordination, belief)
+    return chooseShallow(game, seat, moves, samples, rng, coordination, belief, style)
   }
-  const scores = heuristicScores(game, seat, moves, samples, rng, coordination, belief)
+  const scores = heuristicScores(game, seat, moves, samples, rng, coordination, belief, style)
   refineThreatScores(game, seat, moves, scores, samples)
   return chooseBest(moves, scores, rng)
 }
