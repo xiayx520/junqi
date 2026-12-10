@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import { createAiGameLayouts, createAiLayout, replaceAiSeats, FORMATION_IDS } from '../aiLayout'
-import { homeNodeId, hqNodeIds, nodesById, railNodeIds, roadAdjacency } from '../board'
+import { homeNodeId, hqNodeIds, nodesById } from '../board'
 import { createRandomLayouts, mulberry32, validateLayout } from '../setup'
 import type { Seat } from '../types'
 
 const findPieceNode = (layout: Record<string, string>, type: string): string | undefined =>
   Object.entries(layout).find(([, pieceType]) => pieceType === type)?.[0]
+
+const relativeKey = (nodeId: string): string => {
+  const node = nodesById[nodeId]
+  return `${node.r}-${node.c}`
+}
+
+const INTERIOR_ENGINEER_CELLS = new Set(['2-2', '3-1', '3-3', '4-2'])
+// 第一排只有第 2、4 号公路位允许放工兵，中间和两边不放
+const FRONT_ENGINEER_CELLS = new Set(['5-1', '5-3'])
+const SAFE_ENGINEER_CELLS = new Set([
+  ...INTERIOR_ENGINEER_CELLS,
+  ...FRONT_ENGINEER_CELLS,
+])
 
 describe('规则化 AI 布阵', () => {
   it('四家 AI 阵型合法，军旗/地雷/炸弹位置符合规则', () => {
@@ -22,7 +35,13 @@ describe('规则化 AI 布阵', () => {
         .filter(([, type]) => type === 'mine')
         .map(([nodeId]) => nodeId)
       expect(mines).toHaveLength(3)
-      expect(mines.some((nodeId) => roadAdjacency[flagNode].includes(nodeId))).toBe(true)
+      expect(mines.every((nodeId) => nodesById[nodeId].r === 1)).toBe(true)
+      expect(
+        mines.some((nodeId) => {
+          const column = nodesById[nodeId].c
+          return column === 0 || column === 4
+        }),
+      ).toBe(true)
 
       const bombs = Object.entries(layout)
         .filter(([, type]) => type === 'bomb')
@@ -53,7 +72,7 @@ describe('规则化 AI 布阵', () => {
     }
   })
 
-  it('四套固定阵容骨架均合法，地雷 / 炸弹 / 工兵落点符合规则', () => {
+  it('四套阵型倾向均合法，地雷 / 师长炸弹配合 / 工兵落点符合规则', () => {
     for (const formation of FORMATION_IDS) {
       for (const seat of [0, 1, 2, 3] as Seat[]) {
         for (let seed = 0; seed < 6; seed += 1) {
@@ -63,61 +82,99 @@ describe('规则化 AI 布阵', () => {
           const flagNode = findPieceNode(layout, 'flag')
           expect(flagNode).toBeTruthy()
           if (!flagNode) continue
-          const flag = nodesById[flagNode]
 
           const mineNodes = Object.entries(layout)
             .filter(([, type]) => type === 'mine')
             .map(([nodeId]) => nodeId)
           expect(mineNodes).toHaveLength(3)
           expect(mineNodes.every((nodeId) => nodesById[nodeId].r === 1)).toBe(true)
+          // 两个角落至少有一个固定放雷；另一颗角落雷由剩余位置随机决定
           expect(
             mineNodes.filter((nodeId) => {
               const node = nodesById[nodeId]
               return node.c === 0 || node.c === 4
-            }),
-          ).toHaveLength(2)
-          expect(mineNodes).toContain(homeNodeId(seat, 1, flag.c))
+            }).length,
+          ).toBeGreaterThanOrEqual(1)
 
           const bombNodes = Object.entries(layout)
             .filter(([, type]) => type === 'bomb')
             .map(([nodeId]) => nodeId)
           expect(bombNodes).toHaveLength(2)
           expect(bombNodes.every((nodeId) => nodesById[nodeId].r <= 4)).toBe(true)
-          // 至少有一颗炸弹与后方师长 / 军长形成固定配合
+          // 至少保留一组“师长身后带炸弹”的固定配合
           expect(
-            bombNodes.some((bombNode) => {
-              const bomb = nodesById[bombNode]
-              const anchor = layout[homeNodeId(seat, bomb.r + 1, bomb.c)]
-              return anchor === 'divisionCommander' || anchor === 'armyCommander'
-            }),
+            bombNodes.some(
+              (bombNode) =>
+                layout[homeNodeId(seat, nodesById[bombNode].r + 1, nodesById[bombNode].c)] ===
+                'divisionCommander',
+            ),
           ).toBe(true)
 
           const engineerNodes = Object.entries(layout)
             .filter(([, type]) => type === 'engineer')
             .map(([nodeId]) => nodeId)
           expect(engineerNodes).toHaveLength(3)
-          expect(engineerNodes.every((nodeId) => railNodeIds.has(nodeId))).toBe(true)
+          expect(
+            engineerNodes.every((nodeId) => SAFE_ENGINEER_CELLS.has(relativeKey(nodeId))),
+          ).toBe(true)
+          expect(
+            engineerNodes.filter((nodeId) => FRONT_ENGINEER_CELLS.has(relativeKey(nodeId))),
+          ).toHaveLength(1)
+          expect(
+            engineerNodes.filter((nodeId) => INTERIOR_ENGINEER_CELLS.has(relativeKey(nodeId))),
+          ).toHaveLength(2)
 
-          const commanderNode = findPieceNode(layout, 'commander')
-          expect(commanderNode).toBeTruthy()
-          if (commanderNode) expect(nodesById[commanderNode].r).toBeLessThan(5)
+          // 司令 / 军长 / 师长尽量在前三排（第三至第五排）
+          for (const type of ['commander', 'armyCommander'] as const) {
+            const nodeId = findPieceNode(layout, type)
+            expect(nodeId).toBeTruthy()
+            if (!nodeId) continue
+            const row = nodesById[nodeId].r
+            expect(row).toBeGreaterThanOrEqual(3)
+            expect(row).toBeLessThanOrEqual(5)
+          }
+          const divisionNodes = Object.entries(layout)
+            .filter(([, type]) => type === 'divisionCommander')
+            .map(([nodeId]) => nodeId)
+          expect(divisionNodes).toHaveLength(2)
+          expect(
+            divisionNodes.every((nodeId) => {
+              const row = nodesById[nodeId].r
+              return row >= 3 && row <= 5
+            }),
+          ).toBe(true)
 
           const otherHq = hqNodeIds.find(
             (nodeId) => nodesById[nodeId].seat === seat && nodeId !== flagNode,
           )
           expect(layout[otherHq as string]).toBe('platoonCommander')
-
-          if (formation === 'ironGuard') {
-            expect(layout[homeNodeId(seat, 1, 2)]).toBe('bomb')
-            expect(layout[homeNodeId(seat, 2, 2)]).toBe('commander')
-          }
-          if (formation === 'flankRush') {
-            expect(layout[homeNodeId(seat, 3, 0)]).toBe('bomb')
-            expect(layout[homeNodeId(seat, 4, 0)]).toBe('divisionCommander')
-            expect(layout[homeNodeId(seat, 1, 2)]).toBe('commander')
-          }
         }
       }
+    }
+  })
+
+  it('关键棋子落点保持随机变化，避免每局完全固定', () => {
+    for (const formation of FORMATION_IDS) {
+      const commanders = new Set<string>()
+      const armies = new Set<string>()
+      const divisions = new Set<string>()
+      const bombs = new Set<string>()
+      const engineers = new Set<string>()
+      for (let seed = 0; seed < 12; seed += 1) {
+        const layout = createAiLayout(0, mulberry32(seed * 37 + 11), formation)
+        for (const [nodeId, type] of Object.entries(layout)) {
+          if (type === 'commander') commanders.add(relativeKey(nodeId))
+          if (type === 'armyCommander') armies.add(relativeKey(nodeId))
+          if (type === 'divisionCommander') divisions.add(relativeKey(nodeId))
+          if (type === 'bomb') bombs.add(relativeKey(nodeId))
+          if (type === 'engineer') engineers.add(relativeKey(nodeId))
+        }
+      }
+      expect(commanders.size).toBeGreaterThan(1)
+      expect(armies.size).toBeGreaterThan(1)
+      expect(divisions.size).toBeGreaterThan(1)
+      expect(bombs.size).toBeGreaterThan(1)
+      expect(engineers.size).toBeGreaterThan(1)
     }
   })
 

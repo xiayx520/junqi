@@ -1,7 +1,9 @@
-import { homeNodeId, hqNodeIds, nodesById, nonCampNodeIds, railNodeIds } from './board'
-import { PIECE_DEFS } from './pieces'
-import { createRandomLayout, type Rng } from './setup'
-import type { Layout, PieceType, Seat } from './types'
+import { homeNodeId, hqNodeIds, nodesById, nonCampNodeIds, railNodeIds } from './board.ts'
+import { PIECE_DEFS } from './pieces.ts'
+import { createRandomLayout, shuffle, type Rng } from './setup.ts'
+import type { Layout, PieceType, Seat } from './types.ts'
+
+type Coord = [number, number]
 
 const pickWeighted = <T,>(items: T[], weight: (item: T) => number, rng: Rng): T => {
   const weights = items.map((item) => Math.max(0.05, weight(item)))
@@ -39,11 +41,30 @@ const removePiece = (pieces: PieceType[], type: PieceType) => {
   if (index >= 0) pieces.splice(index, 1)
 }
 
+// 行营围出的四个内部公路格：相对安全，适合第三颗工兵待机与机动
+const INTERIOR_COORDS: Coord[] = [
+  [2, 2],
+  [3, 1],
+  [3, 3],
+  [4, 2],
+]
+// 第一排（前沿）只把工兵放在第 2、4 号公路位，便于出动且不占中间 / 两边
+const FRONT_ENGINEER_COORDS: Coord[] = [
+  [5, 1],
+  [5, 3],
+]
+const ENGINEER_SAFE_COORDS: Coord[] = [...INTERIOR_COORDS, ...FRONT_ENGINEER_COORDS]
+
+const isSameCoord = (a: Coord, b: Coord): boolean => a[0] === b[0] && a[1] === b[1]
+
+const isInterior = (coord: Coord): boolean =>
+  INTERIOR_COORDS.some((item) => isSameCoord(item, coord))
+
 /**
- * 固定阵型的落点权重：
- * - 大棋留在中后场，避免第一排；
+ * 剩余棋子按位置偏好填充：
+ * - 中坚棋子留在中前场，小棋承担前场；
  * - 工兵和高机动棋子靠铁路；
- * - 连排等小棋承担前场。
+ * - 大棋若未显式落位，作为兜底仍偏向中前场。
  */
 const pieceNodeWeight = (type: PieceType, nodeId: string): number => {
   const node = nodesById[nodeId]
@@ -53,20 +74,9 @@ const pieceNodeWeight = (type: PieceType, nodeId: string): number => {
   switch (type) {
     case 'commander':
     case 'armyCommander':
-      return (
-        0.4 +
-        (onRail ? 2 : 0) +
-        (node.r >= 2 && node.r <= 3 ? 3 : 0) +
-        (front ? -8 : 0) +
-        (back ? -2 : 0)
-      )
+      return 0.4 + (onRail ? 2 : 0) + (node.r === 3 || node.r === 4 ? 3 : 0) + (back ? -2 : 0)
     case 'divisionCommander':
-      return (
-        0.6 +
-        (onRail ? 2 : 0) +
-        (node.r >= 2 && node.r <= 4 ? 3 : 0) +
-        (front ? -6 : 0)
-      )
+      return 0.6 + (onRail ? 2 : 0) + (node.r >= 2 && node.r <= 4 ? 3 : 0) + (front ? -2 : 0)
     case 'brigadeCommander':
       return 1 + (onRail ? 1 : 0) + (node.r >= 2 && node.r <= 4 ? 2 : 0) + (front ? -3 : 0)
     case 'regimentCommander':
@@ -91,107 +101,80 @@ export const FORMATION_IDS: FormationId[] = [
   'flankRush',
 ]
 
-type Coord = [number, number]
-
 interface FormationSpec {
   id: FormationId
-  bombs: Coord[]
-  flanks: [Coord, Coord]
-  mid: Coord[]
-  commander: Coord
-  engineers: Coord[]
-  mixedFlanks: boolean
+  // 固定“师长 + 身后炸弹”配合的候选行权重（只在前三排）
+  anchorRows: Array<[number, number]>
+  // 司令 / 军长 / 第二名师长的候选行权重（只在前三排）
+  bigRows: Array<[number, number]>
+  // 0..1：越高越偏边路，越低越偏中路
+  flankBias: number
+  // 第二颗炸弹继续贴近另一名师长的概率
+  secondBombPair: number
 }
 
-// 四套固定骨架：核心是军旗 / 角落地雷固定，关键大棋与炸弹形成固定配合
+// 四套阵型倾向：只固定关键结构（军旗、角雷、师长后炸弹），
+// 具体落点在候选区域内随机，避免每局棋子位置完全一样。
 const FORMATIONS: Record<FormationId, FormationSpec> = {
   doubleWing: {
     id: 'doubleWing',
-    bombs: [
-      [2, 0],
-      [2, 4],
-    ],
-    flanks: [
-      [3, 0],
-      [3, 4],
-    ],
-    mid: [
+    anchorRows: [
       [3, 1],
-      [3, 3],
+      [4, 1.3],
+      [5, 0.5],
     ],
-    commander: [2, 2],
-    engineers: [
-      [1, 2],
-      [4, 0],
-      [4, 4],
+    bigRows: [
+      [3, 0.8],
+      [4, 1.6],
+      [5, 0.5],
     ],
-    mixedFlanks: false,
+    flankBias: 0.8,
+    secondBombPair: 0.65,
   },
   mixedWing: {
     id: 'mixedWing',
-    bombs: [
-      [2, 0],
-      [2, 4],
-    ],
-    flanks: [
-      [3, 0],
-      [3, 4],
-    ],
-    mid: [
+    anchorRows: [
       [3, 1],
-      [3, 3],
+      [4, 1],
+      [5, 0.35],
     ],
-    commander: [2, 2],
-    engineers: [
-      [1, 2],
-      [4, 0],
-      [4, 4],
+    bigRows: [
+      [3, 0.9],
+      [4, 1.4],
+      [5, 0.5],
     ],
-    mixedFlanks: true,
+    flankBias: 0.5,
+    secondBombPair: 0.45,
   },
   ironGuard: {
     id: 'ironGuard',
-    bombs: [
-      [1, 2],
-      [2, 4],
-    ],
-    flanks: [
-      [3, 0],
-      [3, 4],
-    ],
-    mid: [
+    anchorRows: [
       [3, 1],
-      [3, 3],
+      [4, 1.2],
+      [5, 0.3],
     ],
-    commander: [2, 2],
-    engineers: [
-      [2, 0],
-      [4, 0],
-      [4, 4],
+    bigRows: [
+      [3, 1.1],
+      [4, 1.1],
+      [5, 0.4],
     ],
-    mixedFlanks: false,
+    flankBias: 0.2,
+    secondBombPair: 0.35,
   },
   flankRush: {
     id: 'flankRush',
-    bombs: [
-      [3, 0],
-      [3, 4],
+    anchorRows: [
+      [4, 1],
+      [5, 0.8],
+      [3, 0.7],
     ],
-    flanks: [
-      [4, 0],
-      [4, 4],
+    bigRows: [
+      [3, 0.6],
+      [4, 1.5],
+      [5, 0.7],
     ],
-    mid: [
-      [3, 1],
-      [3, 3],
-    ],
-    commander: [1, 2],
-    engineers: [
-      [2, 0],
-      [5, 0],
-      [5, 4],
-    ],
-    mixedFlanks: false,
+    flankBias: 0.9,
+    secondBombPair: 0.7,
   },
 }
 
@@ -205,12 +188,23 @@ const FORMATION_WEIGHTS: Array<[FormationId, number]> = [
 const chooseFormationId = (rng: Rng): FormationId =>
   pickWeighted(FORMATION_WEIGHTS, ([, weight]) => weight, rng)[0]
 
+const rowWeight = (rows: Array<[number, number]>, row: number): number =>
+  rows.find(([value]) => value === row)?.[1] ?? 0.05
+
+const columnWeight = (column: number, flankBias: number): number => {
+  if (column === 0 || column === 4) return 0.5 + flankBias * 1.5
+  if (column === 2) return 1.4 - flankBias * 0.7
+  return 1
+}
+
 /**
- * 规则化 AI 阵型，从固定阵容库中选择一套骨架：
+ * 规则化 AI 阵型：
  * - 军旗放在一个大本营，另一个大本营固定放排长；
- * - 三颗地雷集中在倒数第二排：两侧角落 + 军旗正前方；
- * - 双翼炸弹 / 铁桶守旗 / 边路快攻等骨架决定炸弹、师长、工兵的固定落点；
- * - 剩余棋子按位置权重填充，前场留给连排等小棋。
+ * - 三颗地雷集中在倒数第二排：随机一个角落固定，另外两颗在剩余列随机；
+ * - 固定保留一组“师长 + 身后炸弹”的配合，但具体落点在候选区域随机；
+ * - 司令 / 军长 / 师长尽量放在前三排（第三至第五排），避免长期缩在后场；
+ * - 一颗工兵固定在第一排第 2 / 4 号公路位（随机二选一），另外两颗放在行营内部公路格；
+ * - 其余棋子按位置权重加随机扰动填充，保证每局阵型有变化。
  */
 export const createAiLayout = (
   seat: Seat,
@@ -223,7 +217,6 @@ export const createAiLayout = (
   const hqs = hqNodeIds.filter((nodeId) => nodesById[nodeId].seat === seat)
   const flagNode = pickWeighted(hqs, () => 1, rng)
   layout[flagNode] = 'flag'
-  const flag = nodesById[flagNode]
 
   // 另一个大本营固定用排长占位
   const otherHq = hqs.find((nodeId) => nodeId !== flagNode)
@@ -233,56 +226,172 @@ export const createAiLayout = (
     removePiece(pool, 'platoonCommander')
   }
 
-  // 三颗地雷集中在倒数第二排：两个角落 + 军旗正前方
-  const nearFlagColumn = flag.c === 1 ? 1 : 3
-  for (const [r, c] of [
-    [1, 0],
-    [1, nearFlagColumn],
-    [1, 4],
-  ] as Coord[]) {
-    const nodeId = homeNodeId(seat, r, c)
-    if (!layout[nodeId]) layout[nodeId] = 'mine'
+  // 地雷集中在倒数第二排：随机一个角落固定，另外两颗在剩余列随机
+  const cornerColumn = rng() < 0.5 ? 0 : 4
+  const remainingMineColumns = shuffle(
+    [0, 1, 2, 3, 4].filter((column) => column !== cornerColumn),
+    rng,
+  ).slice(0, 2)
+  for (const column of [cornerColumn, ...remainingMineColumns]) {
+    layout[homeNodeId(seat, 1, column)] = 'mine'
   }
 
-  const put = (type: PieceType, coord: Coord): boolean => {
-    const nodeId = homeNodeId(seat, coord[0], coord[1])
+  const nodeIdOf = (coord: Coord): string => homeNodeId(seat, coord[0], coord[1])
+  const isFreeNormal = (coord: Coord): boolean => {
+    if (coord[0] < 0 || coord[0] > 5 || coord[1] < 0 || coord[1] > 4) return false
+    const nodeId = nodeIdOf(coord)
     const node = nodesById[nodeId]
-    if (!node || node.seat !== seat || node.kind !== 'normal' || layout[nodeId]) return false
-    layout[nodeId] = type
+    return Boolean(node && node.seat === seat && node.kind === 'normal' && !layout[nodeId])
+  }
+  const place = (type: PieceType, coord: Coord): boolean => {
+    if (!isFreeNormal(coord)) return false
+    layout[nodeIdOf(coord)] = type
     return true
   }
 
-  for (const coord of spec.bombs) put('bomb', coord)
-  const flip = rng() < 0.5
-  const leftType: PieceType = spec.mixedFlanks
-    ? flip
-      ? 'armyCommander'
-      : 'divisionCommander'
-    : 'divisionCommander'
-  const rightType: PieceType = spec.mixedFlanks
-    ? flip
-      ? 'divisionCommander'
-      : 'armyCommander'
-    : 'divisionCommander'
-  if (put(leftType, spec.flanks[0])) removePiece(pool, leftType)
-  if (put(rightType, spec.flanks[1])) removePiece(pool, rightType)
-
-  if (put('commander', spec.commander)) removePiece(pool, 'commander')
-  const midType: PieceType = spec.mixedFlanks ? 'divisionCommander' : 'armyCommander'
-  const midCoord = spec.mid[Math.floor(rng() * spec.mid.length)]
-  if (put(midType, midCoord)) removePiece(pool, midType)
-
-  for (const coord of spec.engineers) {
-    if (put('engineer', coord)) removePiece(pool, 'engineer')
+  // 工兵：一颗固定在第一排第 2 / 4 号位（随机二选一），另外两颗放在行营内部公路格
+  const engineerCoords: Coord[] = []
+  const takeEngineer = (candidates: Coord[], weightOf: (coord: Coord) => number): void => {
+    const free = candidates.filter(isFreeNormal)
+    if (free.length === 0) return
+    const coord = pickWeighted(free, weightOf, rng)
+    if (place('engineer', coord)) {
+      engineerCoords.push(coord)
+      removePiece(pool, 'engineer')
+    }
+  }
+  takeEngineer([FRONT_ENGINEER_COORDS[rng() < 0.5 ? 0 : 1]], () => 1)
+  for (const coord of shuffle(INTERIOR_COORDS, rng).slice(0, 2)) {
+    takeEngineer([coord], () => 1)
+  }
+  if (engineerCoords.length < 3) {
+    const remainingSafe = ENGINEER_SAFE_COORDS.filter(
+      (coord) => !engineerCoords.some((item) => isSameCoord(item, coord)),
+    )
+    while (engineerCoords.length < 3 && remainingSafe.length > 0) {
+      const free = remainingSafe.filter(isFreeNormal)
+      if (free.length === 0) break
+      const coord = pickWeighted(
+        free,
+        (item) => (isInterior(item) ? 2.6 : 1),
+        rng,
+      )
+      place('engineer', coord)
+      engineerCoords.push(coord)
+      removePiece(pool, 'engineer')
+      const index = remainingSafe.findIndex((item) => isSameCoord(item, coord))
+      if (index >= 0) remainingSafe.splice(index, 1)
+    }
   }
 
-  // 剩余棋子按固定位置权重填充
+  // 固定一组“师长 + 身后炸弹”：只在前三排落点，具体位置随每局变化
+  const anchorCandidates: Array<{ division: Coord; bomb: Coord; weight: number }> = []
+  for (let r = 3; r <= 5; r += 1) {
+    for (let c = 0; c < 5; c += 1) {
+      const division: Coord = [r, c]
+      const bomb: Coord = [r - 1, c]
+      if (!isFreeNormal(division) || !isFreeNormal(bomb)) continue
+      let weight = rowWeight(spec.anchorRows, r) * columnWeight(c, spec.flankBias)
+      // 第一排的师长配合更激进，降低出现概率
+      if (r === 5) weight *= 0.7
+      anchorCandidates.push({ division, bomb, weight })
+    }
+  }
+  if (anchorCandidates.length > 0) {
+    const anchor = pickWeighted(anchorCandidates, (item) => item.weight, rng)
+    if (place('divisionCommander', anchor.division)) {
+      removePiece(pool, 'divisionCommander')
+    }
+    place('bomb', anchor.bomb)
+  }
+
+  const bigCandidates = (rows: Array<[number, number]>, allowFront: boolean): Coord[] => {
+    const result: Coord[] = []
+    for (const [row] of rows) {
+      if (!allowFront && row === 5) continue
+      for (let c = 0; c < 5; c += 1) {
+        const coord: Coord = [row, c]
+        if (isFreeNormal(coord)) result.push(coord)
+      }
+    }
+    return result
+  }
+  const bigWeight = (coord: Coord, rows: Array<[number, number]>): number =>
+    rowWeight(rows, coord[0]) * columnWeight(coord[1], spec.flankBias)
+
+  // 司令 / 军长尽量往前三排（第三至第五排）靠，避免每局都缩在后场
+  const leaderRows = spec.bigRows.filter(([row]) => row >= 3 && row <= 5)
+  const commanderCandidates = bigCandidates(leaderRows, true)
+  if (commanderCandidates.length > 0) {
+    const coord = pickWeighted(
+      commanderCandidates,
+      (item) => bigWeight(item, leaderRows),
+      rng,
+    )
+    if (place('commander', coord)) removePiece(pool, 'commander')
+  }
+  const armyCandidates = bigCandidates(leaderRows, true)
+  if (armyCandidates.length > 0) {
+    const coord = pickWeighted(armyCandidates, (item) => bigWeight(item, leaderRows), rng)
+    if (place('armyCommander', coord)) removePiece(pool, 'armyCommander')
+  }
+
+  // 第二名师长：同样只在前三排随机落点
+  let secondDivision: Coord | null = null
+  const divisionCandidates = bigCandidates(spec.bigRows, true)
+  if (divisionCandidates.length > 0) {
+    const coord = pickWeighted(
+      divisionCandidates,
+      (item) => bigWeight(item, spec.bigRows),
+      rng,
+    )
+    if (place('divisionCommander', coord)) {
+      secondDivision = coord
+      removePiece(pool, 'divisionCommander')
+    }
+  }
+
+  // 第二颗炸弹：优先继续贴近师长，否则在后方 / 中路随机威慑
+  let secondBombPlaced = false
+  if (secondDivision && rng() < spec.secondBombPair) {
+    const behind: Coord = [secondDivision[0] - 1, secondDivision[1]]
+    if (isFreeNormal(behind)) secondBombPlaced = place('bomb', behind)
+  }
+  if (!secondBombPlaced) {
+    const bombCandidates: Coord[] = []
+    for (let r = 0; r <= 4; r += 1) {
+      for (let c = 0; c < 5; c += 1) {
+        const coord: Coord = [r, c]
+        if (isFreeNormal(coord)) bombCandidates.push(coord)
+      }
+    }
+    if (bombCandidates.length > 0) {
+      const coord = pickWeighted(
+        bombCandidates,
+        (item) => {
+          const frontNodeId = nodeIdOf([item[0] + 1, item[1]])
+          const frontType = layout[frontNodeId]
+          const behindBig =
+            frontType === 'divisionCommander' || frontType === 'armyCommander'
+          return (item[0] >= 2 ? 1.4 : 0.8) + (behindBig ? 2 : 0)
+        },
+        rng,
+      )
+      place('bomb', coord)
+    }
+  }
+
+  // 剩余棋子按位置权重填充，叠加随机扰动，避免同一阵型每局落点完全相同
   for (const type of pool) {
     const candidates = seatNodes.filter(
       (nodeId) => !layout[nodeId] && nodesById[nodeId].kind === 'normal',
     )
     if (candidates.length === 0) break
-    const nodeId = pickWeighted(candidates, (id) => pieceNodeWeight(type, id), rng)
+    const nodeId = pickWeighted(
+      candidates,
+      (id) => pieceNodeWeight(type, id) * (0.6 + rng() * 0.8),
+      rng,
+    )
     layout[nodeId] = type
   }
 

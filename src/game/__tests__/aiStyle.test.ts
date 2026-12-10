@@ -120,10 +120,12 @@ describe('对手风格建模', () => {
     expect(invade).toBeLessThan(0)
   })
 
-  it('防守型对手：工兵与小棋前出探路加分', () => {
+  it('防守型对手：工兵与小棋不再前出送子，中坚棋子稳步压迫', () => {
     const game = stateWith([
       [homeNodeId(0, 4, 0), 'engineer', 0],
       [homeNodeId(0, 4, 1), 'platoonCommander', 0],
+      [homeNodeId(0, 4, 2), 'brigadeCommander', 0],
+      [homeNodeId(1, 5, 0), 'mine', 1],
     ])
     const style = baseStyle({ aggression: 0.2, defense: 0.8 })
     const engineerForward = styleAdjustment(
@@ -138,8 +140,30 @@ describe('对手风格建模', () => {
       { from: homeNodeId(0, 4, 1), to: centerNodeId(2, 0) },
       style,
     )
-    expect(engineerForward).toBeGreaterThan(0)
-    expect(smallForward).toBeGreaterThan(0)
+    const mediumForward = styleAdjustment(
+      game,
+      0,
+      { from: homeNodeId(0, 4, 2), to: centerNodeId(2, 1) },
+      style,
+    )
+    const engineerReposition = styleAdjustment(
+      game,
+      0,
+      { from: homeNodeId(0, 4, 0), to: homeNodeId(0, 5, 0) },
+      style,
+    )
+    const engineerAttack = styleAdjustment(
+      game,
+      0,
+      { from: homeNodeId(0, 4, 0), to: homeNodeId(1, 5, 0) },
+      style,
+    )
+    expect(engineerForward).toBeLessThan(0)
+    expect(smallForward).toBeLessThan(0)
+    expect(mediumForward).toBeGreaterThan(0)
+    expect(engineerReposition).toBeGreaterThan(0)
+    // 工兵攻击敌方棋子（可能是地雷 / 炸弹）不受探路惩罚，交给战术评估
+    expect(engineerAttack).toBe(0)
   })
 
   it('炸弹倾向高时，司令进入争夺区扣分', () => {

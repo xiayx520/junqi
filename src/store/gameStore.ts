@@ -354,6 +354,12 @@ const soundForOutcome = (record: MoveRecord | null): SoundKind => {
   return 'move'
 }
 
+// 军旗被夺 / 炸毁的一方已经会播放淘汰音，避免重复计数
+const flagOwnerOfRecord = (record: MoveRecord | null): Seat | null =>
+  record && (record.outcome === 'flagCaptured' || record.flagDown || record.capturedType === 'flag')
+    ? record.capturedOwner
+    : null
+
 const MOVE_TICK_MS = 75
 
 // 走子音按实际经过的落点数量逐格播放；吃子/被吃时先走完再播放战斗音
@@ -374,6 +380,12 @@ const playOutcomeSound = (game: GameState, enabled: boolean) => {
       (steps - 1) * MOVE_TICK_MS + 30,
     )
   }
+}
+
+// 无棋可走淘汰时，等走子动画和战斗音结束后再播放淘汰音
+const eliminationSoundDelay = (game: GameState): number => {
+  const steps = Math.max(1, (game.lastMove?.path?.length ?? 2) - 1)
+  return (steps - 1) * MOVE_TICK_MS + 40
 }
 
 const effectForOutcome = (record: MoveRecord | null): BoardEffect['kind'] => {
@@ -687,6 +699,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const newlyEliminated = ([0, 1, 2, 3] as const).filter(
       (seat) => next.eliminated[seat] && !game.eliminated[seat],
     )
+    // 夺旗淘汰已有军旗音；这里只补“无棋可走”导致的淘汰提示音
+    const flagOwner = flagOwnerOfRecord(next.record)
+    const noMoveEliminated = newlyEliminated.filter((seat) => seat !== flagOwner)
+    const eliminationSound = noMoveEliminated.length > 0
     const extraLogs = newlyEliminated.map((seat) => `${seatName(profiles, seat)} 出局`)
     const baseLogs = [...systemLogs, ...extraLogs]
 
@@ -718,7 +734,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         systemLogs: [...baseLogs, `${winnerLabel(next.winner, nextProfiles)}。${note}`],
       })
       playOutcomeSound(next, settings.sound)
-      window.setTimeout(() => playSound(next.winner === 'draw' ? 'lose' : 'win', settings.sound), 360)
+      if (eliminationSound) {
+        window.setTimeout(
+          () => playSound('dead', settings.sound),
+          eliminationSoundDelay(next),
+        )
+      }
+      window.setTimeout(
+        () => playSound(next.winner === 'draw' ? 'lose' : 'win', settings.sound),
+        eliminationSound ? eliminationSoundDelay(next) + 560 : 360,
+      )
     } else {
       set({
         game: next,
@@ -731,6 +756,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         systemLogs: baseLogs,
       })
       playOutcomeSound(next, settings.sound)
+      if (eliminationSound) {
+        window.setTimeout(
+          () => playSound('dead', settings.sound),
+          eliminationSoundDelay(next),
+        )
+      }
     }
 
     if (effectTimer) window.clearTimeout(effectTimer)
@@ -842,7 +873,6 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       ([0, 1, 2, 3] as const)
         .filter((item) => item !== seat && next.eliminated[item] && !game.eliminated[item])
         .map((item) => `${seatName(profiles, item)} 出局`)
-
     // 跳过与超时共用次数，累计达到 5 次判负
     if (count >= 5) {
       const next = eliminateSeat(game, seat)
@@ -887,6 +917,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
 
     const next = advanceTurnFrom(game, seat)
+    const eliminatedOthers = othersEliminatedSince(next)
     const changed =
       next.winner !== null ||
       ([0, 1, 2, 3] as const).some(
@@ -895,7 +926,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const nextTimeline = changed ? [...timeline, cloneGame(next)] : timeline
     const eventLines = [
       `${name} ${reason === 'timeout' ? '超时未行动' : '选择跳过'}（${count}/5）`,
-      ...othersEliminatedSince(next),
+      ...eliminatedOthers,
     ]
     const logs = [...systemLogs, ...eventLines]
     if (next.winner !== null) {
@@ -928,6 +959,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       ),
     })
     get().showToast(reason === 'timeout' ? '思考超时，本回合已跳过' : '已跳过本回合')
+    // 跳过 / 超时后若下一家已无棋可走，同样播放淘汰提示音
+    if (eliminatedOthers.length > 0) playSound('dead', settings.sound)
   },
 
   requestDraw: () => {
@@ -1973,6 +2006,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
     const incoming = snapshot.game
     if (!incoming) return
+    // 只与当前房间的上一帧局面比较，避免首次进入 / 换房时误判出局
+    const previousGame = state.roomId === snapshot.roomId ? state.game : null
 
     let timeline = state.timeline
     if (snapshot.timeline) {
@@ -1984,6 +2019,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
 
     const previousRecordIndex = state.game?.record?.index ?? 0
+    const flagOwner = flagOwnerOfRecord(incoming.record)
+    const newlyEliminated = previousGame
+      ? ([0, 1, 2, 3] as const).filter(
+          (seat) => incoming.eliminated[seat] && !previousGame.eliminated[seat],
+        )
+      : []
+    const noMoveEliminated = newlyEliminated.filter((seat) => seat !== flagOwner)
     let effect = state.effect
     if (incoming.record && incoming.record.index !== previousRecordIndex) {
       effect = {
@@ -2022,7 +2064,21 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       finished &&
       !alreadyEnd &&
       newLogs.some((line) => line.includes('投降') || line.includes('逃跑') || line.includes('判负'))
-    if (defeatEnded) playSound('dead', state.settings.sound)
+    if (defeatEnded) {
+      playSound('dead', state.settings.sound)
+    } else if (
+      noMoveEliminated.length > 0 &&
+      state.roomStatus === 'play' &&
+      state.stage === 'play'
+    ) {
+      // 联机无棋可走淘汰：有走子时等走子 / 战斗音播完，跳过导致时立即播放
+      const recordChanged =
+        Boolean(incoming.record) && (incoming.record?.index ?? 0) !== previousRecordIndex
+      window.setTimeout(
+        () => playSound('dead', state.settings.sound),
+        recordChanged ? eliminationSoundDelay(incoming) : 0,
+      )
+    }
     const modal: ModalKind = finished
       ? alreadyEnd
         ? state.modal === 'draw' || state.modal === 'swap'
