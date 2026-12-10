@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { useJunqi } from '../store/gameStore'
 import { useIsMobile } from '../ui/responsive.ts'
@@ -9,9 +9,13 @@ export function SideActions() {
   const markHint = isMobile ? '长按棋子背面可添加标记' : '右键棋子背面可添加标记'
   const [confirmSurrender, setConfirmSurrender] = useState(false)
 
-  useEffect(() => {
+  // 回合或阶段变化时取消投降确认：渲染期按 key 重置，避免在 effect 中同步 setState
+  const confirmKey = `${state.stage}:${state.game?.turn ?? ''}`
+  const [lastConfirmKey, setLastConfirmKey] = useState(confirmKey)
+  if (lastConfirmKey !== confirmKey) {
+    setLastConfirmKey(confirmKey)
     setConfirmSurrender(false)
-  }, [state.game?.turn, state.stage])
+  }
 
   if (state.settings.mode === 'online') {
     // 旁观者不参与布阵、行棋与新局准备

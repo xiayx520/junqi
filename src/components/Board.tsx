@@ -414,16 +414,20 @@ export function Board() {
     [],
   )
 
-  useEffect(() => {
-    setMarkTarget(null)
-  }, [
+  // 局面切换时关闭标记面板：渲染期按 key 变化重置，避免在 effect 中同步 setState
+  const markResetKey = [
     stage,
     replayIndex,
-    state.handoff,
+    state.handoff === null ? '' : 'handoff',
     displayGame?.moveCount,
     displayGame?.turn,
     displayGame?.winner,
-  ])
+  ].join('|')
+  const [lastMarkResetKey, setLastMarkResetKey] = useState(markResetKey)
+  if (lastMarkResetKey !== markResetKey) {
+    setLastMarkResetKey(markResetKey)
+    setMarkTarget(null)
+  }
 
   const positions = useMemo(() => {
     const result: Record<string, Vec> = {}

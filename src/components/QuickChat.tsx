@@ -5,7 +5,7 @@ import { useJunqi } from '../store/gameStore'
 const QUICK_EMOTES = ['👍', '👏', '😄', '😅', '🤝', '👋']
 
 // 快捷短语内容来自 QQ 游戏四国军棋的常用语列表
-export const QUICK_PHRASES = [
+const QUICK_PHRASES = [
   '大家好，很高兴见到各位！',
   '快点吧，我等到花儿也谢了。',
   '你的牌打得太好了！',
@@ -48,9 +48,12 @@ export function QuickChat() {
     }
   }, [open])
 
-  useEffect(() => {
+  // 隐藏时收起面板：按 visible 变化在渲染期重置，避免在 effect 中同步 setState
+  const [lastVisible, setLastVisible] = useState(visible)
+  if (lastVisible !== visible) {
+    setLastVisible(visible)
     if (!visible) setOpen(false)
-  }, [visible])
+  }
 
   if (!visible) return null
 

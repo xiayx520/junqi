@@ -44,9 +44,12 @@ function NameEditor({ seat, name }: { seat: Seat; name: string }) {
   const updateName = useJunqi((state) => state.updateName)
   const [value, setValue] = useState(name)
 
-  useEffect(() => {
+  // 外部名字变化时同步输入框：渲染期按 name 变化重置，避免在 effect 中同步 setState
+  const [lastName, setLastName] = useState(name)
+  if (lastName !== name) {
+    setLastName(name)
     setValue(name)
-  }, [name])
+  }
 
   return (
     <div className="name-editor">
@@ -1020,10 +1023,13 @@ export function DrawModal() {
   const online = state.settings.mode === 'online'
   const drawDeadline = state.drawDeadline
 
-  useEffect(() => {
+  // 新的求和请求到来时重置投票与倒计时：渲染期按 requester 变化重置，避免在 effect 中同步 setState
+  const [lastRequester, setLastRequester] = useState(requester)
+  if (lastRequester !== requester) {
+    setLastRequester(requester)
     setVotes({ 0: null, 1: null, 2: null, 3: null })
     setSeconds(DRAW_SECONDS)
-  }, [requester])
+  }
 
   useEffect(() => {
     if (requester === null) return

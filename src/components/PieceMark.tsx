@@ -15,20 +15,20 @@ interface RankOption {
   label: string
 }
 
-export const MARK_SYMBOLS: SymbolOption[] = [
+const MARK_SYMBOLS: SymbolOption[] = [
   { id: 'alert', label: '!' },
   { id: 'question', label: '?' },
   { id: 'big', label: '大' },
   { id: 'small', label: '小' },
 ]
 
-export const MARK_BARS: BarOption[] = [
+const MARK_BARS: BarOption[] = [
   { id: 'bar1', count: 1 },
   { id: 'bar2', count: 2 },
   { id: 'bar3', count: 3 },
 ]
 
-export const MARK_RANKS: RankOption[] = [
+const MARK_RANKS: RankOption[] = [
   { id: 'commander', label: '司' },
   { id: 'armyCommander', label: '军' },
   { id: 'divisionCommander', label: '师' },

@@ -33,48 +33,48 @@ export function TurnClock() {
     (online ? drawActive || deadline !== null : modal === 'none')
 
   const [remaining, setRemaining] = useState(TURN_SECONDS)
+  const [now, setNow] = useState(() => Date.now())
 
-  useEffect(() => {
-    if (online) {
-      if (drawActive) {
-        setRemaining(Math.max(0, Math.ceil((drawDeadline - Date.now()) / 1000)))
-      } else {
-        setRemaining(deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : TURN_SECONDS)
-      }
-    } else {
-      setRemaining(TURN_SECONDS)
-    }
-  }, [turn, turnStartedAt, online, deadline, drawActive, drawDeadline])
+  // 新回合开始时本地倒计时归零；渲染期按 key 重置，避免在 effect 中同步 setState
+  const resetKey = `${turn}:${turnStartedAt}`
+  const [lastResetKey, setLastResetKey] = useState(resetKey)
+  if (lastResetKey !== resetKey) {
+    setLastResetKey(resetKey)
+    setRemaining(TURN_SECONDS)
+  }
+
+  // 联机模式直接由服务端截止时间与当前时钟推导剩余秒数
+  const target = online ? (drawActive ? drawDeadline : deadline) : null
+  const seconds = target !== null ? Math.max(0, Math.ceil((target - now) / 1000)) : remaining
 
   useEffect(() => {
     if (!active) return
     const timer = window.setInterval(() => {
       if (online) {
-        const target = drawActive ? drawDeadline : deadline
-        setRemaining(target ? Math.max(0, Math.ceil((target - Date.now()) / 1000)) : 0)
+        setNow(Date.now())
       } else {
         setRemaining((value) => (value > 0 ? value - 1 : 0))
       }
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [active, turn, turnStartedAt, online, deadline, drawActive, drawDeadline])
+  }, [active, online])
 
   useEffect(() => {
-    if (!active || online || remaining > 0) return
+    if (!active || online || seconds > 0) return
     useJunqi.getState().passTurn('timeout')
-  }, [active, online, remaining])
+  }, [active, online, seconds])
 
   // 思考时间最后 10 秒每秒播放一次倒计时提示；求和确认倒计时不播放
   useEffect(() => {
-    if (!active || drawActive || remaining > 10 || remaining <= 0) return
+    if (!active || drawActive || seconds > 10 || seconds <= 0) return
     playSound('timer', soundOn)
-  }, [active, drawActive, remaining, soundOn])
+  }, [active, drawActive, seconds, soundOn])
 
   if (!active) return null
 
   return (
     <span
-      className={`mode-chip turn-clock${remaining <= (drawActive ? 5 : 10) ? ' urgent' : ''}`}
+      className={`mode-chip turn-clock${seconds <= (drawActive ? 5 : 10) ? ' urgent' : ''}`}
       title={
         drawActive
           ? `求和确认 ${DRAW_SECONDS} 秒，不影响本回合剩余思考时间`
@@ -82,8 +82,8 @@ export function TurnClock() {
       }
     >
       {drawActive
-        ? `求和确认 ${remaining}s`
-        : `思考 ${remaining}s · 跳过/超时 ${count}/5`}
+        ? `求和确认 ${seconds}s`
+        : `思考 ${seconds}s · 跳过/超时 ${count}/5`}
     </span>
   )
 }
