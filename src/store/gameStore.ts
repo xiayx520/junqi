@@ -673,7 +673,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   performMove: (to) => {
     const state = get()
-    const { game, selected, replayIndex, settings, profiles, timeline, systemLogs } = state
+    const { game, selected, replayIndex, settings, profiles, timeline, systemLogs, replayEvents } =
+      state
     if (!game || !selected || replayIndex !== null) return
     if (!state.legalTargets.includes(to)) return
 
@@ -705,6 +706,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const eliminationSound = noMoveEliminated.length > 0
     const extraLogs = newlyEliminated.map((seat) => `${seatName(profiles, seat)} 出局`)
     const baseLogs = [...systemLogs, ...extraLogs]
+    // 出局信息同时归档到当前复盘步，复盘战报才能按步显示
+    const nextReplayEvents = newlyEliminated.length
+      ? appendReplayEvents(replayEvents, nextTimeline.length - 1, extraLogs)
+      : replayEvents
 
     if (next.winner !== null) {
       const { scores, note } = computeScores(next.winner, next.moveCount)
@@ -732,6 +737,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         lastScores: scores,
         lastScoreNote: note,
         systemLogs: [...baseLogs, `${winnerLabel(next.winner, nextProfiles)}。${note}`],
+        replayEvents: nextReplayEvents,
       })
       playOutcomeSound(next, settings.sound)
       if (eliminationSound) {
@@ -754,6 +760,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         handoff: playHandoffFor(settings, next.turn),
         turnStartedAt: Date.now(),
         systemLogs: baseLogs,
+        replayEvents: nextReplayEvents,
       })
       playOutcomeSound(next, settings.sound)
       if (eliminationSound) {
@@ -1215,11 +1222,28 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       // 不能重复播放上一次行动的声音。后退则播放轻提示音。
       if (forward) {
         const snapshot = timeline[clamped]
+        const previousSnapshot = replayIndex !== null ? timeline[replayIndex] : null
         const previousRecordIndex =
           replayIndex !== null ? (timeline[replayIndex]?.record?.index ?? 0) : 0
         const nextRecordIndex = snapshot?.record?.index ?? 0
-        if (snapshot && nextRecordIndex > 0 && nextRecordIndex !== previousRecordIndex) {
+        const recordChanged =
+          Boolean(snapshot) && nextRecordIndex > 0 && nextRecordIndex !== previousRecordIndex
+        if (recordChanged && snapshot) {
           playOutcomeSound(snapshot, settings.sound)
+        }
+        // 复盘同样要补“无棋可走”淘汰音：夺旗淘汰已有军旗音，不重复播放
+        const flagOwner = flagOwnerOfRecord(snapshot?.record ?? null)
+        const newlyEliminated =
+          snapshot && previousSnapshot
+            ? ([0, 1, 2, 3] as const).filter(
+                (seat) => snapshot.eliminated[seat] && !previousSnapshot.eliminated[seat],
+              )
+            : []
+        if (newlyEliminated.some((seat) => seat !== flagOwner) && snapshot) {
+          window.setTimeout(
+            () => playSound('dead', settings.sound),
+            recordChanged ? eliminationSoundDelay(snapshot) : 0,
+          )
         }
       } else {
         playSound('select', settings.sound)
