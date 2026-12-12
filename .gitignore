@@ -17,6 +17,7 @@ server/data/
 
 # Trae HTML share packages
 .trae-html-share-packages
+.trae
 
 # Editor directories and files
 .vscode/*
