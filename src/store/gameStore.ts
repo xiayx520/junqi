@@ -925,12 +925,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
     const next = advanceTurnFrom(game, seat)
     const eliminatedOthers = othersEliminatedSince(next)
-    const changed =
-      next.winner !== null ||
-      ([0, 1, 2, 3] as const).some(
-        (item) => next.eliminated[item] && !game.eliminated[item],
-      )
-    const nextTimeline = changed ? [...timeline, cloneGame(next)] : timeline
+    // 跳过/超时同样是一次操作，必须追加独立步骤，
+    // 与联机服务端按操作生成的回放时间线保持一致，避免多次跳过挤在同一步
+    const nextTimeline = [...timeline, cloneGame(next)]
     const eventLines = [
       `${name} ${reason === 'timeout' ? '超时未行动' : '选择跳过'}（${count}/5）`,
       ...eliminatedOthers,

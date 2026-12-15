@@ -369,8 +369,17 @@ function BoardLines({
 export function Board() {
   const state = useJunqi()
   const { stage, layouts, game, timeline, replayIndex, perspective, settings } = state
-  // 实时对局始终播放；复盘只有向前步进时播放，后退直接定位到目标局面
-  const animateMoveStep = replayIndex === null || state.replayForward
+  // 实时对局始终播放；复盘只有向前进入新的走子步骤时才播放动画。
+  // 跳过 / 超时等步骤沿用上一步 record，回退后再前进不能重播上一次走子；后退直接定位
+  const replayStepRecord =
+    replayIndex !== null ? (timeline[replayIndex]?.record?.index ?? 0) : 0
+  const replayPrevRecord =
+    replayIndex !== null && replayIndex > 0
+      ? (timeline[replayIndex - 1]?.record?.index ?? 0)
+      : 0
+  const animateMoveStep =
+    replayIndex === null ||
+    (state.replayForward && replayStepRecord !== replayPrevRecord)
   // 复盘回退时棋子直接定位，避免棋子滑动期间目标方格提前消失
   const replayBackward = replayIndex !== null && !state.replayForward
   const displayGame = replayIndex !== null ? timeline[replayIndex] : game
