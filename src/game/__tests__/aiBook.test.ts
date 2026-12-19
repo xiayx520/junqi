@@ -63,6 +63,11 @@ describe('规则型开局库', () => {
       ]),
     )
     expect(OPENING_RULES.every((rule) => rule.description.length > 0)).toBe(true)
+    expect(
+      OPENING_RULES.every(
+        (rule) => rule.phase === 'opening' && rule.weight > 0 && rule.category.length > 0,
+      ),
+    ).toBe(true)
   })
 
   it('炸弹移动到己方大子身后获得协防加分', () => {

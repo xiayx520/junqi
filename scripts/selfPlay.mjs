@@ -1,10 +1,9 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createServer } from 'vite'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const TUNING_KEYS = ['openingWeight', 'endgameKnowledgeWeight', 'tacticalWeight', 'styleWeight']
 const BLOCK_PATTERN = /(export const DEFAULT_AI_TUNING: AiTuning = \{)([\s\S]*?)(\n\})/
 
 const formatTuningValue = (value) => {
@@ -14,16 +13,16 @@ const formatTuningValue = (value) => {
   return String(Number(value.toFixed(4)))
 }
 
-// 把最优权重写回 aiTuning.ts 的默认配置块，保留其余注释与格式
+// 把最优权重与搜索参数写回 aiTuning.ts 的默认配置块，保留其余注释与格式
 export const applyTuningSource = (source, tuning) => {
   const match = BLOCK_PATTERN.exec(source)
   if (!match) throw new Error('未找到 DEFAULT_AI_TUNING 配置块')
   let block = match[2]
-  for (const key of TUNING_KEYS) {
-    if (!(key in tuning)) continue
+  for (const [key, value] of Object.entries(tuning)) {
+    if (typeof value !== 'number') continue
     const keyPattern = new RegExp(`(${key}:\\s*)(-?\\d+(?:\\.\\d+)?)`)
     if (!keyPattern.test(block)) throw new Error(`未找到默认权重字段：${key}`)
-    block = block.replace(keyPattern, `$1${formatTuningValue(tuning[key])}`)
+    block = block.replace(keyPattern, `$1${formatTuningValue(value)}`)
   }
   const next = source.replace(BLOCK_PATTERN, (_, start, _body, end) => `${start}${block}${end}`)
   return { source: next, changed: next !== source }
@@ -46,17 +45,20 @@ const numberArg = (args, key, fallback) => {
   return Number.isFinite(value) ? value : fallback
 }
 
-export const applyBestTuningToFile = async (filePath, tuning) => {
+const booleanArg = (args, key) => args.has(key) && args.get(key) !== 'false'
+
+export const applyBestTuningToFile = async (filePath, tuning, options = {}) => {
   const source = await readFile(filePath, 'utf8')
   const next = applyTuningSource(source, tuning)
-  if (next.changed) await writeFile(filePath, next.source, 'utf8')
+  if (next.changed && !options.dryRun) await writeFile(filePath, next.source, 'utf8')
   return next.changed
 }
 
 const main = async () => {
   const args = parseArgs()
-  const applyValue = (args.get('apply') ?? '').toLowerCase()
-  const apply = args.has('apply') && !['false', '0', 'no', 'off'].includes(applyValue)
+  const apply = booleanArg(args, 'apply')
+  const dryRun = booleanArg(args, 'dry-run')
+  const force = booleanArg(args, 'force')
   const server = await createServer({
     root,
     logLevel: 'error',
@@ -72,26 +74,42 @@ const main = async () => {
       visibility: args.get('visibility') ?? 'dark',
       timeBudgetMs: numberArg(args, 'budget', 1600),
       maxMoves: numberArg(args, 'maxMoves', 240),
+      fixedIterations: args.has('fixedIterations')
+        ? numberArg(args, 'fixedIterations', 4000)
+        : undefined,
+      confidenceZ: numberArg(args, 'confidenceZ', 1.96),
     })
     if (apply) {
       const relativeFile = 'src/game/aiTuning.ts'
       const decision = mod.decideAutoApply(result)
-      if (!decision.apply) {
+      const target = force ? result.best : result.recommended ?? result.best
+      const canApply = force || decision.apply || target.id === 'baseline'
+      if (!canApply) {
         result.applied = {
           file: relativeFile,
-          tuning: decision.tuning,
-          changed: false,
-          reason: decision.reason,
+          skipped: true,
+          reason: decision.reason + '，可增加 --force 写回最佳候选',
+          candidate: target.id,
         }
       } else {
-        const changed = await applyBestTuningToFile(resolve(root, relativeFile), decision.tuning)
+        const changed = await applyBestTuningToFile(resolve(root, relativeFile), target.tuning, {
+          dryRun,
+        })
         result.applied = {
           file: relativeFile,
-          tuning: decision.tuning,
+          candidate: target.id,
+          tuning: target.tuning,
           changed,
-          reason: changed ? decision.reason : `${decision.reason}（与当前配置一致，无需修改）`,
+          dryRun,
         }
       }
+    }
+    const reportPath = args.get('report')
+    if (reportPath && reportPath !== 'true') {
+      const targetPath = resolve(root, reportPath)
+      await mkdir(dirname(targetPath), { recursive: true })
+      await writeFile(targetPath, JSON.stringify(result, null, 2), 'utf8')
+      result.report = reportPath
     }
     console.log(JSON.stringify(result, null, 2))
   } finally {

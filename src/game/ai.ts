@@ -10,7 +10,7 @@ import { openingBonus } from './aiBook.ts'
 import { tacticalBonus } from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { analyzeOpponentStyles, styleAdjustment, type StyleModel } from './aiStyle.ts'
-import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
+import { endgameEval, isEndgame } from './aiEndgame.ts'
 import { endgameKnowledgeBonus } from './aiEndgameBook.ts'
 import { resolveTuning, type AiTuning } from './aiTuning.ts'
 import type {
@@ -249,10 +249,10 @@ const heuristicScores = (
     }
     score += coordinationAdjust(move, samples[0] ?? game.board, coordination)
     // 规则型开局库只对非吃子着法提供小幅偏好，不覆盖战术评估
-    score += openingBonus(game, seat, move) * tuning.openingWeight
+    score += openingBonus(game, seat, move, tuning)
     // 残局知识库：拆雷、抢旗、护旗与机动偏好
     if (endgame) {
-      score += endgameKnowledgeBonus(game, seat, move, belief) * tuning.endgameKnowledgeWeight
+      score += endgameKnowledgeBonus(game, seat, move, belief, tuning)
     }
     // 工兵排雷、炸弹换大棋的战术偏好
     score += tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight
@@ -340,7 +340,7 @@ const chooseShallow = (
     tuning,
   )
   refineThreatScores(game, seat, moves, base, samples)
-  const topLimit = endgame ? ENDGAME.shallowTopMoves : SHALLOW_TOP_MOVES
+  const topLimit = endgame ? tuning.endgameShallowTopMoves : SHALLOW_TOP_MOVES
   const ranked = moves
     .map((move, index) => ({ move, index, score: base[index] }))
     .sort((a, b) => b.score - a.score)
@@ -367,7 +367,7 @@ const chooseShallow = (
         const replies = getAllLegalMoves(replyState, enemy)
           .map((reply) => ({ reply, threat: quickMoveScore(after.board, reply, rng) }))
           .sort((a, b) => b.threat - a.threat)
-          .slice(0, endgame ? ENDGAME.shallowReplies : SHALLOW_REPLIES)
+          .slice(0, endgame ? tuning.endgameShallowReplies : SHALLOW_REPLIES)
         for (const { reply } of replies) {
           const simulation = simulateMove(after.board, reply)
           value = Math.min(
@@ -431,12 +431,12 @@ export const chooseAiMove = (
   })
   const style = analyzeOpponentStyles(game, seat, belief.evidence)
   // 极小残局使用确定化 alpha-beta 精确搜索；启发式难度也启用，但限制预算保持响应
-  if (shouldUseEndgameSearch(game)) {
+  if (shouldUseEndgameSearch(game, tuning.endgameSearchMaxPieces)) {
     const budget =
       difficulty === 'heuristic'
         ? Math.min(options.timeBudgetMs ?? 800, 400)
         : (options.timeBudgetMs ?? 800)
-    const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget, sampler)
+    const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget, sampler, tuning)
     if (endgameMove) return endgameMove
   }
   if (difficulty === 'mcts') {
@@ -446,7 +446,7 @@ export const chooseAiMove = (
       belief,
       rng,
       options.timeBudgetMs ?? 800,
-      4000,
+      tuning.mctsMaxIterations,
       sampler,
       style,
       tuning,
@@ -456,10 +456,10 @@ export const chooseAiMove = (
   const sampleCount =
     difficulty === 'search'
       ? endgame
-        ? ENDGAME.shallowSamples
+        ? tuning.endgameShallowSamples
         : SHALLOW_SAMPLE_COUNT
       : endgame
-        ? ENDGAME.heuristicSamples
+        ? tuning.endgameHeuristicSamples
         : SAMPLE_COUNT
   const samples: Board[] = []
   for (let i = 0; i < sampleCount; i += 1) {

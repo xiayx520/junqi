@@ -101,6 +101,10 @@ export type FormationId =
   | 'steelFortress'
   | 'leftHook'
   | 'rightHook'
+  | 'ironWedge'
+  | 'twinBastion'
+  | 'staggeredLine'
+  | 'ambush'
 
 export const FORMATION_IDS: FormationId[] = [
   'doubleWing',
@@ -111,7 +115,35 @@ export const FORMATION_IDS: FormationId[] = [
   'steelFortress',
   'leftHook',
   'rightHook',
+  'ironWedge',
+  'twinBastion',
+  'staggeredLine',
+  'ambush',
 ]
+
+export type FormationTrait =
+  | 'balanced'
+  | 'offense'
+  | 'defense'
+  | 'flank'
+  | 'center'
+  | 'bombHeavy'
+  | 'deepGuard'
+
+export const FORMATION_TRAITS: Record<FormationId, FormationTrait[]> = {
+  doubleWing: ['balanced', 'flank'],
+  mixedWing: ['balanced', 'flank', 'offense'],
+  ironGuard: ['defense', 'center'],
+  flankRush: ['offense', 'flank'],
+  centerSpear: ['offense', 'center'],
+  steelFortress: ['defense', 'deepGuard', 'bombHeavy'],
+  leftHook: ['offense', 'flank'],
+  rightHook: ['offense', 'flank'],
+  ironWedge: ['offense', 'center', 'balanced'],
+  twinBastion: ['defense', 'bombHeavy', 'deepGuard'],
+  staggeredLine: ['balanced', 'center'],
+  ambush: ['defense', 'flank', 'deepGuard'],
+}
 
 interface FormationSpec {
   id: FormationId
@@ -125,6 +157,10 @@ interface FormationSpec {
   sideBias?: number
   // 第二颗炸弹继续贴近另一名师长的概率
   secondBombPair: number
+  // 0..1：越高其余两颗地雷越偏向边路
+  mineEdgeBias?: number
+  // 0..1：越高司令 / 军长 / 师长之间越倾向于拉开距离
+  spreadBigs?: number
 }
 
 // 八套阵型倾向：只固定关键结构（军旗、角雷、师长后炸弹），
@@ -252,29 +288,103 @@ const FORMATIONS: Record<FormationId, FormationSpec> = {
     sideBias: 0.8,
     secondBombPair: 0.55,
   },
+  ironWedge: {
+    id: 'ironWedge',
+    anchorRows: [
+      [4, 1.2],
+      [5, 1.1],
+      [3, 0.6],
+    ],
+    bigRows: [
+      [4, 1.3],
+      [5, 1.1],
+      [3, 0.7],
+    ],
+    flankBias: 0.25,
+    secondBombPair: 0.6,
+    mineEdgeBias: 0.5,
+    spreadBigs: 0.7,
+  },
+  twinBastion: {
+    id: 'twinBastion',
+    anchorRows: [
+      [3, 1.25],
+      [4, 1.1],
+      [5, 0.3],
+    ],
+    bigRows: [
+      [3, 1.25],
+      [4, 1.15],
+      [5, 0.35],
+    ],
+    flankBias: 0.45,
+    secondBombPair: 0.8,
+    mineEdgeBias: 0.8,
+    spreadBigs: 0.8,
+  },
+  staggeredLine: {
+    id: 'staggeredLine',
+    anchorRows: [
+      [3, 0.8],
+      [4, 1.2],
+      [5, 0.9],
+    ],
+    bigRows: [
+      [3, 0.85],
+      [4, 1.25],
+      [5, 0.85],
+    ],
+    flankBias: 0.35,
+    secondBombPair: 0.5,
+    mineEdgeBias: 0.4,
+    spreadBigs: 0.6,
+  },
+  ambush: {
+    id: 'ambush',
+    anchorRows: [
+      [3, 1.2],
+      [4, 1],
+      [5, 0.4],
+    ],
+    bigRows: [
+      [3, 1.2],
+      [4, 1.1],
+      [5, 0.5],
+    ],
+    flankBias: 0.55,
+    secondBombPair: 0.7,
+    mineEdgeBias: 0.9,
+    spreadBigs: 0.5,
+  },
 }
 
 const FORMATION_WEIGHTS: Array<[FormationId, number]> = [
-  ['doubleWing', 0.2],
-  ['mixedWing', 0.15],
-  ['ironGuard', 0.15],
-  ['flankRush', 0.12],
-  ['centerSpear', 0.12],
-  ['steelFortress', 0.1],
-  ['leftHook', 0.08],
-  ['rightHook', 0.08],
+  ['doubleWing', 0.16],
+  ['mixedWing', 0.12],
+  ['ironGuard', 0.11],
+  ['flankRush', 0.1],
+  ['centerSpear', 0.1],
+  ['steelFortress', 0.09],
+  ['leftHook', 0.07],
+  ['rightHook', 0.07],
+  ['ironWedge', 0.06],
+  ['twinBastion', 0.06],
+  ['staggeredLine', 0.03],
+  ['ambush', 0.03],
 ]
 
 const chooseFormationId = (rng: Rng): FormationId =>
   pickWeighted(FORMATION_WEIGHTS, ([, weight]) => weight, rng)[0]
 
-// 随机变体：在保留阵型倾向的基础上扰动行权重、侧翼偏向与炸弹配合概率
+// 随机变体：在保留阵型倾向的基础上扰动行权重、侧翼偏向、炸弹配合与落点分布
 interface FormationVariant {
   anchorRows: Array<[number, number]>
   bigRows: Array<[number, number]>
   flankBias: number
   sideBias: number
   secondBombPair: number
+  mineEdgeBias: number
+  spreadBigs: number
 }
 
 const clamp = (value: number, min: number, max: number): number =>
@@ -292,6 +402,8 @@ const randomizeFormation = (spec: FormationSpec, rng: Rng): FormationVariant => 
     flankBias: clamp(spec.flankBias + (rng() - 0.5) * 0.25, 0, 1),
     sideBias: clamp((spec.sideBias ?? 0) + (rng() - 0.5) * 0.25, -1, 1),
     secondBombPair: clamp(spec.secondBombPair + (rng() - 0.5) * 0.2, 0, 1),
+    mineEdgeBias: clamp((spec.mineEdgeBias ?? 0.5) + (rng() - 0.5) * 0.3, 0, 1),
+    spreadBigs: clamp((spec.spreadBigs ?? 0.5) + (rng() - 0.5) * 0.3, 0, 1),
   }
 }
 
@@ -338,12 +450,22 @@ export const createAiLayout = (
     removePiece(pool, 'platoonCommander')
   }
 
-  // 地雷集中在倒数第二排：随机一个角落固定，另外两颗在剩余列随机
+  // 地雷集中在倒数第二排：随机一个角落固定，另外两颗在剩余列按边路 / 中路偏好抽取
   const cornerColumn = rng() < 0.5 ? 0 : 4
-  const remainingMineColumns = shuffle(
-    [0, 1, 2, 3, 4].filter((column) => column !== cornerColumn),
-    rng,
-  ).slice(0, 2)
+  const mineColumnPool = [0, 1, 2, 3, 4].filter((column) => column !== cornerColumn)
+  const remainingMineColumns: number[] = []
+  while (remainingMineColumns.length < 2 && mineColumnPool.length > 0) {
+    const column = pickWeighted(
+      mineColumnPool,
+      (item) =>
+        item === 0 || item === 4
+          ? 1 + spec.mineEdgeBias * 1.8
+          : 1 + (1 - spec.mineEdgeBias) * 0.8,
+      rng,
+    )
+    remainingMineColumns.push(column)
+    mineColumnPool.splice(mineColumnPool.indexOf(column), 1)
+  }
   for (const column of [cornerColumn, ...remainingMineColumns]) {
     layout[homeNodeId(seat, 1, column)] = 'mine'
   }
@@ -409,10 +531,12 @@ export const createAiLayout = (
       anchorCandidates.push({ division, bomb, weight })
     }
   }
+  const placedBigs: Coord[] = []
   if (anchorCandidates.length > 0) {
     const anchor = pickWeighted(anchorCandidates, (item) => item.weight, rng)
     if (place('divisionCommander', anchor.division)) {
       removePiece(pool, 'divisionCommander')
+      placedBigs.push(anchor.division)
     }
     place('bomb', anchor.bomb)
   }
@@ -428,8 +552,21 @@ export const createAiLayout = (
     }
     return result
   }
-  const bigWeight = (coord: Coord, rows: Array<[number, number]>): number =>
-    rowWeight(rows, coord[0]) * columnWeight(coord[1], spec.flankBias, spec.sideBias)
+  const bigWeight = (coord: Coord, rows: Array<[number, number]>): number => {
+    let weight =
+      rowWeight(rows, coord[0]) * columnWeight(coord[1], spec.flankBias, spec.sideBias)
+    if (placedBigs.length > 0) {
+      const distance = Math.min(
+        ...placedBigs.map(
+          (item) => Math.abs(item[0] - coord[0]) + Math.abs(item[1] - coord[1]),
+        ),
+      )
+      if (distance <= 2) {
+        weight *= 1 - spec.spreadBigs * 0.45 * (1 - (distance - 1) / 2)
+      }
+    }
+    return Math.max(0.05, weight)
+  }
 
   // 司令 / 军长尽量往前三排（第三至第五排）靠，避免每局都缩在后场
   const leaderRows = spec.bigRows.filter(([row]) => row >= 3 && row <= 5)
@@ -440,12 +577,18 @@ export const createAiLayout = (
       (item) => bigWeight(item, leaderRows),
       rng,
     )
-    if (place('commander', coord)) removePiece(pool, 'commander')
+    if (place('commander', coord)) {
+      removePiece(pool, 'commander')
+      placedBigs.push(coord)
+    }
   }
   const armyCandidates = bigCandidates(leaderRows, true)
   if (armyCandidates.length > 0) {
     const coord = pickWeighted(armyCandidates, (item) => bigWeight(item, leaderRows), rng)
-    if (place('armyCommander', coord)) removePiece(pool, 'armyCommander')
+    if (place('armyCommander', coord)) {
+      removePiece(pool, 'armyCommander')
+      placedBigs.push(coord)
+    }
   }
 
   // 第二名师长：同样只在前三排随机落点
@@ -460,6 +603,7 @@ export const createAiLayout = (
     if (place('divisionCommander', coord)) {
       secondDivision = coord
       removePiece(pool, 'divisionCommander')
+      placedBigs.push(coord)
     }
   }
 

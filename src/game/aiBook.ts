@@ -1,5 +1,6 @@
 import { homeNodeId, nodesById, railNodeIds, roadAdjacency } from './board.ts'
 import { isEndgame } from './aiEndgame.ts'
+import { resolveTuning, type AiTuning, type KnowledgeCategory, type KnowledgeRuleMeta } from './aiTuning.ts'
 import type { BoardNode, GameState, Move, Piece, Seat } from './types.ts'
 
 // 开局库作用范围：总步数前 24 步（约每家 6 步）
@@ -25,35 +26,64 @@ export interface OpeningContext {
   moveDelta: number
 }
 
-export interface OpeningRule {
-  id: string
-  description: string
+export interface OpeningRule extends KnowledgeRuleMeta {
+  phase: 'opening'
   bonus: (context: OpeningContext) => number
 }
 
 const BIG_PIECES = new Set(['commander', 'armyCommander', 'divisionCommander'])
 const SMALL_PIECES = new Set(['companyCommander', 'platoonCommander', 'battalionCommander'])
 
+// 每个规则分组在开局阶段的单侧贡献上限，避免同类规则叠加过度
+const OPENING_CATEGORY_CAPS: Record<KnowledgeCategory, number> = {
+  attack: 3,
+  defense: 2,
+  mobility: 3,
+  coordination: 2,
+  tempo: 2,
+  conversion: 2,
+}
+
 // 规则型开局知识库：每条规则只读取公开棋盘信息，返回有限偏好分
 export const OPENING_RULES: OpeningRule[] = [
   {
     id: 'flagGuard',
     description: '开局阶段不轻易把守卫棋子调离己方军旗邻位',
+    category: 'defense',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ guardsFlag, staysNearFlag }) => (guardsFlag && !staysNearFlag ? -1.2 : 0),
+  },
+  {
+    id: 'flagNeighborReinforce',
+    description: '开局阶段把棋子调到己方军旗邻位补防',
+    category: 'defense',
+    phase: 'opening',
+    weight: 1,
+    bonus: ({ staysNearFlag, guardsFlag }) => (staysNearFlag && !guardsFlag ? 0.45 : 0),
   },
   {
     id: 'campControl',
     description: '行营是开局阶段的优质落点',
+    category: 'mobility',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ to }) => (to.kind === 'camp' ? 1.8 : 0),
   },
   {
     id: 'centerControl',
     description: '中央节点便于向四家机动，开局小幅鼓励占位',
+    category: 'mobility',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ to }) => (to.kind === 'center' ? 0.8 : 0),
   },
   {
     id: 'railMobility',
     description: '铁路机动力：工兵收益最大，司令次之',
+    category: 'mobility',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ to, attacker }) => {
       if (!railNodeIds.has(to.id)) return 0
       if (attacker.type === 'engineer') return 2.2
@@ -64,6 +94,9 @@ export const OPENING_RULES: OpeningRule[] = [
   {
     id: 'engineerDeploy',
     description: '后备工兵开局尽快接上铁路网',
+    category: 'mobility',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ attacker, fromHome, from, move }) =>
       attacker.type === 'engineer' && fromHome && from.r <= 1 && railNodeIds.has(move.to)
         ? 1.2
@@ -72,6 +105,9 @@ export const OPENING_RULES: OpeningRule[] = [
   {
     id: 'advanceFront',
     description: '鼓励己方阵地内向前场发展，避免开局回撤',
+    category: 'tempo',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ fromHome, toHome, moveDelta, from, to }) => {
       if (!fromHome || !toHome) return 0
       let value = moveDelta * 0.6
@@ -82,6 +118,9 @@ export const OPENING_RULES: OpeningRule[] = [
   {
     id: 'commanderMobility',
     description: '司令开局优先占行营 / 中央保持机动',
+    category: 'attack',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ attacker, to }) => {
       if (attacker.type !== 'commander') return 0
       if (to.kind === 'camp') return 0.6
@@ -92,17 +131,26 @@ export const OPENING_RULES: OpeningRule[] = [
   {
     id: 'bombConceal',
     description: '炸弹开局不宜过早暴露',
+    category: 'defense',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ early, attacker, fromHome, from }) =>
       early && attacker.type === 'bomb' && fromHome && from.r <= 2 ? -0.8 : 0,
   },
   {
     id: 'repeatMove',
     description: '避免同一枚棋子连续来回移动',
+    category: 'tempo',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ game, attacker }) => (game.record?.pieceId === attacker.id ? -0.6 : 0),
   },
   {
     id: 'bigPieceRhythm',
     description: '开局鼓励大子向前压迫，避免从一线直接后撤',
+    category: 'attack',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ attacker, fromHome, toHome, from, moveDelta }) => {
       if (!BIG_PIECES.has(attacker.type)) return 0
       if (fromHome && toHome && moveDelta > 0) return 0.6
@@ -113,6 +161,9 @@ export const OPENING_RULES: OpeningRule[] = [
   {
     id: 'engineerRailChain',
     description: '工兵沿铁路连续机动或进入行营待机',
+    category: 'mobility',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ attacker, from, to }) => {
       if (attacker.type !== 'engineer') return 0
       let value = 0
@@ -122,8 +173,20 @@ export const OPENING_RULES: OpeningRule[] = [
     },
   },
   {
+    id: 'engineerCenter',
+    description: '工兵开局进入中央节点便于快速转场排雷',
+    category: 'mobility',
+    phase: 'opening',
+    weight: 1,
+    bonus: ({ attacker, to }) =>
+      attacker.type === 'engineer' && to.kind === 'center' ? 0.5 : 0,
+  },
+  {
     id: 'smallPieceScreen',
     description: '小棋开局占行营或向前场展开，承担探路与掩护',
+    category: 'coordination',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ attacker, toHome, moveDelta, to }) => {
       if (!SMALL_PIECES.has(attacker.type)) return 0
       let value = 0
@@ -135,6 +198,9 @@ export const OPENING_RULES: OpeningRule[] = [
   {
     id: 'bombSupport',
     description: '炸弹开局移动到己方大子身后形成配合',
+    category: 'coordination',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ game, seat, attacker, to, fromHome }) => {
       if (attacker.type !== 'bomb' || !fromHome || to.r > 4) return 0
       const frontNodeId = homeNodeId(seat, to.r + 1, to.c)
@@ -146,7 +212,24 @@ export const OPENING_RULES: OpeningRule[] = [
   {
     id: 'crossingTempo',
     description: '开局中段鼓励向对手半场施压，积累进攻节奏',
+    category: 'attack',
+    phase: 'opening',
+    weight: 1,
     bonus: ({ mid, to, seat }) => (mid && to.seat !== null && to.seat !== seat ? 0.5 : 0),
+  },
+  {
+    id: 'midBigPush',
+    description: '开局中段大子越过中央向对手半场推进',
+    category: 'attack',
+    phase: 'opening',
+    weight: 1,
+    bonus: ({ mid, attacker, to, seat }) =>
+      mid &&
+      BIG_PIECES.has(attacker.type) &&
+      to.seat !== null &&
+      to.seat !== seat
+        ? 0.5
+        : 0,
   },
 ]
 
@@ -182,9 +265,15 @@ export const buildOpeningContext = (
 
 /**
  * 规则型开局库：根据棋子类型、行营 / 中央 / 铁路、前后场移动和军旗保护，
- * 给非吃子着法增加一个较小的开局偏好分。加分不会覆盖战术搜索。
+ * 给非吃子着法增加一个较小的开局偏好分。同类规则先按分组封顶，再加总并截断，
+ * 避免规则叠加或权重调参导致偏好压过战术评估。
  */
-export const openingBonus = (game: GameState, seat: Seat, move: Move): number => {
+export const openingBonus = (
+  game: GameState,
+  seat: Seat,
+  move: Move,
+  tuningOverrides?: Partial<AiTuning>,
+): number => {
   if (game.moveCount >= OPENING_PLIES) return 0
   // 残局不参与开局偏好
   if (isEndgame(game)) return 0
@@ -192,7 +281,18 @@ export const openingBonus = (game: GameState, seat: Seat, move: Move): number =>
   if (game.board[move.to]) return 0
   const context = buildOpeningContext(game, seat, move)
   if (!context) return 0
+
+  const tuning = resolveTuning(tuningOverrides)
+  const totals = new Map<KnowledgeCategory, number>()
+  for (const rule of OPENING_RULES) {
+    const value = rule.bonus(context) * rule.weight
+    if (value === 0) continue
+    totals.set(rule.category, (totals.get(rule.category) ?? 0) + value)
+  }
   let bonus = 0
-  for (const rule of OPENING_RULES) bonus += rule.bonus(context)
-  return Math.max(-3, Math.min(4, bonus))
+  for (const [category, value] of totals) {
+    const cap = OPENING_CATEGORY_CAPS[category]
+    bonus += Math.max(-cap, Math.min(cap, value))
+  }
+  return Math.max(-3, Math.min(4, bonus * tuning.openingWeight))
 }

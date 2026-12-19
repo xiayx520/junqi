@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createAiGameLayouts, createAiLayout, replaceAiSeats, FORMATION_IDS } from '../aiLayout'
+import { createAiGameLayouts, createAiLayout, replaceAiSeats, FORMATION_IDS, FORMATION_TRAITS } from '../aiLayout'
 import { homeNodeId, hqNodeIds, nodesById } from '../board'
 import { createRandomLayouts, mulberry32, validateLayout } from '../setup'
 import type { Seat } from '../types'
@@ -72,9 +72,9 @@ describe('规则化 AI 布阵', () => {
     }
   })
 
-  it('八套阵型倾向均合法，地雷 / 师长炸弹配合 / 工兵落点符合规则', () => {
-    expect(FORMATION_IDS).toHaveLength(8)
-    expect(new Set(FORMATION_IDS).size).toBe(8)
+  it('十二套阵型倾向均合法，地雷 / 师长炸弹配合 / 工兵落点符合规则', () => {
+    expect(FORMATION_IDS).toHaveLength(12)
+    expect(new Set(FORMATION_IDS).size).toBe(12)
     for (const formation of FORMATION_IDS) {
       for (const seat of [0, 1, 2, 3] as Seat[]) {
         for (let seed = 0; seed < 6; seed += 1) {
@@ -178,6 +178,16 @@ describe('规则化 AI 布阵', () => {
       expect(bombs.size).toBeGreaterThan(1)
       expect(engineers.size).toBeGreaterThan(1)
     }
+  })
+
+  it('每套阵型都有特征标签，新阵型纳入阵型库', () => {
+    expect(Object.keys(FORMATION_TRAITS).sort()).toEqual([...FORMATION_IDS].sort())
+    for (const id of FORMATION_IDS) {
+      expect(FORMATION_TRAITS[id].length).toBeGreaterThan(0)
+    }
+    expect(FORMATION_IDS).toEqual(
+      expect.arrayContaining(['ironWedge', 'twinBastion', 'staggeredLine', 'ambush']),
+    )
   })
 
   it('左右钩击阵型分别偏向对应侧翼', () => {

@@ -37,8 +37,16 @@ describe('残局知识库', () => {
         'flagApproach',
         'flagDefense',
         'flagGuardHold',
+        'lastBombPreserve',
+        'avoidMineSacrifice',
+        'enemyPressure',
       ]),
     )
+    expect(
+      ENDGAME_KNOWLEDGE_RULES.every(
+        (rule) => rule.phase === 'endgame' && rule.weight > 0 && rule.category.length > 0,
+      ),
+    ).toBe(true)
   })
 
   it('非残局阶段不产生残局知识加分', () => {

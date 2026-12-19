@@ -87,5 +87,25 @@ describe('离线自对弈调参', () => {
 
     expect(decideAutoApply(makeResult(baseline)).apply).toBe(false)
     expect(decideAutoApply(makeResult(tied)).apply).toBe(false)
+
+    const noisy = { ...candidate('opening-strong', 0.75, 1.35), scoreLower: 0.4 }
+    expect(decideAutoApply(makeResult(noisy)).apply).toBe(false)
+  })
+
+  it('搜索与残局参数可通过统一调参覆盖', () => {
+    const tuned = resolveTuning({
+      endgameSearchMaxPieces: 8,
+      quiescenceDepth: 2,
+      quiescenceEndgameDepth: 5,
+      mctsC: 60,
+      mctsWorlds: 4,
+      mctsMaxIterations: 128,
+    })
+    expect(tuned.endgameSearchMaxPieces).toBe(8)
+    expect(tuned.quiescenceDepth).toBe(2)
+    expect(tuned.quiescenceEndgameDepth).toBe(5)
+    expect(tuned.mctsC).toBe(60)
+    expect(tuned.mctsWorlds).toBe(4)
+    expect(tuned.mctsMaxIterations).toBe(128)
   })
 })

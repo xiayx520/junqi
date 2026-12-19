@@ -5,6 +5,7 @@ import { eliminateSeat, teamOfSeat } from './engine.ts'
 import { getAllLegalMoves } from './moves.ts'
 import { quickMoveScore } from './aiEval.ts'
 import { TranspositionTable, hashGameState } from './aiTransposition.ts'
+import { resolveTuning, type AiTuning } from './aiTuning.ts'
 import type { Board, GameState, Move, Seat } from './types.ts'
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
@@ -13,8 +14,10 @@ const FLAG_CAPTURE_BONUS = 5000
 // 残局精确搜索的棋子上限；超过后分支过多，交给 MCTS
 export const ENDGAME_SEARCH_MAX_PIECES = 10
 
-export const shouldUseEndgameSearch = (game: GameState): boolean =>
-  game.winner === null && countPieces(game.board) <= ENDGAME_SEARCH_MAX_PIECES
+export const shouldUseEndgameSearch = (
+  game: GameState,
+  maxPieces: number = ENDGAME_SEARCH_MAX_PIECES,
+): boolean => game.winner === null && countPieces(game.board) <= maxPieces
 
 const enemyFlagCount = (state: GameState, rootSeat: Seat): number => {
   const team = teamOfSeat(state, rootSeat)
@@ -51,6 +54,7 @@ const search = (
   context: SearchContext,
   table: TranspositionTable,
   quiescenceTable: TranspositionTable,
+  quiescenceDepth: number,
 ): number => {
   if (state.winner !== null) {
     if (state.winner === 'draw') return 0
@@ -79,6 +83,7 @@ const search = (
   // 叶节点不再直接取静态评估，而是用吃子静态搜索清理“下一步被反吃”的战术
   if (depth <= 0) {
     return quiescence(state, rootSeat, alpha, beta, {
+      depth: quiescenceDepth,
       deadline,
       table: quiescenceTable,
       context,
@@ -98,6 +103,7 @@ const search = (
       context,
       table,
       quiescenceTable,
+      quiescenceDepth,
     )
   }
 
@@ -132,6 +138,7 @@ const search = (
           context,
           table,
           quiescenceTable,
+          quiescenceDepth,
         ) + bonus
       if (score > best) {
         best = score
@@ -162,6 +169,7 @@ const search = (
         context,
         table,
         quiescenceTable,
+        quiescenceDepth,
       ) + bonus
     if (score < best) {
       best = score
@@ -189,9 +197,11 @@ export const chooseEndgameSearch = (
   rng: () => number,
   timeBudgetMs: number,
   sampleBoard?: () => Board,
+  tuningOverrides?: Partial<AiTuning>,
 ): Move | null => {
   const rootMoves = getAllLegalMoves(game, seat)
   if (rootMoves.length === 0) return null
+  const tuning = resolveTuning(tuningOverrides)
   const total = countPieces(game.board)
   const sampleCount = total <= 6 ? 4 : total <= 8 ? 3 : 2
   const maxDepth = total <= 6 ? 6 : total <= 8 ? 5 : 4
@@ -232,6 +242,7 @@ export const chooseEndgameSearch = (
             context,
             tables[sampleIndex],
             quiescenceTables[sampleIndex],
+            tuning.quiescenceEndgameDepth,
           ) + bonus
         if (context.timedOut) break
       }

@@ -4,6 +4,7 @@ import { distanceToFlag } from './aiEval.ts'
 import { estimateTarget, type TargetEstimate } from './aiTactics.ts'
 import type { BeliefModel } from './aiBelief.ts'
 import { teamOf } from './pieces.ts'
+import { resolveTuning, type AiTuning, type KnowledgeCategory, type KnowledgeRuleMeta } from './aiTuning.ts'
 import type { BoardNode, GameState, Move, Piece, Seat, Team } from './types.ts'
 
 export interface EndgameKnowledgeContext {
@@ -19,14 +20,14 @@ export interface EndgameKnowledgeContext {
   ownFlagNodes: string[]
   enemyFlagNodes: string[]
   enemyMinesRemaining: number
+  enemyRemaining: number
   enemyNearOwnFlag: boolean
   targetIsEnemy: boolean
   estimate: TargetEstimate | null
 }
 
-export interface EndgameKnowledgeRule {
-  id: string
-  description: string
+export interface EndgameKnowledgeRule extends KnowledgeRuleMeta {
+  phase: 'endgame'
   bonus: (context: EndgameKnowledgeContext) => number
 }
 
@@ -41,11 +42,23 @@ const minDistance = (flagNodes: string[], nodeId: string): number => {
   return distance
 }
 
+const ENDGAME_CATEGORY_CAPS: Record<KnowledgeCategory, number> = {
+  attack: 4,
+  defense: 4,
+  mobility: 2,
+  coordination: 2,
+  tempo: 2,
+  conversion: 3,
+}
+
 // 残局知识库：只使用己方棋子、公开位置与暗子信念，不读取暗子真实棋种
 export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   {
     id: 'engineerMineHunt',
     description: '残局工兵优先拆除高概率地雷，尤其是军旗附近的地雷',
+    category: 'conversion',
+    phase: 'endgame',
+    weight: 1,
     bonus: ({ attacker, targetIsEnemy, estimate }) => {
       if (attacker.type !== 'engineer' || !targetIsEnemy || !estimate) return 0
       let value = estimate.mineProbability * 6
@@ -56,6 +69,9 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   {
     id: 'lastEngineerPreserve',
     description: '只剩最后一名工兵且敌方仍有地雷时，避免无谓离开铁路或行营',
+    category: 'defense',
+    phase: 'endgame',
+    weight: 1,
     bonus: ({ attacker, ownEngineers, enemyMinesRemaining, targetIsEnemy, to, move }) => {
       if (
         attacker.type !== 'engineer' ||
@@ -73,6 +89,9 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   {
     id: 'engineerRailEndgame',
     description: '残局工兵保持铁路机动，并可在行营中待机',
+    category: 'mobility',
+    phase: 'endgame',
+    weight: 1,
     bonus: ({ attacker, to, move }) => {
       if (attacker.type !== 'engineer') return 0
       let value = 0
@@ -84,6 +103,9 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   {
     id: 'flagApproach',
     description: '残局鼓励向敌方军旗候选位置逼近，形成夺旗压力',
+    category: 'attack',
+    phase: 'endgame',
+    weight: 1,
     bonus: ({ enemyFlagNodes, attacker, from, to, move }) => {
       if (enemyFlagNodes.length === 0 || !from || !to) return 0
       const before = minDistance(enemyFlagNodes, move.from)
@@ -96,6 +118,9 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   {
     id: 'flagDefense',
     description: '己方军旗附近出现敌子时，鼓励回防或守住军旗邻位',
+    category: 'defense',
+    phase: 'endgame',
+    weight: 1,
     bonus: ({ enemyNearOwnFlag, ownFlagNodes, from, to, move }) => {
       if (!enemyNearOwnFlag || ownFlagNodes.length === 0 || !from || !to) return 0
       const before = minDistance(ownFlagNodes, move.from)
@@ -107,6 +132,9 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   {
     id: 'flagGuardHold',
     description: '残局主动占据己方军旗邻位进行保护',
+    category: 'defense',
+    phase: 'endgame',
+    weight: 1,
     bonus: ({ ownFlagNodes, move, attacker }) =>
       attacker.type !== 'flag' &&
       ownFlagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(move.to))
@@ -116,6 +144,9 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   {
     id: 'campMobility',
     description: '残局优先利用行营安全格与铁路要道保持机动',
+    category: 'mobility',
+    phase: 'endgame',
+    weight: 1,
     bonus: ({ to, move, attacker }) => {
       let value = 0
       if (to?.kind === 'camp') value += 0.7
@@ -127,6 +158,9 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   {
     id: 'bombFinish',
     description: '残局炸弹优先寻找已知或高价值目标完成交换',
+    category: 'conversion',
+    phase: 'endgame',
+    weight: 1,
     bonus: ({ attacker, targetIsEnemy, estimate }) => {
       if (attacker.type !== 'bomb' || !targetIsEnemy || !estimate) return 0
       if (estimate.value >= 50) return 1.5
@@ -134,17 +168,57 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
       return 0
     },
   },
+  {
+    id: 'lastBombPreserve',
+    description: '只剩最后一颗炸弹时，避免换取低价值目标或地雷',
+    category: 'conversion',
+    phase: 'endgame',
+    weight: 1,
+    bonus: ({ attacker, ownBombs, targetIsEnemy, estimate }) => {
+      if (attacker.type !== 'bomb' || ownBombs > 1 || !targetIsEnemy || !estimate) return 0
+      if (estimate.mineProbability > 0.4 || estimate.value < 38) return -1.2
+      return 0
+    },
+  },
+  {
+    id: 'avoidMineSacrifice',
+    description: '残局非工兵避免用有生力量攻击高概率地雷',
+    category: 'conversion',
+    phase: 'endgame',
+    weight: 1,
+    bonus: ({ attacker, targetIsEnemy, estimate }) => {
+      if (attacker.type === 'engineer' || attacker.type === 'bomb' || !targetIsEnemy || !estimate) {
+        return 0
+      }
+      if (estimate.mineProbability <= 0.4) return 0
+      return -estimate.mineProbability * 2.5
+    },
+  },
+  {
+    id: 'enemyPressure',
+    description: '敌方剩余棋子很少时，鼓励主动攻击与施压，避免错失战机',
+    category: 'tempo',
+    phase: 'endgame',
+    weight: 1,
+    bonus: ({ enemyRemaining, targetIsEnemy, attacker }) =>
+      enemyRemaining > 0 && enemyRemaining <= 2 && targetIsEnemy
+        ? attacker.type === 'engineer'
+          ? 0.8
+          : 1
+        : 0,
+  },
 ]
 
 /**
  * 残局知识库移动偏好：结合公开棋盘、己方棋子与暗子信念估算，
- * 在残局为启发式评分与 PUCT 根先验提供小幅修正。
+ * 同类规则先按分组封顶，再乘残局权重并截断，避免压过精确搜索评估。
  */
 export const endgameKnowledgeBonus = (
   game: GameState,
   seat: Seat,
   move: Move,
   belief: BeliefModel,
+  tuningOverrides?: Partial<AiTuning>,
 ): number => {
   if (!isEndgame(game)) return 0
   const attacker = game.board[move.from]
@@ -160,6 +234,7 @@ export const endgameKnowledgeBonus = (
   let ownEngineers = 0
   let ownBombs = 0
   let enemyMinesRemaining = 0
+  let enemyRemaining = 0
   let enemyNearOwnFlag = false
 
   for (const [nodeId, piece] of Object.entries(game.board)) {
@@ -175,6 +250,7 @@ export const endgameKnowledgeBonus = (
     }
     if (game.eliminated[piece.owner]) continue
     enemyOwners.add(piece.owner)
+    enemyRemaining += 1
     if (piece.type === 'mine' && !hiddenNodes.has(nodeId)) enemyMinesRemaining += 1
   }
   for (const owner of enemyOwners) {
@@ -220,12 +296,23 @@ export const endgameKnowledgeBonus = (
     ownFlagNodes,
     enemyFlagNodes,
     enemyMinesRemaining,
+    enemyRemaining,
     enemyNearOwnFlag,
     targetIsEnemy,
     estimate,
   }
 
+  const tuning = resolveTuning(tuningOverrides)
+  const totals = new Map<KnowledgeCategory, number>()
+  for (const rule of ENDGAME_KNOWLEDGE_RULES) {
+    const value = rule.bonus(context) * rule.weight
+    if (value === 0) continue
+    totals.set(rule.category, (totals.get(rule.category) ?? 0) + value)
+  }
   let bonus = 0
-  for (const rule of ENDGAME_KNOWLEDGE_RULES) bonus += rule.bonus(context)
-  return clamp(bonus, -4, 6)
+  for (const [category, value] of totals) {
+    const cap = ENDGAME_CATEGORY_CAPS[category]
+    bonus += clamp(value, -cap, cap)
+  }
+  return clamp(bonus * tuning.endgameKnowledgeWeight, -4, 6)
 }

@@ -242,12 +242,9 @@ export const quiescence = (
   return best
 }
 
-// 评估值以子力分为单位（几十到上百），探索常数需要与旧 UCT 的探索量级接近
-const PUCT_C = 80
+// 评估值以子力分为单位（几十到上百），默认探索常数见 aiTuning.ts
 const PUCT_BRANCH = 12
 const PUCT_ROOT_BRANCH = 32
-const PUCT_DEPTH = 6
-const PUCT_ENDGAME_DEPTH = 8
 
 interface PuctNode {
   state: GameState
@@ -305,7 +302,7 @@ const createPuctChildren = (
   return true
 }
 
-const selectPuctChild = (node: PuctNode, rng: Rng): PuctNode => {
+const selectPuctChild = (node: PuctNode, rng: Rng, puctC: number): PuctNode => {
   const children = node.children as PuctNode[]
   const priors = node.priors as number[]
   const sqrtVisits = Math.sqrt(node.visits + 1)
@@ -313,7 +310,7 @@ const selectPuctChild = (node: PuctNode, rng: Rng): PuctNode => {
   let bestScore = -Infinity
   children.forEach((child, index) => {
     const q = child.visits > 0 ? child.value / child.visits : 0
-    const u = (PUCT_C * priors[index] * sqrtVisits) / (1 + child.visits)
+    const u = (puctC * priors[index] * sqrtVisits) / (1 + child.visits)
     const score = q + u + rng() * 1e-6
     if (score > bestScore) {
       bestScore = score
@@ -330,11 +327,24 @@ interface PuctSimulationOptions {
   table: TranspositionTable
   rootPriors: Map<string, number> | null
   rng: Rng
+  puctC: number
+  quiescenceDepth: number
+  quiescenceEndgameDepth: number
 }
 
 // 单次 PUCT 模拟：选择 → 扩展 → 吃子静态搜索 → 交替符号备份
 const runPuctSimulation = (root: PuctNode, options: PuctSimulationOptions): void => {
-  const { seat, maxDepth, deadline, table, rootPriors, rng } = options
+  const {
+    seat,
+    maxDepth,
+    deadline,
+    table,
+    rootPriors,
+    rng,
+    puctC,
+    quiescenceDepth,
+    quiescenceEndgameDepth,
+  } = options
   let node = root
   const path: PuctNode[] = [node]
   while (node.state.winner === null && node.depth < maxDepth) {
@@ -346,7 +356,7 @@ const runPuctSimulation = (root: PuctNode, options: PuctSimulationOptions): void
       )
       if (!expanded) break
     }
-    node = selectPuctChild(node, rng)
+    node = selectPuctChild(node, rng, puctC)
     path.push(node)
   }
 
@@ -355,7 +365,7 @@ const runPuctSimulation = (root: PuctNode, options: PuctSimulationOptions): void
     terminal !== null
       ? terminal
       : quiescence(node.state, seat, -Infinity, Infinity, {
-          depth: isEndgame(node.state) ? QUIESCENCE_ENDGAME_DEPTH : QUIESCENCE_DEPTH,
+          depth: isEndgame(node.state) ? quiescenceEndgameDepth : quiescenceDepth,
           deadline,
           table,
         })
@@ -401,10 +411,8 @@ export const chooseMcts = (
     for (const board of priorBoards) total += quickMoveScore(board, move, () => 0)
     let prior =
       total / priorBoards.length +
-      openingBonus(game, seat, move) * tuning.openingWeight +
-      (endgame
-        ? endgameKnowledgeBonus(game, seat, move, belief) * tuning.endgameKnowledgeWeight
-        : 0) +
+      openingBonus(game, seat, move, tuning) +
+      (endgame ? endgameKnowledgeBonus(game, seat, move, belief, tuning) : 0) +
       tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight +
       styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
     // 避免同一枚棋子在原地反复折返，减少无意义的循环
@@ -437,8 +445,8 @@ export const chooseMcts = (
   const rootPriors = new Map<string, number>()
   moves.forEach((move, index) => rootPriors.set(moveKey(move), priorNorm[index]))
 
-  const worldCount = endgame ? 12 : 8
-  const maxDepth = endgame ? PUCT_ENDGAME_DEPTH : PUCT_DEPTH
+  const worldCount = endgame ? tuning.mctsEndgameWorlds : tuning.mctsWorlds
+  const maxDepth = endgame ? tuning.mctsEndgameDepth : tuning.mctsDepth
   const roots = Array.from({ length: worldCount }, () => {
     const board = drawBoard()
     return createPuctNode({ ...game, board }, 0, null, null)
@@ -447,7 +455,9 @@ export const chooseMcts = (
 
   const budget = Math.max(20, Math.min(timeBudgetMs, 3000))
   const deadline = now() + budget
-  const iterationCap = endgame ? Math.max(maxIterations, ENDGAME.mctsMaxIterations) : maxIterations
+  const iterationCap = endgame
+    ? Math.max(maxIterations, ENDGAME.mctsMaxIterations)
+    : maxIterations
   let iterations = 0
 
   while (iterations < iterationCap && now() < deadline) {
@@ -459,6 +469,9 @@ export const chooseMcts = (
       table: tables[iterations % roots.length],
       rootPriors,
       rng,
+      puctC: tuning.mctsC,
+      quiescenceDepth: tuning.quiescenceDepth,
+      quiescenceEndgameDepth: tuning.quiescenceEndgameDepth,
     })
     iterations += 1
   }
