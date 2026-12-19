@@ -55,7 +55,8 @@ export const applyBestTuningToFile = async (filePath, tuning) => {
 
 const main = async () => {
   const args = parseArgs()
-  const apply = args.has('apply') && args.get('apply') !== 'false'
+  const applyValue = (args.get('apply') ?? '').toLowerCase()
+  const apply = args.has('apply') && !['false', '0', 'no', 'off'].includes(applyValue)
   const server = await createServer({
     root,
     logLevel: 'error',
@@ -67,15 +68,30 @@ const main = async () => {
     const result = mod.runOfflineTuning({
       seed: numberArg(args, 'seed', 1),
       gamesPerCandidate: numberArg(args, 'games', 2),
-      difficulty: args.get('difficulty') ?? 'heuristic',
+      difficulty: args.get('difficulty') ?? 'mcts',
       visibility: args.get('visibility') ?? 'dark',
-      timeBudgetMs: numberArg(args, 'budget', 800),
+      timeBudgetMs: numberArg(args, 'budget', 1600),
       maxMoves: numberArg(args, 'maxMoves', 240),
     })
     if (apply) {
       const relativeFile = 'src/game/aiTuning.ts'
-      const changed = await applyBestTuningToFile(resolve(root, relativeFile), result.best.tuning)
-      result.applied = { file: relativeFile, tuning: result.best.tuning, changed }
+      const decision = mod.decideAutoApply(result)
+      if (!decision.apply) {
+        result.applied = {
+          file: relativeFile,
+          tuning: decision.tuning,
+          changed: false,
+          reason: decision.reason,
+        }
+      } else {
+        const changed = await applyBestTuningToFile(resolve(root, relativeFile), decision.tuning)
+        result.applied = {
+          file: relativeFile,
+          tuning: decision.tuning,
+          changed,
+          reason: changed ? decision.reason : `${decision.reason}（与当前配置一致，无需修改）`,
+        }
+      }
     }
     console.log(JSON.stringify(result, null, 2))
   } finally {

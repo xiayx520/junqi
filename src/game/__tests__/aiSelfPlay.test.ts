@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_AI_TUNING, resolveTuning } from '../aiTuning'
-import { playSelfPlayGame, runOfflineTuning } from '../aiSelfPlay'
+import {
+  decideAutoApply,
+  playSelfPlayGame,
+  runOfflineTuning,
+  type OfflineTuningResult,
+} from '../aiSelfPlay'
 
 describe('离线自对弈调参', () => {
   it('权重默认为标准值，可覆盖部分字段', () => {
@@ -49,5 +54,38 @@ describe('离线自对弈调参', () => {
       expect(item.score).toBeGreaterThanOrEqual(0)
       expect(item.score).toBeLessThanOrEqual(1)
     }
+  })
+
+  it('自动写回仅在候选权重严格优于 baseline 时生效', () => {
+    const candidate = (id: string, score: number, openingWeight: number) => ({
+      id,
+      tuning: { ...DEFAULT_AI_TUNING, openingWeight },
+      games: 4,
+      wins: score * 4,
+      losses: 0,
+      draws: 0,
+      truncated: 0,
+      score,
+      avgMoves: 100,
+      avgDurationMs: 10,
+    })
+    const baseline = candidate('baseline', 0.5, 1)
+    const stronger = candidate('opening-strong', 0.75, 1.35)
+    const tied = candidate('opening-light', 0.5, 0.75)
+    const makeResult = (best: ReturnType<typeof candidate>): OfflineTuningResult => ({
+      seed: 1,
+      gamesPerCandidate: 4,
+      difficulty: 'mcts',
+      visibility: 'dark',
+      results: [best, baseline],
+      best,
+    })
+
+    const accepted = decideAutoApply(makeResult(stronger))
+    expect(accepted.apply).toBe(true)
+    expect(accepted.tuning.openingWeight).toBe(1.35)
+
+    expect(decideAutoApply(makeResult(baseline)).apply).toBe(false)
+    expect(decideAutoApply(makeResult(tied)).apply).toBe(false)
   })
 })

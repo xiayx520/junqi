@@ -29,11 +29,13 @@ npm run dev -- --host
 npm run build   # 生产构建
 npm test        # 规则、AI 与联机测试
 npm run lint    # oxlint 静态检查
-npm run selfplay -- --games=2 --difficulty=heuristic --visibility=dark --maxMoves=240
-# 离线自对弈调参：对比开局 / 残局知识库权重候选并输出排序结果
-npm run selfplay -- --games=4 --difficulty=heuristic --apply
-# 加 --apply 会把最优权重自动写回 src/game/aiTuning.ts 的默认配置
+npm run selfplay -- --games=2 --maxMoves=240
+# 离线自对弈调参：默认最高难度 mcts、暗棋视角、每个候选 2 局、单步预算 1600ms
+npm run selfplay -- --games=4 --apply
+# 加 --apply 时，仅当最优候选得分严格高于 baseline 才自动写回 src/game/aiTuning.ts
 ```
+
+> 离线自对弈调参的全部参数说明见[离线自对弈调参参数](#离线自对弈调参参数)。
 
 ## 已实现功能
 
@@ -173,9 +175,34 @@ npm run selfplay -- --games=4 --difficulty=heuristic --apply
 - **失败降级**：浏览器不支持 Worker、Worker 报错或超时时，自动回退到同步 AI，保证电脑仍能走棋。
 - **规则型开局知识库**：开局前 24 步以可扩展规则表给出小幅偏好，覆盖军旗守卫、行营 / 中央控制、铁路机动、工兵铁路连续机动、大子推进节奏、小棋前场掩护、炸弹大子身后协防、中段向对手半场施压与同子连续移动惩罚；吃子和残局不受影响，偏好分不会覆盖战术搜索。
 - **残局知识库**：残局阶段结合公开棋盘、己方棋子与暗子信念，为工兵拆雷、保护最后工兵、向敌方军旗候选位置逼近、己方军旗回防 / 守邻位、行营与铁路机动、炸弹换大子提供移动偏好；不读取暗子真实棋种。
-- **离线自对弈调参**：`npm run selfplay` 使用确定性随机种子让四个 AI 座位离线自对弈，把开局 / 残局知识库权重、战术权重、风格权重的候选配置与默认配置对抗并交换阵营，输出胜率、和棋、步数与最佳配置；同一组种子可复现对比结果；加 `--apply` 会将最优权重自动写回 `src/game/aiTuning.ts`。
+- **离线自对弈调参**：`npm run selfplay` 使用确定性随机种子让四个 AI 座位离线自对弈，默认采用最高难度 `mcts`、暗棋视角与 `1600ms` 单步预算，把开局 / 残局知识库权重、战术权重、风格权重的候选配置与默认配置对抗并交换阵营，输出胜率、和棋、步数与最佳配置；同一组种子可复现对比结果；加 `--apply` 时仅当最优候选得分严格高于 `baseline` 才会将权重自动写回 `src/game/aiTuning.ts`，否则保持原配置并说明原因。
 - **残局模式**：剩余棋子不超过 18 枚时进入残局，使用加强的工兵拆雷 / 地雷防守评估，并提高信念抽样数、PUCT 深度、静态搜索预算与迭代上限。
 - **信息边界**：开局库只读取己方棋子和公开落点；残局评估运行在信念抽样局面上，不会读取暗子真实棋种。
+
+### 离线自对弈调参参数
+
+```bash
+npm run selfplay -- --seed=1 --games=2 --difficulty=mcts --visibility=dark --budget=1600 --maxMoves=240 --apply
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--seed=<n>` | `1` | 随机种子；所有候选权重使用同一组种子对比，同一种子可复现对局结果 |
+| `--games=<n>` | `2` | 每个候选权重的对局数；奇偶局会交换候选方与默认权重方的阵营，降低先手偏差 |
+| `--difficulty=<level>` | `mcts` | 自对弈 AI 难度：`random`（随机，不读取调参权重）/ `heuristic`（启发式）/ `search`（浅层搜索）/ `mcts`（最高难度 PUCT） |
+| `--visibility=<mode>` | `dark` | 明暗模式：`open`（全明）/ `partner`（双明）/ `dark`（四暗，默认暗棋视角） |
+| `--budget=<ms>` | `1600` | 每步搜索时间预算（毫秒），主要影响 `search` / `mcts` 难度 |
+| `--maxMoves=<n>` | `240` | 单局最大步数；超过后记为 `truncated`（截断），在评分中按和棋处理 |
+| `--apply` | 关闭 | 跑完后自动写回最优权重到 `src/game/aiTuning.ts`；仅当最优候选得分严格高于 `baseline` 时生效，否则保持原配置并在输出 `applied` 字段说明原因 |
+
+输出 JSON 字段：
+
+- `results`：按 `score` 降序排列的候选结果，包含 `wins` / `losses` / `draws` / `truncated` / `avgMoves` / `avgDurationMs`。
+- `score`：候选方得分，计算方式为 `(wins + draws * 0.5) / games`；`truncated` 计入和棋。
+- `best`：得分最高的候选及其完整权重。
+- `applied`：仅在传入 `--apply` 时出现，包含写回文件、候选权重、`changed` 与 `reason`。
+
+> 默认 `mcts + 1600ms` 单局耗时较长，正式调参建议增大 `--games` 并使用空闲时间运行；快速试跑可指定 `--difficulty=heuristic` 或减小 `--maxMoves`。
 
 ## 联机模式
 

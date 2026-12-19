@@ -39,7 +39,7 @@ export interface SelfPlayGameResult {
  */
 export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResult => {
   const seed = options.seed >>> 0
-  const difficulty: AiDifficulty = options.difficulty ?? 'heuristic'
+  const difficulty: AiDifficulty = options.difficulty ?? 'mcts'
   const visibility: VisibilityMode = options.visibility ?? 'dark'
   const maxMoves = options.maxMoves ?? 240
   const layouts = createAiGameLayouts(mulberry32(seed))
@@ -56,7 +56,7 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
       difficulty,
       rng: moveRng,
       records,
-      timeBudgetMs: options.timeBudgetMs ?? 800,
+      timeBudgetMs: options.timeBudgetMs ?? 1600,
       tuning,
     })
     if (!move) break
@@ -133,7 +133,7 @@ export const evaluateTuningCandidate = (
 ): OfflineCandidateResult => {
   const seedBase = options.seed ?? 1
   const games = Math.max(1, options.gamesPerCandidate ?? 2)
-  const difficulty: AiDifficulty = options.difficulty ?? 'heuristic'
+  const difficulty: AiDifficulty = options.difficulty ?? 'mcts'
   const visibility: VisibilityMode = options.visibility ?? 'dark'
   const candidateTuning = resolveTuning(candidate.tuning)
   let wins = 0
@@ -149,7 +149,7 @@ export const evaluateTuningCandidate = (
       seed: seedBase + index,
       difficulty,
       visibility,
-      timeBudgetMs: options.timeBudgetMs ?? 800,
+      timeBudgetMs: options.timeBudgetMs ?? 1600,
       maxMoves: options.maxMoves ?? 240,
       tuningForSeat: (seat) =>
         DEFAULT_TEAM[seat] === candidateTeam ? candidateTuning : DEFAULT_AI_TUNING,
@@ -193,9 +193,40 @@ export const runOfflineTuning = (
   return {
     seed: options.seed ?? 1,
     gamesPerCandidate,
-    difficulty: options.difficulty ?? 'heuristic',
+    difficulty: options.difficulty ?? 'mcts',
     visibility: options.visibility ?? 'dark',
     results,
     best: results[0],
+  }
+}
+
+export interface AutoApplyDecision {
+  apply: boolean
+  reason: string
+  tuning: AiTuning
+}
+
+// 自动写回判定：只有候选权重严格优于 baseline 时才应用，避免噪声或无效写回
+export const decideAutoApply = (result: OfflineTuningResult): AutoApplyDecision => {
+  const baseline = result.results.find((item) => item.id === 'baseline')
+  const best = result.best
+  if (!best) {
+    return { apply: false, reason: '没有可应用的候选结果', tuning: DEFAULT_AI_TUNING }
+  }
+  if (best.id === 'baseline') {
+    return { apply: false, reason: '最优候选为 baseline，保持当前参数', tuning: DEFAULT_AI_TUNING }
+  }
+  if (baseline && best.score <= baseline.score) {
+    return {
+      apply: false,
+      reason: `最优候选 ${best.id} 得分 ${best.score.toFixed(2)} 未超过 baseline ${baseline.score.toFixed(2)}，保持当前参数`,
+      tuning: DEFAULT_AI_TUNING,
+    }
+  }
+  const comparison = baseline ? `（baseline ${baseline.score.toFixed(2)}）` : ''
+  return {
+    apply: true,
+    reason: `最优候选 ${best.id} 得分 ${best.score.toFixed(2)}${comparison}，自动写回参数`,
+    tuning: best.tuning,
   }
 }
