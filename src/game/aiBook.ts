@@ -24,6 +24,8 @@ export interface OpeningContext {
   guardsFlag: boolean
   staysNearFlag: boolean
   moveDelta: number
+  // 己方大子列分布：负值偏左翼，正值偏右翼，接近 0 偏中路
+  wingBias: number
 }
 
 export interface OpeningRule extends KnowledgeRuleMeta {
@@ -231,6 +233,19 @@ export const OPENING_RULES: OpeningRule[] = [
         ? 0.5
         : 0,
   },
+  {
+    id: 'formationWingPlan',
+    description: '开局优先在本方大子聚集的侧翼展开，保持阵型与走法一致',
+    category: 'coordination',
+    phase: 'opening',
+    weight: 1,
+    bonus: ({ wingBias, fromHome, toHome, moveDelta, to }) => {
+      if (!fromHome || !toHome || moveDelta < 0) return 0
+      if (Math.abs(wingBias) < 0.35) return to.c === 2 ? 0.25 : 0
+      const side = to.c <= 1 ? -1 : to.c >= 3 ? 1 : 0
+      return side === Math.sign(wingBias) ? 0.4 : 0
+    },
+  },
 ]
 
 export const buildOpeningContext = (
@@ -245,6 +260,16 @@ export const buildOpeningContext = (
   const flagNodes = Object.entries(game.board)
     .filter(([, piece]) => piece?.owner === seat && piece.type === 'flag')
     .map(([nodeId]) => nodeId)
+  let wingSum = 0
+  let wingCount = 0
+  for (const [nodeId, piece] of Object.entries(game.board)) {
+    if (!piece || piece.owner !== seat || !BIG_PIECES.has(piece.type)) continue
+    const node = nodesById[nodeId]
+    if (!node) continue
+    wingSum += node.c - 2
+    wingCount += 1
+  }
+  const wingBias = wingCount > 0 ? wingSum / wingCount : 0
   return {
     game,
     seat,
@@ -260,6 +285,7 @@ export const buildOpeningContext = (
     guardsFlag: flagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(move.from)),
     staysNearFlag: flagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(move.to)),
     moveDelta: forwardDelta(from.r, to.r),
+    wingBias,
   }
 }
 

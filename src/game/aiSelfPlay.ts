@@ -342,7 +342,7 @@ export const DEFAULT_TUNING_CANDIDATES: OfflineTuningCandidate[] = [
   { id: 'style-light', tuning: { styleWeight: 0.75 } },
   {
     id: 'search-deep-endgame',
-    tuning: { endgameSearchMaxPieces: 12, quiescenceEndgameDepth: 8 },
+    tuning: { endgameSearchMaxPieces: 16, quiescenceEndgameDepth: 8 },
   },
 ]
 

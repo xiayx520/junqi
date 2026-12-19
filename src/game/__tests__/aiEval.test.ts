@@ -60,4 +60,26 @@ describe('司令亮旗与军旗压力评估', () => {
     const teams = { 0: 0, 1: 1, 2: 1, 3: 0 } as const
     expect(materialEval(game.board, 0, teams)).toBeLessThan(materialEval(game.board, 0))
   })
+
+  it('敌方到达己方军旗邻位会受到额外重罚', () => {
+    const near = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [homeNodeId(0, 1, 1), 'commander', 1],
+    ])
+    const far = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [homeNodeId(1, 5, 0), 'commander', 1],
+    ])
+    expect(materialEval(near.board, 0)).toBeLessThan(materialEval(far.board, 0) - 20)
+  })
+
+  it('工兵在敌方地雷尚存时评估价值更高', () => {
+    const withMine = stateWith([
+      [homeNodeId(0, 5, 2), 'engineer', 0],
+      [homeNodeId(1, 0, 2), 'mine', 1],
+    ])
+    const withoutMine = stateWith([[homeNodeId(0, 5, 2), 'engineer', 0]])
+    const diff = materialEval(withMine.board, 0) - materialEval(withoutMine.board, 0)
+    expect(diff).toBeGreaterThan(-18)
+  })
 })

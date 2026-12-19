@@ -24,6 +24,9 @@ export const PIECE_VALUE: Record<PieceType, number> = {
 const COMMANDER_DEATH_VALUE = 24
 const FLAG_PRESSURE_RANGE = 3
 const FLAG_PRESSURE_WEIGHT = 2.5
+// 敌方棋子已到军旗邻位、下一步可直接夺旗时的额外警示惩罚
+const IMMEDIATE_FLAG_THREAT = 45
+const IMMEDIATE_FLAG_ATTACK = 28
 
 // 预先计算从每个大本营到全盘的近似最短距离，用于军旗压力和夺旗路径评估
 const flagDistances = new Map<string, Map<string, number>>()
@@ -57,24 +60,57 @@ export const materialEval = (board: Board, seat: Seat, teams?: Record<Seat, Team
   const commanderAlive: Record<Team, boolean> = { 0: false, 1: false }
   const ownFlags: string[] = []
   const enemyFlags: string[] = []
-  for (const [nodeId, piece] of Object.entries(board)) {
+  const ownMovers: string[] = []
+  const enemyMovers: string[] = []
+  const buckets: Array<{ engineer: number; bomb: number; mine: number; high: number }> = [
+    { engineer: 0, bomb: 0, mine: 0, high: 0 },
+    { engineer: 0, bomb: 0, mine: 0, high: 0 },
+  ]
+  for (const nodeId in board) {
+    const piece = board[nodeId]
     if (!piece) continue
     const ownerTeam = teamOfOwner(piece.owner)
     const sign = ownerTeam === team ? 1 : -1
     score += sign * PIECE_VALUE[piece.type]
-    if (nodesById[nodeId]?.kind === 'camp') score += sign * 4
-    if (nodesById[nodeId]?.kind === 'center') score += sign * 0.8
+    const node = nodesById[nodeId]
+    if (node?.kind === 'camp') score += sign * 4
+    if (node?.kind === 'center') score += sign * 0.8
     if (railNodeIds.has(nodeId)) {
       score += sign * (piece.type === 'engineer' || piece.type === 'commander' ? 2.5 : 1)
       if (piece.type === 'engineer') {
         score += sign * Math.min(3, railIncidence[nodeId]?.length ?? 0) * 0.4
       }
     }
+    const bucket = buckets[ownerTeam]
+    if (piece.type === 'engineer') bucket.engineer += 1
+    else if (piece.type === 'bomb') bucket.bomb += 1
+    else if (piece.type === 'mine') bucket.mine += 1
+    else if (
+      piece.type === 'commander' ||
+      piece.type === 'armyCommander' ||
+      piece.type === 'divisionCommander'
+    ) {
+      bucket.high += 1
+    }
     if (piece.type === 'commander') commanderAlive[ownerTeam] = true
     if (piece.type === 'flag') {
       if (ownerTeam === team) ownFlags.push(nodeId)
       else enemyFlags.push(nodeId)
+    } else if (piece.type !== 'mine') {
+      if (ownerTeam === team) ownMovers.push(nodeId)
+      else enemyMovers.push(nodeId)
     }
+  }
+  // 阶段动态子力：工兵在地雷尚存时更重要；炸弹在敌方大子尚存时更有威慑
+  for (const ownerTeam of [0, 1] as const) {
+    const enemy = ownerTeam === 0 ? 1 : 0
+    const sign = ownerTeam === team ? 1 : -1
+    const bucket = buckets[ownerTeam]
+    const enemyMines = buckets[enemy].mine
+    const engineerAdj = enemyMines > 0 ? Math.min(3, enemyMines) * 2 : -4
+    const enemyHigh = buckets[enemy].high
+    const bombAdj = Math.min(3, enemyHigh) * 2 + (enemyHigh === 0 ? -8 : 0)
+    score += sign * (bucket.engineer * engineerAdj + bucket.bomb * bombAdj)
   }
   // 司令阵亡是重大损失，敌方司令阵亡是重大收获；同时军旗会亮出
   if (!commanderAlive[team]) score -= COMMANDER_DEATH_VALUE
@@ -90,21 +126,20 @@ export const materialEval = (board: Board, seat: Seat, teams?: Record<Seat, Team
   }
   // 军旗压力：敌方离己方军旗越近越危险；己方离敌方军旗越近越有夺旗机会
   for (const flagNode of ownFlags) {
-    for (const [nodeId, piece] of Object.entries(board)) {
-      if (!piece || teamOfOwner(piece.owner) === team) continue
+    for (const nodeId of enemyMovers) {
       const distance = distanceToFlag(flagNode, nodeId)
       if (distance <= FLAG_PRESSURE_RANGE) {
         score -= (FLAG_PRESSURE_RANGE + 1 - distance) * FLAG_PRESSURE_WEIGHT
+        if (distance === 1) score -= IMMEDIATE_FLAG_THREAT
       }
     }
   }
   for (const flagNode of enemyFlags) {
-    for (const [nodeId, piece] of Object.entries(board)) {
-      if (!piece || teamOfOwner(piece.owner) !== team) continue
+    for (const nodeId of ownMovers) {
       const distance = distanceToFlag(flagNode, nodeId)
       if (distance <= FLAG_PRESSURE_RANGE) {
         score += (FLAG_PRESSURE_RANGE + 1 - distance) * FLAG_PRESSURE_WEIGHT
-        if (distance === 1) score += 4
+        if (distance === 1) score += 4 + IMMEDIATE_FLAG_ATTACK
       }
     }
   }

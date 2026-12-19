@@ -12,7 +12,7 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
 const FLAG_CAPTURE_BONUS = 5000
 
 // 残局精确搜索的棋子上限；超过后分支过多，交给 MCTS
-export const ENDGAME_SEARCH_MAX_PIECES = 10
+export const ENDGAME_SEARCH_MAX_PIECES = 14
 
 export const shouldUseEndgameSearch = (
   game: GameState,

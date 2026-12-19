@@ -243,8 +243,9 @@ export const quiescence = (
 }
 
 // 评估值以子力分为单位（几十到上百），默认探索常数见 aiTuning.ts
-const PUCT_BRANCH = 12
-const PUCT_ROOT_BRANCH = 32
+// 根节点跨粒子世界共享统计，收窄分支以在有限预算下获得更深搜索
+const PUCT_BRANCH = 8
+const PUCT_ROOT_BRANCH = 16
 
 interface PuctNode {
   state: GameState
@@ -320,40 +321,73 @@ const selectPuctChild = (node: PuctNode, rng: Rng, puctC: number): PuctNode => {
   return best
 }
 
+interface RootStat {
+  visits: number
+  value: number
+  prior: number
+}
+
+// 根节点使用跨世界共享统计选择着法，避免每个粒子世界分别重复探索根分支
+const selectRootChild = (
+  stats: RootStat[],
+  rng: Rng,
+  puctC: number,
+): number => {
+  const totalVisits = stats.reduce((sum, item) => sum + item.visits, 0)
+  const sqrtVisits = Math.sqrt(totalVisits + 1)
+  let bestIndex = 0
+  let bestScore = -Infinity
+  for (let index = 0; index < stats.length; index += 1) {
+    const stat = stats[index]
+    const q = stat.visits > 0 ? stat.value / stat.visits : 0
+    const u = (puctC * stat.prior * sqrtVisits) / (1 + stat.visits)
+    const score = q + u + rng() * 1e-6
+    if (score > bestScore) {
+      bestScore = score
+      bestIndex = index
+    }
+  }
+  return bestIndex
+}
+
 interface PuctSimulationOptions {
   seat: Seat
   maxDepth: number
   deadline: number
   table: TranspositionTable
-  rootPriors: Map<string, number> | null
+  rootStats: RootStat[]
   rng: Rng
   puctC: number
   quiescenceDepth: number
   quiescenceEndgameDepth: number
 }
 
-// 单次 PUCT 模拟：选择 → 扩展 → 吃子静态搜索 → 交替符号备份
+// 单次 PUCT 模拟：共享根选择 → 扩展 → 吃子静态搜索 → 交替符号备份
 const runPuctSimulation = (root: PuctNode, options: PuctSimulationOptions): void => {
   const {
     seat,
     maxDepth,
     deadline,
     table,
-    rootPriors,
+    rootStats,
     rng,
     puctC,
     quiescenceDepth,
     quiescenceEndgameDepth,
   } = options
   let node = root
+  let rootChildIndex = -1
   const path: PuctNode[] = [node]
   while (node.state.winner === null && node.depth < maxDepth) {
+    if (node.depth === 0) {
+      if (!node.children || node.children.length === 0) break
+      rootChildIndex = selectRootChild(rootStats, rng, puctC)
+      node = node.children[rootChildIndex]
+      path.push(node)
+      continue
+    }
     if (!node.children) {
-      const expanded = createPuctChildren(
-        node,
-        node.depth === 0 ? PUCT_ROOT_BRANCH : PUCT_BRANCH,
-        node.depth === 0 ? rootPriors : null,
-      )
+      const expanded = createPuctChildren(node, PUCT_BRANCH, null)
       if (!expanded) break
     }
     node = selectPuctChild(node, rng, puctC)
@@ -377,6 +411,12 @@ const runPuctSimulation = (root: PuctNode, options: PuctSimulationOptions): void
     item.visits += 1
     item.value += backup
     backup = -backup
+  }
+  // value 始终是根阵营视角，直接累计到共享根统计
+  if (rootChildIndex >= 0) {
+    const stat = rootStats[rootChildIndex]
+    stat.visits += 1
+    stat.value += value
   }
 }
 
@@ -442,16 +482,39 @@ export const chooseMcts = (
   const offset = minPrior < 0 ? -minPrior + 1 : 1
   const sum = priors.reduce((acc, value) => acc + value + offset, 0) || 1
   const priorNorm = priors.map((value) => ((value + offset) / sum) * moves.length)
-  const rootPriors = new Map<string, number>()
-  moves.forEach((move, index) => rootPriors.set(moveKey(move), priorNorm[index]))
+
+  // 根节点只保留先验靠前的固定候选，所有粒子世界共享同一组根着法与统计
+  const rankedRoot = moves
+    .map((move, index) => ({ move, prior: priorNorm[index] ?? 0 }))
+    .sort((a, b) => b.prior - a.prior || moveKey(a.move).localeCompare(moveKey(b.move)))
+    .slice(0, Math.min(PUCT_ROOT_BRANCH, moves.length))
+  const rootMinPrior = Math.min(...rankedRoot.map((item) => item.prior))
+  const rootOffset = rootMinPrior <= 0 ? -rootMinPrior + 0.5 : 0.5
+  const rootSum =
+    rankedRoot.reduce((acc, item) => acc + item.prior + rootOffset, 0) || 1
+  const rootPriorsNormalized = rankedRoot.map(
+    (item) => (item.prior + rootOffset) / rootSum,
+  )
+  const rootStats: RootStat[] = rootPriorsNormalized.map((prior) => ({
+    visits: 0,
+    value: 0,
+    prior,
+  }))
 
   const worldCount = endgame ? tuning.mctsEndgameWorlds : tuning.mctsWorlds
   const maxDepth = endgame ? tuning.mctsEndgameDepth : tuning.mctsDepth
+  const rootTeam = teamOfSeat(game, seat)
   const roots = Array.from({ length: worldCount }, () => {
     const board = drawBoard()
-    return createPuctNode({ ...game, board }, 0, null, null)
+    const worldState: GameState = { ...game, board }
+    const root = createPuctNode(worldState, 0, null, null)
+    root.children = rankedRoot.map((item) =>
+      createPuctNode(applyFast(worldState, item.move), 1, rootTeam, item.move),
+    )
+    return root
   })
-  const tables = roots.map(() => new TranspositionTable(24_000))
+  // 置换表哈希包含完整抽样棋盘，多个世界可以安全共用同一张表
+  const table = new TranspositionTable(48_000)
 
   // 固定迭代预算模式传入 Infinity 时不做时间截止，由迭代上限决定搜索量
   const budget = Number.isFinite(timeBudgetMs)
@@ -471,8 +534,8 @@ export const chooseMcts = (
       seat,
       maxDepth,
       deadline,
-      table: tables[iterations % roots.length],
-      rootPriors,
+      table,
+      rootStats,
       rng,
       puctC: tuning.mctsC,
       quiescenceDepth: tuning.quiescenceDepth,
@@ -481,40 +544,22 @@ export const chooseMcts = (
     iterations += 1
   }
 
-  interface RootAggregate {
-    move: Move
-    visits: number
-    value: number
-  }
-  const aggregates = new Map<string, RootAggregate>()
-  for (const root of roots) {
-    if (!root.children) continue
-    for (const child of root.children) {
-      if (!child.move) continue
-      const key = moveKey(child.move)
-      const entry = aggregates.get(key) ?? { move: child.move, visits: 0, value: 0 }
-      entry.visits += child.visits
-      entry.value += child.value
-      aggregates.set(key, entry)
-    }
-  }
-
   let bestMove: Move | null = null
   let bestVisits = -1
   let bestValue = -Infinity
-  for (const entry of aggregates.values()) {
-    if (entry.visits > bestVisits || (entry.visits === bestVisits && entry.value > bestValue)) {
-      bestMove = entry.move
-      bestVisits = entry.visits
-      bestValue = entry.value
+  for (let index = 0; index < rootStats.length; index += 1) {
+    const stat = rootStats[index]
+    if (
+      stat.visits > bestVisits ||
+      (stat.visits === bestVisits && stat.value > bestValue)
+    ) {
+      bestMove = rankedRoot[index]?.move ?? null
+      bestVisits = stat.visits
+      bestValue = stat.value
     }
   }
   if (bestMove) return bestMove
 
-  // 极短预算下可能还没有展开任何世界，退回先验最高的着法
-  let fallbackIndex = 0
-  for (let index = 1; index < priorNorm.length; index += 1) {
-    if (priorNorm[index] > priorNorm[fallbackIndex]) fallbackIndex = index
-  }
-  return moves[fallbackIndex] ?? moves[0]
+  // 极短预算下可能还没有完成任何访问，退回先验最高的根着法
+  return rankedRoot[0]?.move ?? moves[0]
 }

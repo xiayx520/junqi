@@ -32,7 +32,7 @@ export const DEFAULT_AI_TUNING: AiTuning = {
   endgameKnowledgeWeight: 1,
   tacticalWeight: 1,
   styleWeight: 1,
-  endgameSearchMaxPieces: 10,
+  endgameSearchMaxPieces: 14,
   endgameHeuristicSamples: 12,
   endgameShallowSamples: 8,
   endgameShallowTopMoves: 10,
