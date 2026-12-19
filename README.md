@@ -30,7 +30,7 @@ npm run build   # 生产构建
 npm test        # 规则、AI 与联机测试
 npm run lint    # oxlint 静态检查
 npm run selfplay -- --games=2 --maxMoves=240
-# 离线自对弈调参：默认最高难度 mcts、暗棋视角、每个候选 2 局、单步预算 1600ms
+# 离线自对弈调参：默认最高难度 mcts、暗棋视角、每个候选 10 局、单步预算 1600ms
 npm run selfplay -- --games=4 --apply
 # 加 --apply 时，仅当最优候选得分严格高于 baseline 才自动写回 src/game/aiTuning.ts
 npm run selfplay -- --games=4 --fixedIterations=400 --report=reports/selfplay.json --apply --dry-run
@@ -177,37 +177,47 @@ npm run selfplay -- --games=4 --fixedIterations=400 --report=reports/selfplay.js
 - **失败降级**：浏览器不支持 Worker、Worker 报错或超时时，自动回退到同步 AI，保证电脑仍能走棋。
 - **规则型开局知识库**：规则带分组（进攻 / 防守 / 机动 / 配合 / 节奏 / 转换）、阶段与可调权重元数据，同类规则先按分组封顶再加总；开局前 24 步覆盖军旗守卫与邻位补防、行营 / 中央控制、铁路机动、工兵铁路连续机动与中央转场、大子推进节奏、小棋前场掩护、炸弹大子身后协防、中段向对手半场施压与同子连续移动惩罚；吃子和残局不受影响，偏好分不会覆盖战术搜索。
 - **残局知识库**：残局阶段结合公开棋盘、己方棋子与暗子信念，为工兵拆雷、保护最后工兵、向敌方军旗候选位置逼近、己方军旗回防 / 守邻位、行营与铁路机动、炸弹换大子、保护最后炸弹、避免非工兵踩雷与敌方少子时主动施压提供移动偏好；同样使用规则元数据、权重与分组上限；不读取暗子真实棋种。
-- **离线自对弈调参**：`npm run selfplay` 使用确定性随机种子让四个 AI 座位离线自对弈，默认采用最高难度 `mcts`、暗棋视角与 `1600ms` 单步预算，把知识库 / 战术 / 风格权重与残局搜索参数的候选配置和默认配置配对对抗（同一组种子、奇偶局交换阵营），输出胜率、和棋、截断率、步数、耗时、置信下界与最佳候选；支持 `--fixedIterations` 固定计算预算、`--report` 导出报告、`--dry-run` 预览；加 `--apply` 仅当最优候选置信下界超过 `baseline`（且得分更高）时自动写回 `src/game/aiTuning.ts`，`--force` 可强制写回最佳候选。
+- **离线自对弈调参**：`npm run selfplay` 使用确定性随机种子让四个 AI 座位离线自对弈，默认采用最高难度 `mcts`、暗棋视角与 `1600ms` 单步预算，把知识库 / 战术 / 风格权重与残局搜索参数的候选配置和默认配置配对对抗（同一组种子、奇偶局交换阵营，逐局计算相对于 baseline 的配对差值与置信下界），输出胜率、和棋、截断率、子力差、步数、耗时、参数触发统计与最佳候选；支持 `--truncation=material` 截断子力折算、`--fixedIterations` 固定迭代预算、`--jobs` 并行、`--only` 指定候选、`--stage=auto` 两阶段筛选、`--report` 导出报告、`--dry-run` 预览；加 `--apply` 仅当候选配对置信下界通过门槛、触发相关逻辑且满足最小局数 / 提升要求时自动写回 `src/game/aiTuning.ts`，`--force` 可强制写回最佳候选。
 - **残局模式**：剩余棋子不超过 18 枚时进入残局，使用加强的工兵拆雷 / 地雷防守评估，并提高信念抽样数、PUCT 深度、静态搜索预算与迭代上限。
 - **信息边界**：开局库只读取己方棋子和公开落点；残局评估运行在信念抽样局面上，不会读取暗子真实棋种。
 
 ### 离线自对弈调参参数
 
 ```bash
-npm run selfplay -- --seed=1 --games=2 --difficulty=mcts --visibility=dark --budget=1600 --maxMoves=240 --apply
+npm run selfplay -- --seed=1 --games=10 --difficulty=heuristic --visibility=dark --budget=1600 --maxMoves=320 --jobs=4 --stage=auto --apply
 ```
 
-| 参数 | 默认值 | 说明 |
-| --- | --- | --- |
-| `--seed=<n>` | `1` | 随机种子；所有候选权重使用同一组种子对比，同一种子可复现对局结果 |
-| `--games=<n>` | `2` | 每个候选权重的对局数；奇偶局会交换候选方与默认权重方的阵营，降低先手偏差 |
+| 参数 | 默认值    | 说明 |
+| --- |--------| --- |
+| `--seed=<n>` | `1`    | 随机种子；所有候选权重使用同一组种子对比，同一种子可复现对局结果 |
+| `--games=<n>` | `10`   | 每个候选权重的对局数；奇偶局会交换候选方与默认权重方的阵营，降低先手偏差 |
 | `--difficulty=<level>` | `mcts` | 自对弈 AI 难度：`random`（随机，不读取调参权重）/ `heuristic`（启发式）/ `search`（浅层搜索）/ `mcts`（最高难度 PUCT） |
 | `--visibility=<mode>` | `dark` | 明暗模式：`open`（全明）/ `partner`（双明）/ `dark`（四暗，默认暗棋视角） |
 | `--budget=<ms>` | `1600` | 每步搜索时间预算（毫秒），主要影响 `search` / `mcts` 难度 |
-| `--maxMoves=<n>` | `240` | 单局最大步数；超过后记为 `truncated`（截断），在评分中按和棋处理 |
-| `--fixedIterations=<n>` | 关闭 | 固定 MCTS 迭代次数并给足时间上限，让搜索参数对比不受机器耗时波动影响 |
-| `--confidenceZ=<n>` | `1.96` | 置信下界系数；用于 `scoreLower` 与自动写回门槛判定 |
-| `--apply` | 关闭 | 跑完后自动写回最优配置到 `src/game/aiTuning.ts`；仅当推荐候选的置信下界高于 `baseline` 时生效，否则保持原配置并在输出 `applied` 字段说明原因 |
-| `--force` | 关闭 | 与 `--apply` 配合时跳过置信度门槛，强制写回得分最高的候选 |
-| `--dry-run` | 关闭 | 与 `--apply` 配合时只计算写回结果，不实际修改 `aiTuning.ts` |
-| `--report=<path>` | 关闭 | 将完整评估结果另存为 JSON 报告，相对路径按项目根目录解析 |
+| `--maxMoves=<n>` | `320`  | 单局最大步数；超过后记为 `truncated`（截断） |
+| `--truncation=<mode>` | `material` | 截断计分方式：`material` 按终局双方子力差折算得分；`draw` 统一按和棋 0.5 计分 |
+| `--fixedIterations=<n>` | 关闭     | 固定 MCTS 迭代次数并取消时间上限（由迭代次数决定搜索量），让搜索参数对比可复现 |
+| `--confidenceZ=<n>` | `1.96` | 置信下界系数；用于 `scoreLower`、配对 `deltaLower` 与自动写回门槛判定 |
+| `--minGames=<n>` | `10`   | `--apply` 要求的最佳候选最少对局数，样本不足时跳过写回 |
+| `--minDelta=<n>` | `0`    | 配对平均得分提升的最小门槛（候选得分 - baseline 得分） |
+| `--jobs=<n>` | `1`    | 并行 Worker 数量；多候选同时跑自对弈（每个 Worker 独立加载 AI 模块） |
+| `--only=<ids>` | 全部候选 | 仅评估指定候选 ID（逗号分隔）；会自动补充 `baseline` 作为基准 |
+| `--stage=auto` | 关闭     | 两阶段评估：先用 `--screenGames` 局数快速筛选，再对存活候选跑完整 `--games` |
+| `--screenGames=<n>` | `min(4, games)` | 两阶段评估的第一阶段每组对局数 |
+| `--apply` | 关闭     | 跑完后自动写回最优配置到 `src/game/aiTuning.ts`；仅当配对置信下界 `deltaLower > minDelta`、达到 `minGames` 且候选确实触发相关逻辑时生效，否则跳过并在输出 `applied` 字段说明原因 |
+| `--force` | 关闭     | 与 `--apply` 配合时跳过关卡，强制写回得分最高的候选 |
+| `--dry-run` | 关闭     | 与 `--apply` 配合时只计算写回结果，不实际修改 `aiTuning.ts` |
+| `--report=<path>` | 关闭     | 将完整评估结果另存为 JSON 报告，相对路径按项目根目录解析 |
 
 输出 JSON 字段：
 
-- `results`：按 `score` 降序排列的候选结果，包含 `wins` / `losses` / `draws` / `truncated` / `avgMoves` / `avgDurationMs` / `scoreLower` / `beatsBaseline`。
-- `score`：候选方得分，计算方式为 `(wins + draws * 0.5) / games`；`truncated` 计入和棋；`scoreLower` 为按 `--confidenceZ` 计算的置信下界。
-- `best`：得分最高的候选及其完整权重。
-- `recommended`：达到置信度门槛的推荐候选；若没有候选显著优于 `baseline`，则为 `baseline`。
+- `results`：按配对提升排序的候选结果，包含 `wins` / `losses` / `draws` / `truncated` / `avgMoves` / `avgDurationMs` / `score` / `scoreLower` / `scoreDelta` / `deltaLower` / `beatsBaseline` / `effectObserved` / `activation` / `truncatedRate` / `avgMaterialDiff`。
+- `score`：候选方得分；`--truncation=draw` 时截断按和棋 0.5 计分，`material` 时按终局子力差折算；`scoreLower` 为候选自身得分置信下界。
+- `scoreDelta` / `deltaLower`：候选与 `baseline` 在同种子、同阵营下的配对平均差值与置信下界；`beatsBaseline` 要求 `deltaLower > minDelta` 且候选逻辑确实被触发。
+- `activation`：触发统计，记录开局库、残局知识库、极小残局搜索、启发式 / 浅层 / MCTS / 随机决策的着法次数；候选修改的参数未触发时 `effectObserved=false`。
+- `best`：综合提升最高的候选及其完整权重。
+- `recommended`：达到配对置信门槛的推荐候选；若没有候选显著优于 `baseline`，则为 `baseline`。
+- `stage`：仅在 `--stage=auto` 时出现，记录筛选局数、存活候选与第一阶段摘要。
 - `applied`：仅在传入 `--apply` 时出现，包含写回文件、候选 ID、权重、`changed`、`dryRun` 或跳过原因；传入 `--report` 时还会记录 `report` 路径。
 
 > 默认 `mcts + 1600ms` 单局耗时较长，正式调参建议增大 `--games` 并使用空闲时间运行；快速试跑可指定 `--difficulty=heuristic` 或减小 `--maxMoves`。
@@ -378,7 +388,8 @@ npm run preview    # 预览生产构建时同样挂载联机服务
 ```text
 vite.config.ts          # Vite 配置：开发 / 预览服务器挂载 /ws 联机网关
 scripts/
-└── selfPlay.mjs        # 离线自对弈调参 CLI（通过 Vite SSR 加载 AI 模块）
+├── selfPlay.mjs        # 离线自对弈调参 CLI（筛选、并行、配对评估与写回）
+└── selfPlayWorker.mjs  # 自对弈并行 Worker：加载 AI 模块并评估候选
 server/
 ├── room.ts             # 权威房间状态机：布阵、走子、求和、投降、托管、结算与回放校验
 ├── roomServer.ts       # /ws 网关：连接上下文、广播、断线、回合 / AI 代管定时器、限流、令牌轮换

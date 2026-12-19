@@ -31,6 +31,9 @@ describe('离线自对弈调参', () => {
     expect(second.moves).toBe(first.moves)
     expect(first.moves).toBeLessThanOrEqual(8)
     expect(first.truncated).toBe(first.winner === null)
+    expect(first.teamMaterial).toHaveLength(2)
+    expect(first.activation.randomMoves).toBe(first.moves)
+    expect(first.activation.openingBookMoves).toBe(0)
   })
 
   it('离线调参对候选权重评估并返回最佳配置', () => {
@@ -107,5 +110,86 @@ describe('离线自对弈调参', () => {
     expect(tuned.mctsC).toBe(60)
     expect(tuned.mctsWorlds).toBe(4)
     expect(tuned.mctsMaxIterations).toBe(128)
+  })
+
+  it('配对比较输出差值置信下界，同配置候选不会优于 baseline', () => {
+    const result = runOfflineTuning({
+      seed: 5,
+      gamesPerCandidate: 2,
+      difficulty: 'random',
+      visibility: 'open',
+      maxMoves: 4,
+      truncationScoring: 'material',
+      candidates: [
+        { id: 'baseline', tuning: {} },
+        { id: 'copy', tuning: {} },
+      ],
+    })
+    expect(result.truncationScoring).toBe('material')
+    const baseline = result.results.find((item) => item.id === 'baseline')
+    const copy = result.results.find((item) => item.id === 'copy')
+    expect(baseline?.scoreDelta).toBe(0)
+    expect(baseline?.deltaLower).toBe(0)
+    expect(copy?.scoreDelta).toBeCloseTo(0)
+    expect(copy?.deltaLower).toBeCloseTo(0)
+    expect(copy?.beatsBaseline).toBe(false)
+  })
+
+  it('候选参数未触发相关逻辑时标记为未生效', () => {
+    const result = runOfflineTuning({
+      seed: 5,
+      gamesPerCandidate: 2,
+      difficulty: 'random',
+      visibility: 'open',
+      maxMoves: 4,
+      candidates: [
+        { id: 'baseline', tuning: {} },
+        { id: 'endgame-strong', tuning: { endgameKnowledgeWeight: 1.4 } },
+      ],
+    })
+    const candidate = result.results.find((item) => item.id === 'endgame-strong')
+    expect(candidate?.activation?.endgameBookMoves).toBe(0)
+    expect(candidate?.effectObserved).toBe(false)
+    expect(candidate?.beatsBaseline).toBe(false)
+  })
+
+  it('自动写回支持配对差值、最小局数与最小提升门槛', () => {
+    const paired = (
+      id: string,
+      deltaLower: number,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      id,
+      tuning: { ...DEFAULT_AI_TUNING, openingWeight: 1.35 },
+      games: 30,
+      wins: 10,
+      losses: 8,
+      draws: 12,
+      truncated: 0,
+      score: 0.55,
+      scoreDelta: deltaLower + 0.03,
+      deltaLower,
+      effectObserved: true,
+      avgMoves: 100,
+      avgDurationMs: 10,
+      ...extra,
+    })
+    const baseline = paired('baseline', 0)
+    const best = paired('opening-strong', 0.02)
+    const makeResult = (candidate: ReturnType<typeof paired>): OfflineTuningResult => ({
+      seed: 1,
+      gamesPerCandidate: 30,
+      difficulty: 'heuristic',
+      visibility: 'dark',
+      results: [candidate, baseline],
+      best: candidate,
+    })
+    expect(decideAutoApply(makeResult(best)).apply).toBe(true)
+    expect(decideAutoApply(makeResult(best), { minGames: 40 }).apply).toBe(false)
+    expect(decideAutoApply(makeResult(best), { minDelta: 0.05 }).apply).toBe(false)
+    expect(decideAutoApply(makeResult(paired('opening-strong', -0.01))).apply).toBe(false)
+    expect(
+      decideAutoApply(makeResult(paired('opening-strong', 0.02, { effectObserved: false }))).apply,
+    ).toBe(false)
   })
 })

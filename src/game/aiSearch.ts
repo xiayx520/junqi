@@ -7,7 +7,7 @@ import { analyzeThreats } from './aiThreats.ts'
 import { styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
 import { endgameKnowledgeBonus } from './aiEndgameBook.ts'
-import { resolveTuning, type AiTuning } from './aiTuning.ts'
+import { DEFAULT_AI_TUNING, resolveTuning, type AiTuning } from './aiTuning.ts'
 import { TranspositionTable, hashGameState } from './aiTransposition.ts'
 import type { Board, GameState, Move, Seat, Team } from './types.ts'
 import type { BeliefModel } from './aiBelief.ts'
@@ -453,11 +453,16 @@ export const chooseMcts = (
   })
   const tables = roots.map(() => new TranspositionTable(24_000))
 
-  const budget = Math.max(20, Math.min(timeBudgetMs, 3000))
-  const deadline = now() + budget
-  const iterationCap = endgame
-    ? Math.max(maxIterations, ENDGAME.mctsMaxIterations)
-    : maxIterations
+  // 固定迭代预算模式传入 Infinity 时不做时间截止，由迭代上限决定搜索量
+  const budget = Number.isFinite(timeBudgetMs)
+    ? Math.max(20, Math.min(timeBudgetMs, 3000))
+    : Number.POSITIVE_INFINITY
+  const deadline = Number.isFinite(budget) ? now() + budget : Number.POSITIVE_INFINITY
+  // 默认预算时残局提高迭代上限；显式传入更小的固定迭代预算时严格按上限执行
+  const iterationCap =
+    endgame && maxIterations >= DEFAULT_AI_TUNING.mctsMaxIterations
+      ? Math.max(maxIterations, ENDGAME.mctsMaxIterations)
+      : maxIterations
   let iterations = 0
 
   while (iterations < iterationCap && now() < deadline) {

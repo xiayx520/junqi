@@ -1,7 +1,11 @@
 import { chooseAiMove } from './ai.ts'
 import { createAiGameLayouts } from './aiLayout.ts'
+import { OPENING_PLIES } from './aiBook.ts'
+import { isEndgame } from './aiEndgame.ts'
+import { PIECE_VALUE } from './aiEval.ts'
 import { DEFAULT_AI_TUNING, resolveTuning, type AiTuning } from './aiTuning.ts'
 import { applyMove, createGame } from './engine.ts'
+import { teamOf } from './pieces.ts'
 import { mulberry32 } from './setup.ts'
 import type {
   AiDifficulty,
@@ -12,6 +16,40 @@ import type {
 } from './types.ts'
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+export type TruncationScoring = 'draw' | 'material'
+// 截断时按子力差折算得分的尺度：差值 60 分约对应 73% 胜率
+const MATERIAL_SCORE_SCALE = 60
+
+export interface ActivationStats {
+  openingBookMoves: number
+  endgameBookMoves: number
+  endgameSearchMoves: number
+  heuristicMoves: number
+  shallowMoves: number
+  mctsMoves: number
+  randomMoves: number
+}
+
+export const emptyActivation = (): ActivationStats => ({
+  openingBookMoves: 0,
+  endgameBookMoves: 0,
+  endgameSearchMoves: 0,
+  heuristicMoves: 0,
+  shallowMoves: 0,
+  mctsMoves: 0,
+  randomMoves: 0,
+})
+
+const addActivation = (target: ActivationStats, source: ActivationStats): void => {
+  target.openingBookMoves += source.openingBookMoves
+  target.endgameBookMoves += source.endgameBookMoves
+  target.endgameSearchMoves += source.endgameSearchMoves
+  target.heuristicMoves += source.heuristicMoves
+  target.shallowMoves += source.shallowMoves
+  target.mctsMoves += source.mctsMoves
+  target.randomMoves += source.randomMoves
+}
 
 export interface SelfPlayGameOptions {
   seed: number
@@ -33,7 +71,13 @@ export interface SelfPlayGameResult {
   truncated: boolean
   moves: number
   durationMs: number
+  // 终局双方子力（军旗不计分），用于截断时按子力优势折算结果
+  teamMaterial: [number, number]
+  activation: ActivationStats
 }
+
+const materialOutcome = (diff: number): number =>
+  0.5 + 0.5 * Math.tanh(diff / MATERIAL_SCORE_SCALE)
 
 /**
  * 离线自对弈：四个座位均由单机 AI 决策，不使用界面与 Worker，
@@ -50,22 +94,43 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
   const moveRng = mulberry32((seed ^ 0x9e3779b9) >>> 0)
   const start = now()
   const fixedIterations = options.fixedIterations
+  const activation = emptyActivation()
 
   while (game.winner === null && game.moveCount < maxMoves) {
     const rawTuning = options.tuningForSeat
       ? options.tuningForSeat(game.turn)
       : options.tuning
+    const seatTuning = resolveTuning(rawTuning)
     const tuning =
       fixedIterations !== undefined
-        ? { ...rawTuning, mctsMaxIterations: fixedIterations }
-        : rawTuning
+        ? { ...seatTuning, mctsMaxIterations: fixedIterations }
+        : seatTuning
+
+    const pieceCount = Object.values(game.board).filter(Boolean).length
+    const endgameState = isEndgame(game)
+    if (difficulty === 'random') {
+      activation.randomMoves += 1
+    } else {
+      if (endgameState && pieceCount <= seatTuning.endgameSearchMaxPieces) {
+        activation.endgameSearchMoves += 1
+      } else if (endgameState) {
+        activation.endgameBookMoves += 1
+      }
+      if (!endgameState && game.moveCount < OPENING_PLIES) activation.openingBookMoves += 1
+      if (difficulty === 'heuristic') activation.heuristicMoves += 1
+      else if (difficulty === 'search') activation.shallowMoves += 1
+      else if (difficulty === 'mcts') activation.mctsMoves += 1
+    }
+
     const move = chooseAiMove(game, game.turn, visibility, {
       difficulty,
       rng: moveRng,
       records,
-      // 固定迭代预算时给足时间上限，让迭代次数而不是机器速度决定搜索量
+      // 固定迭代预算时不再受时间上限截断（主要针对 MCTS 搜索）
       timeBudgetMs:
-        options.timeBudgetMs ?? (fixedIterations !== undefined ? 3000 : 800),
+        fixedIterations !== undefined && difficulty === 'mcts'
+          ? Number.POSITIVE_INFINITY
+          : options.timeBudgetMs ?? (fixedIterations !== undefined ? 3000 : 800),
       tuning,
     })
     if (!move) break
@@ -74,12 +139,21 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
     game = result.state
   }
 
+  const teamMaterial: [number, number] = [0, 0]
+  for (const piece of Object.values(game.board)) {
+    if (!piece) continue
+    const team = game.teams?.[piece.owner] ?? teamOf(piece.owner)
+    teamMaterial[team] += PIECE_VALUE[piece.type]
+  }
+
   return {
     seed,
     winner: game.winner,
     truncated: game.winner === null,
     moves: game.moveCount,
     durationMs: now() - start,
+    teamMaterial,
+    activation,
   }
 }
 
@@ -97,7 +171,13 @@ export interface OfflineTuningOptions {
   maxMoves?: number
   fixedIterations?: number
   confidenceZ?: number
+  truncationScoring?: TruncationScoring
+  minDelta?: number
   candidates?: OfflineTuningCandidate[]
+}
+
+export interface CandidateEvaluationContext {
+  baselineOutcomes?: number[]
 }
 
 export interface OfflineCandidateResult {
@@ -109,9 +189,16 @@ export interface OfflineCandidateResult {
   draws: number
   truncated: number
   score: number
-  // 置信区间下界与基准对比结果；旧候选数据或测试夹具可省略
+  // 兼容旧夹具：候选自身得分置信下界
   scoreLower?: number
+  // 配对差值：候选同种子、同阵营结果减去 baseline 同种子结果
+  scoreDelta?: number
+  deltaLower?: number
   beatsBaseline?: boolean
+  effectObserved?: boolean
+  activation?: ActivationStats
+  truncatedRate?: number
+  avgMaterialDiff?: number
   avgMoves: number
   avgDurationMs: number
 }
@@ -121,6 +208,7 @@ export interface OfflineTuningResult {
   gamesPerCandidate: number
   difficulty: AiDifficulty
   visibility: VisibilityMode
+  truncationScoring?: TruncationScoring
   results: OfflineCandidateResult[]
   best: OfflineCandidateResult
   recommended?: OfflineCandidateResult
@@ -133,11 +221,48 @@ export interface AutoApplyDecision {
   reason: string
 }
 
+const FEATURE_ACTIVATION: Partial<
+  Record<keyof AiTuning, Array<keyof ActivationStats>>
+> = {
+  openingWeight: ['openingBookMoves'],
+  endgameKnowledgeWeight: ['endgameBookMoves'],
+  tacticalWeight: ['heuristicMoves', 'shallowMoves', 'mctsMoves'],
+  styleWeight: ['heuristicMoves', 'shallowMoves', 'mctsMoves'],
+  endgameSearchMaxPieces: ['endgameSearchMoves'],
+  endgameHeuristicSamples: ['endgameBookMoves'],
+  endgameShallowSamples: ['endgameBookMoves'],
+  endgameShallowTopMoves: ['endgameBookMoves'],
+  endgameShallowReplies: ['endgameBookMoves'],
+  quiescenceDepth: ['mctsMoves', 'endgameSearchMoves'],
+  quiescenceEndgameDepth: ['mctsMoves', 'endgameSearchMoves'],
+  mctsC: ['mctsMoves'],
+  mctsDepth: ['mctsMoves'],
+  mctsEndgameDepth: ['mctsMoves'],
+  mctsWorlds: ['mctsMoves'],
+  mctsEndgameWorlds: ['mctsMoves'],
+  mctsMaxIterations: ['mctsMoves'],
+}
+
+const observedEffect = (
+  overrides: Partial<AiTuning>,
+  activation: ActivationStats,
+): boolean => {
+  const keys = Object.keys(overrides) as Array<keyof AiTuning>
+  if (keys.length === 0) return true
+  return keys.some((key) => {
+    const activations = FEATURE_ACTIVATION[key] ?? []
+    return activations.some((field) => activation[field] > 0)
+  })
+}
+
 /**
- * 自动写回判定：只有最佳候选严格优于 baseline（且置信下界超过基准，若已计算）
- * 才接受；基线本身或同分候选不会覆盖默认参数。
+ * 自动写回判定：优先使用配对差值置信下界（deltaLower > 0），
+ * 兼容只有 score / scoreLower 的旧候选数据；基线本身或未生效候选不会覆盖默认参数。
  */
-export const decideAutoApply = (result: OfflineTuningResult): AutoApplyDecision => {
+export const decideAutoApply = (
+  result: OfflineTuningResult,
+  options: { minGames?: number; minDelta?: number } = {},
+): AutoApplyDecision => {
   const { best } = result
   const baseline = result.results.find((item) => item.id === 'baseline')
   const base = baseline && baseline.id !== best.id ? baseline : undefined
@@ -148,6 +273,44 @@ export const decideAutoApply = (result: OfflineTuningResult): AutoApplyDecision 
       tuning: best.tuning,
       candidateId: best.id,
       reason: '最佳候选为 baseline，无需修改默认参数',
+    }
+  }
+  if (best.effectObserved === false) {
+    return {
+      apply: false,
+      tuning: best.tuning,
+      candidateId: best.id,
+      reason: '候选参数在本次对局中未触发相关逻辑',
+    }
+  }
+  const minGames = options.minGames ?? 1
+  if (best.games < minGames) {
+    return {
+      apply: false,
+      tuning: best.tuning,
+      candidateId: best.id,
+      reason: `候选对局数 ${best.games} 少于最小门槛 ${minGames}`,
+    }
+  }
+  const hasPaired =
+    typeof best.deltaLower === 'number' || typeof best.scoreDelta === 'number'
+  if (hasPaired) {
+    const minDelta = options.minDelta ?? 0
+    const delta = best.scoreDelta ?? best.deltaLower ?? 0
+    const deltaLower = best.deltaLower ?? delta
+    if (delta > minDelta && deltaLower > 0) {
+      return {
+        apply: true,
+        tuning: best.tuning,
+        candidateId: best.id,
+        reason: '候选配对差值置信下界高于 baseline',
+      }
+    }
+    return {
+      apply: false,
+      tuning: best.tuning,
+      candidateId: best.id,
+      reason: '候选配对差值未达到置信度或最小提升门槛',
     }
   }
   const confidenceOk = best.scoreLower === undefined || best.scoreLower > baselineScore
@@ -185,28 +348,37 @@ export const DEFAULT_TUNING_CANDIDATES: OfflineTuningCandidate[] = [
 
 const DEFAULT_TEAM: Record<Seat, Team> = { 0: 0, 1: 1, 2: 0, 3: 1 }
 
-/**
- * 评估单个候选权重：候选方与默认权重方对抗，
- * 奇偶局交换阵营，并使用同一组种子做配对比较，降低座位与先手偏差。
- */
-export const evaluateTuningCandidate = (
+interface SeriesResult {
+  outcomes: number[]
+  wins: number
+  losses: number
+  draws: number
+  truncated: number
+  totalMoves: number
+  totalDurationMs: number
+  materialDiffSum: number
+  activation: ActivationStats
+}
+
+const simulateSeries = (
   candidate: OfflineTuningCandidate,
-  options: OfflineTuningOptions = {},
-): OfflineCandidateResult => {
+  options: OfflineTuningOptions,
+): SeriesResult => {
   const seedBase = options.seed ?? 1
   const games = Math.max(1, options.gamesPerCandidate ?? 2)
   const difficulty: AiDifficulty = options.difficulty ?? 'heuristic'
   const visibility: VisibilityMode = options.visibility ?? 'dark'
-  const confidenceZ = options.confidenceZ ?? 1.96
+  const truncationScoring: TruncationScoring = options.truncationScoring ?? 'draw'
   const candidateTuning = resolveTuning(candidate.tuning)
+  const outcomes: number[] = []
+  const activation = emptyActivation()
   let wins = 0
   let losses = 0
   let draws = 0
   let truncated = 0
   let totalMoves = 0
   let totalDurationMs = 0
-  let outcomeSum = 0
-  let outcomeSquareSum = 0
+  let materialDiffSum = 0
 
   for (let index = 0; index < games; index += 1) {
     const candidateTeam: Team = index % 2 === 0 ? 0 : 1
@@ -220,6 +392,11 @@ export const evaluateTuningCandidate = (
       tuningForSeat: (seat) =>
         DEFAULT_TEAM[seat] === candidateTeam ? candidateTuning : DEFAULT_AI_TUNING,
     })
+    const otherTeam: Team = candidateTeam === 0 ? 1 : 0
+    const materialDiff = result.teamMaterial[candidateTeam] - result.teamMaterial[otherTeam]
+    materialDiffSum += materialDiff
+    addActivation(activation, result.activation)
+
     let outcome = 0.5
     if (result.truncated) truncated += 1
     if (result.winner === candidateTeam) {
@@ -227,61 +404,154 @@ export const evaluateTuningCandidate = (
       outcome = 1
     } else if (result.winner === null || result.winner === 'draw') {
       draws += 1
+      outcome =
+        result.truncated && truncationScoring === 'material'
+          ? materialOutcome(materialDiff)
+          : 0.5
     } else {
       losses += 1
       outcome = 0
     }
-    outcomeSum += outcome
-    outcomeSquareSum += outcome * outcome
+    outcomes.push(outcome)
     totalMoves += result.moves
     totalDurationMs += result.durationMs
   }
 
-  const score = games > 0 ? outcomeSum / games : 0
-  const variance =
-    games > 1 ? Math.max(0, (outcomeSquareSum - (outcomeSum * outcomeSum) / games) / (games - 1)) : 0.25
-  const standardError = Math.sqrt(variance / games)
-  const scoreLower = Math.max(0, Math.min(1, score - confidenceZ * standardError))
-
   return {
-    id: candidate.id,
-    tuning: candidateTuning,
-    games,
+    outcomes,
     wins,
     losses,
     draws,
     truncated,
-    score,
-    scoreLower,
-    beatsBaseline: false,
-    avgMoves: totalMoves / games,
-    avgDurationMs: totalDurationMs / games,
+    totalMoves,
+    totalDurationMs,
+    materialDiffSum,
+    activation,
   }
 }
 
-export const runOfflineTuning = (
+const sampleVariance = (values: number[]): number => {
+  if (values.length <= 1) return 0.25
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length
+  const squares = values.reduce((sum, value) => sum + (value - mean) ** 2, 0)
+  return Math.max(0, squares / (values.length - 1))
+}
+
+const buildCandidateResult = (
+  candidate: OfflineTuningCandidate,
+  series: SeriesResult,
+  baselineOutcomes: number[],
+  options: OfflineTuningOptions,
+): OfflineCandidateResult => {
+  const games = series.outcomes.length
+  const confidenceZ = options.confidenceZ ?? 1.96
+  const minDelta = options.minDelta ?? 0
+  const score =
+    games > 0 ? series.outcomes.reduce((sum, value) => sum + value, 0) / games : 0
+  const standardError = Math.sqrt(sampleVariance(series.outcomes) / games)
+  const scoreLower = Math.max(0, Math.min(1, score - confidenceZ * standardError))
+  const diffs = series.outcomes.map(
+    (outcome, index) => outcome - (baselineOutcomes[index] ?? 0.5),
+  )
+  const scoreDelta = diffs.reduce((sum, value) => sum + value, 0) / Math.max(1, diffs.length)
+  const deltaSe = Math.sqrt(sampleVariance(diffs) / Math.max(1, diffs.length))
+  const deltaLower = scoreDelta - confidenceZ * deltaSe
+  const effectObserved = observedEffect(candidate.tuning, series.activation)
+  const beatsBaseline =
+    candidate.id !== 'baseline' &&
+    effectObserved &&
+    deltaLower > minDelta
+
+  return {
+    id: candidate.id,
+    tuning: resolveTuning(candidate.tuning),
+    games,
+    wins: series.wins,
+    losses: series.losses,
+    draws: series.draws,
+    truncated: series.truncated,
+    score,
+    scoreLower,
+    scoreDelta,
+    deltaLower,
+    beatsBaseline,
+    effectObserved,
+    activation: series.activation,
+    truncatedRate: games > 0 ? series.truncated / games : 0,
+    avgMaterialDiff: games > 0 ? series.materialDiffSum / games : 0,
+    avgMoves: games > 0 ? series.totalMoves / games : 0,
+    avgDurationMs: games > 0 ? series.totalDurationMs / games : 0,
+  }
+}
+
+/**
+ * 预先计算 baseline 在同组种子 / 阵营下的逐局结果，
+ * 供所有候选做配对差值比较，同时避免重复跑 baseline。
+ */
+export const prepareBaselineEvaluation = (
+  candidate: OfflineTuningCandidate = { id: 'baseline', tuning: {} },
+  options: OfflineTuningOptions = {},
+): { result: OfflineCandidateResult; outcomes: number[] } => {
+  const baselineCandidate: OfflineTuningCandidate = { ...candidate, id: 'baseline' }
+  const series = simulateSeries(baselineCandidate, options)
+  const result = buildCandidateResult(
+    baselineCandidate,
+    series,
+    series.outcomes,
+    options,
+  )
+  return { result, outcomes: series.outcomes }
+}
+
+/**
+ * 评估单个候选权重：候选方与默认权重方对抗，奇偶局交换阵营，
+ * 并与 baseline 在同种子、同阵营下的结果做配对差值比较。
+ */
+export const evaluateTuningCandidate = (
+  candidate: OfflineTuningCandidate,
+  options: OfflineTuningOptions = {},
+  context: CandidateEvaluationContext = {},
+): OfflineCandidateResult => {
+  const series = simulateSeries(candidate, options)
+  let baselineOutcomes = context.baselineOutcomes
+  if (!baselineOutcomes) {
+    baselineOutcomes =
+      candidate.id === 'baseline'
+        ? series.outcomes
+        : prepareBaselineEvaluation({ id: 'baseline', tuning: {} }, options).outcomes
+  }
+  return buildCandidateResult(candidate, series, baselineOutcomes, options)
+}
+
+export const finalizeOfflineTuning = (
+  rawResults: OfflineCandidateResult[],
   options: OfflineTuningOptions = {},
 ): OfflineTuningResult => {
-  const candidates = options.candidates ?? DEFAULT_TUNING_CANDIDATES
   const gamesPerCandidate = Math.max(1, options.gamesPerCandidate ?? 2)
-  // 所有候选使用同一组对局种子，便于横向比较
-  const rawResults = candidates
-    .map((candidate) =>
-      evaluateTuningCandidate(candidate, {
-        ...options,
-        gamesPerCandidate,
-      }),
-    )
-    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
-  const baseline = rawResults.find((item) => item.id === 'baseline')
+  const minDelta = options.minDelta ?? 0
+  const sorted = [...rawResults].sort((a, b) => {
+    const aDelta = a.scoreDelta ?? a.score
+    const bDelta = b.scoreDelta ?? b.score
+    return bDelta - aDelta || b.score - a.score || a.id.localeCompare(b.id)
+  })
+  const baseline = sorted.find((item) => item.id === 'baseline')
   const baselineScore = baseline?.score ?? 0.5
-  const results = rawResults.map((item) => ({
-    ...item,
-    beatsBaseline:
-      item.id !== 'baseline' &&
-      item.score > baselineScore &&
-      (item.scoreLower ?? item.score) > baselineScore,
-  }))
+  const results = sorted.map((item) => {
+    let beatsBaseline = item.beatsBaseline ?? false
+    if (typeof item.deltaLower === 'number') {
+      beatsBaseline =
+        item.id !== 'baseline' &&
+        item.effectObserved !== false &&
+        item.deltaLower > minDelta
+    } else {
+      beatsBaseline =
+        item.id !== 'baseline' &&
+        item.effectObserved !== false &&
+        item.score > baselineScore &&
+        (item.scoreLower ?? item.score) > baselineScore
+    }
+    return { ...item, beatsBaseline }
+  })
   const best = results[0]
   const recommended =
     results.find((item) => item.beatsBaseline) ?? baseline ?? best
@@ -290,8 +560,29 @@ export const runOfflineTuning = (
     gamesPerCandidate,
     difficulty: options.difficulty ?? 'heuristic',
     visibility: options.visibility ?? 'dark',
+    truncationScoring: options.truncationScoring ?? 'draw',
     results,
     best,
     recommended,
   }
+}
+
+export const runOfflineTuning = (
+  options: OfflineTuningOptions = {},
+): OfflineTuningResult => {
+  const candidates = options.candidates ?? DEFAULT_TUNING_CANDIDATES
+  const baselineCandidate =
+    candidates.find((candidate) => candidate.id === 'baseline') ?? {
+      id: 'baseline',
+      tuning: {},
+    }
+  const prepared = prepareBaselineEvaluation(baselineCandidate, options)
+  const rawResults = candidates.map((candidate) =>
+    candidate.id === 'baseline'
+      ? prepared.result
+      : evaluateTuningCandidate(candidate, options, {
+          baselineOutcomes: prepared.outcomes,
+        }),
+  )
+  return finalizeOfflineTuning(rawResults, options)
 }
