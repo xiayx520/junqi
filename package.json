@@ -11,7 +11,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "selfplay": "node scripts/selfPlay.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -6,6 +6,8 @@ import { tacticalBonus } from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
+import { endgameKnowledgeBonus } from './aiEndgameBook.ts'
+import { resolveTuning, type AiTuning } from './aiTuning.ts'
 import { TranspositionTable, hashGameState } from './aiTransposition.ts'
 import type { Board, GameState, Move, Seat, Team } from './types.ts'
 import type { BeliefModel } from './aiBelief.ts'
@@ -384,22 +386,27 @@ export const chooseMcts = (
   maxIterations = 4000,
   sampleBoard?: () => Board,
   style?: StyleModel,
+  tuningOverrides?: Partial<AiTuning>,
 ): Move | null => {
   const moves = getAllLegalMoves(game, seat)
   if (moves.length === 0) return null
 
   const endgame = isEndgame(game)
+  const tuning = resolveTuning(tuningOverrides)
   const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
-  // 启发式先验：在信念抽样局面上用快速评估预排候选，并叠加开局库、战术与风格偏好
+  // 启发式先验：在信念抽样局面上用快速评估预排候选，并叠加开局 / 残局知识库、战术与风格偏好
   const priorBoards = Array.from({ length: endgame ? 10 : 6 }, () => drawBoard())
   const priors = moves.map((move) => {
     let total = 0
     for (const board of priorBoards) total += quickMoveScore(board, move, () => 0)
     let prior =
       total / priorBoards.length +
-      openingBonus(game, seat, move) +
-      tacticalBonus(game, seat, move, belief) +
-      styleAdjustment(game, seat, move, style?.team)
+      openingBonus(game, seat, move) * tuning.openingWeight +
+      (endgame
+        ? endgameKnowledgeBonus(game, seat, move, belief) * tuning.endgameKnowledgeWeight
+        : 0) +
+      tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight +
+      styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
     // 避免同一枚棋子在原地反复折返，减少无意义的循环
     if (
       game.record?.seat === seat &&

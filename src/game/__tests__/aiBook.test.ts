@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { OPENING_PLIES, openingBonus } from '../aiBook'
+import {
+  OPENING_PLIES,
+  OPENING_RULES,
+  buildOpeningContext,
+  openingBonus,
+} from '../aiBook'
 import { isEndgame } from '../aiEndgame'
 import { homeNodeId } from '../board'
 import { createGame } from '../engine'
@@ -43,5 +48,36 @@ describe('规则型开局库', () => {
     expect(isEndgame(game)).toBe(true)
     const move = getAllLegalMoves(game, 0)[0]
     expect(openingBonus(game, 0, move)).toBe(0)
+  })
+
+  it('开局规则表包含唯一规则并覆盖大子节奏 / 炸弹协防 / 工兵机动', () => {
+    const ids = OPENING_RULES.map((rule) => rule.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'bigPieceRhythm',
+        'bombSupport',
+        'engineerRailChain',
+        'smallPieceScreen',
+        'crossingTempo',
+      ]),
+    )
+    expect(OPENING_RULES.every((rule) => rule.description.length > 0)).toBe(true)
+  })
+
+  it('炸弹移动到己方大子身后获得协防加分', () => {
+    const layouts = emptyLayouts()
+    const commanderNode = homeNodeId(0, 3, 2)
+    const bombTarget = homeNodeId(0, 2, 2)
+    const bombStart = homeNodeId(0, 4, 2)
+    layouts[0][commanderNode] = 'commander'
+    layouts[0][bombStart] = 'bomb'
+    layouts[0][homeNodeId(0, 0, 0)] = 'flag'
+    const game = createGame(layouts)
+    const move = { from: bombStart, to: bombTarget }
+    const context = buildOpeningContext(game, 0, move)
+    expect(context).not.toBeNull()
+    const bombSupport = OPENING_RULES.find((rule) => rule.id === 'bombSupport')
+    expect(context && bombSupport ? bombSupport.bonus(context) : 0).toBeGreaterThan(0)
   })
 })

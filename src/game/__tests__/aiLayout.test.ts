@@ -72,7 +72,9 @@ describe('规则化 AI 布阵', () => {
     }
   })
 
-  it('四套阵型倾向均合法，地雷 / 师长炸弹配合 / 工兵落点符合规则', () => {
+  it('八套阵型倾向均合法，地雷 / 师长炸弹配合 / 工兵落点符合规则', () => {
+    expect(FORMATION_IDS).toHaveLength(8)
+    expect(new Set(FORMATION_IDS).size).toBe(8)
     for (const formation of FORMATION_IDS) {
       for (const seat of [0, 1, 2, 3] as Seat[]) {
         for (let seed = 0; seed < 6; seed += 1) {
@@ -176,6 +178,29 @@ describe('规则化 AI 布阵', () => {
       expect(bombs.size).toBeGreaterThan(1)
       expect(engineers.size).toBeGreaterThan(1)
     }
+  })
+
+  it('左右钩击阵型分别偏向对应侧翼', () => {
+    const flankCount = (formation: 'leftHook' | 'rightHook', side: 'left' | 'right') => {
+      let count = 0
+      for (let seed = 0; seed < 24; seed += 1) {
+        const layout = createAiLayout(0, mulberry32(seed * 41 + 3), formation)
+        for (const [nodeId, type] of Object.entries(layout)) {
+          if (
+            type !== 'commander' &&
+            type !== 'armyCommander' &&
+            type !== 'divisionCommander'
+          ) {
+            continue
+          }
+          const column = nodesById[nodeId].c
+          if (side === 'left' ? column < 2 : column > 2) count += 1
+        }
+      }
+      return count
+    }
+    expect(flankCount('leftHook', 'left')).toBeGreaterThan(flankCount('leftHook', 'right'))
+    expect(flankCount('rightHook', 'right')).toBeGreaterThan(flankCount('rightHook', 'left'))
   })
 
   it('切换 AI 模式时保留玩家阵型，只替换电脑三家', () => {

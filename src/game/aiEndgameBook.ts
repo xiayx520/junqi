@@ -1,0 +1,231 @@
+import { nodesById, railNodeIds, roadAdjacency } from './board.ts'
+import { isEndgame } from './aiEndgame.ts'
+import { distanceToFlag } from './aiEval.ts'
+import { estimateTarget, type TargetEstimate } from './aiTactics.ts'
+import type { BeliefModel } from './aiBelief.ts'
+import { teamOf } from './pieces.ts'
+import type { BoardNode, GameState, Move, Piece, Seat, Team } from './types.ts'
+
+export interface EndgameKnowledgeContext {
+  game: GameState
+  seat: Seat
+  move: Move
+  attacker: Piece
+  from: BoardNode | undefined
+  to: BoardNode | undefined
+  team: Team
+  ownEngineers: number
+  ownBombs: number
+  ownFlagNodes: string[]
+  enemyFlagNodes: string[]
+  enemyMinesRemaining: number
+  enemyNearOwnFlag: boolean
+  targetIsEnemy: boolean
+  estimate: TargetEstimate | null
+}
+
+export interface EndgameKnowledgeRule {
+  id: string
+  description: string
+  bonus: (context: EndgameKnowledgeContext) => number
+}
+
+const clamp = (value: number, min: number, max: number): number =>
+  Math.max(min, Math.min(max, value))
+
+const minDistance = (flagNodes: string[], nodeId: string): number => {
+  let distance = Number.POSITIVE_INFINITY
+  for (const flagNode of flagNodes) {
+    distance = Math.min(distance, distanceToFlag(flagNode, nodeId))
+  }
+  return distance
+}
+
+// 残局知识库：只使用己方棋子、公开位置与暗子信念，不读取暗子真实棋种
+export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
+  {
+    id: 'engineerMineHunt',
+    description: '残局工兵优先拆除高概率地雷，尤其是军旗附近的地雷',
+    bonus: ({ attacker, targetIsEnemy, estimate }) => {
+      if (attacker.type !== 'engineer' || !targetIsEnemy || !estimate) return 0
+      let value = estimate.mineProbability * 6
+      if (estimate.flagGuard) value += estimate.mineProbability * 4 + 1.5
+      return value
+    },
+  },
+  {
+    id: 'lastEngineerPreserve',
+    description: '只剩最后一名工兵且敌方仍有地雷时，避免无谓离开铁路或行营',
+    bonus: ({ attacker, ownEngineers, enemyMinesRemaining, targetIsEnemy, to, move }) => {
+      if (
+        attacker.type !== 'engineer' ||
+        ownEngineers > 1 ||
+        enemyMinesRemaining <= 0 ||
+        targetIsEnemy ||
+        !to
+      ) {
+        return 0
+      }
+      if (to.kind === 'camp' || railNodeIds.has(move.to)) return 0
+      return -1.2
+    },
+  },
+  {
+    id: 'engineerRailEndgame',
+    description: '残局工兵保持铁路机动，并可在行营中待机',
+    bonus: ({ attacker, to, move }) => {
+      if (attacker.type !== 'engineer') return 0
+      let value = 0
+      if (railNodeIds.has(move.to)) value += 0.6
+      if (to?.kind === 'camp') value += 0.5
+      return value
+    },
+  },
+  {
+    id: 'flagApproach',
+    description: '残局鼓励向敌方军旗候选位置逼近，形成夺旗压力',
+    bonus: ({ enemyFlagNodes, attacker, from, to, move }) => {
+      if (enemyFlagNodes.length === 0 || !from || !to) return 0
+      const before = minDistance(enemyFlagNodes, move.from)
+      const after = minDistance(enemyFlagNodes, move.to)
+      if (!Number.isFinite(before) || !Number.isFinite(after)) return 0
+      const weight = attacker.type === 'engineer' ? 1 : 0.7
+      return clamp((before - after) * weight, -1.5, 2)
+    },
+  },
+  {
+    id: 'flagDefense',
+    description: '己方军旗附近出现敌子时，鼓励回防或守住军旗邻位',
+    bonus: ({ enemyNearOwnFlag, ownFlagNodes, from, to, move }) => {
+      if (!enemyNearOwnFlag || ownFlagNodes.length === 0 || !from || !to) return 0
+      const before = minDistance(ownFlagNodes, move.from)
+      const after = minDistance(ownFlagNodes, move.to)
+      if (!Number.isFinite(before) || !Number.isFinite(after)) return 0
+      return clamp((before - after) * 0.8, -1.5, 2.2)
+    },
+  },
+  {
+    id: 'flagGuardHold',
+    description: '残局主动占据己方军旗邻位进行保护',
+    bonus: ({ ownFlagNodes, move, attacker }) =>
+      attacker.type !== 'flag' &&
+      ownFlagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(move.to))
+        ? 1
+        : 0,
+  },
+  {
+    id: 'campMobility',
+    description: '残局优先利用行营安全格与铁路要道保持机动',
+    bonus: ({ to, move, attacker }) => {
+      let value = 0
+      if (to?.kind === 'camp') value += 0.7
+      if (to?.kind === 'center') value += 0.4
+      if (attacker.type === 'engineer' && railNodeIds.has(move.to)) value += 0.4
+      return value
+    },
+  },
+  {
+    id: 'bombFinish',
+    description: '残局炸弹优先寻找已知或高价值目标完成交换',
+    bonus: ({ attacker, targetIsEnemy, estimate }) => {
+      if (attacker.type !== 'bomb' || !targetIsEnemy || !estimate) return 0
+      if (estimate.value >= 50) return 1.5
+      if (estimate.value <= 20) return -1
+      return 0
+    },
+  },
+]
+
+/**
+ * 残局知识库移动偏好：结合公开棋盘、己方棋子与暗子信念估算，
+ * 在残局为启发式评分与 PUCT 根先验提供小幅修正。
+ */
+export const endgameKnowledgeBonus = (
+  game: GameState,
+  seat: Seat,
+  move: Move,
+  belief: BeliefModel,
+): number => {
+  if (!isEndgame(game)) return 0
+  const attacker = game.board[move.from]
+  if (!attacker || attacker.owner !== seat) return 0
+
+  const team = game.teams?.[seat] ?? teamOf(seat)
+  const teamOfOwner = (owner: Seat): Team => game.teams?.[owner] ?? teamOf(owner)
+  const hiddenNodes = new Set<string>()
+  belief.hidden.forEach((nodeIds) => nodeIds.forEach((nodeId) => hiddenNodes.add(nodeId)))
+
+  const ownFlagNodes: string[] = []
+  const enemyOwners = new Set<Seat>()
+  let ownEngineers = 0
+  let ownBombs = 0
+  let enemyMinesRemaining = 0
+  let enemyNearOwnFlag = false
+
+  for (const [nodeId, piece] of Object.entries(game.board)) {
+    if (!piece) continue
+    const ownTeam = teamOfOwner(piece.owner) === team
+    if (ownTeam) {
+      if (!hiddenNodes.has(nodeId)) {
+        if (piece.type === 'engineer') ownEngineers += 1
+        if (piece.type === 'bomb') ownBombs += 1
+      }
+      if (piece.owner === seat && piece.type === 'flag') ownFlagNodes.push(nodeId)
+      continue
+    }
+    if (game.eliminated[piece.owner]) continue
+    enemyOwners.add(piece.owner)
+    if (piece.type === 'mine' && !hiddenNodes.has(nodeId)) enemyMinesRemaining += 1
+  }
+  for (const owner of enemyOwners) {
+    const seatBelief = belief.seats.get(owner)
+    if (seatBelief) enemyMinesRemaining += seatBelief.counts.mine ?? 0
+  }
+
+  const enemyFlagNodes: string[] = []
+  for (const owner of enemyOwners) {
+    for (const nodeId of belief.seats.get(owner)?.flagNodes ?? []) {
+      if (!enemyFlagNodes.includes(nodeId)) enemyFlagNodes.push(nodeId)
+    }
+    // 当前视角可见（含已亮军旗）的军旗位置可直接使用
+    for (const [nodeId, piece] of Object.entries(game.board)) {
+      if (piece?.owner !== owner || piece.type !== 'flag' || hiddenNodes.has(nodeId)) continue
+      if (!enemyFlagNodes.includes(nodeId)) enemyFlagNodes.push(nodeId)
+    }
+  }
+
+  if (ownFlagNodes.length > 0) {
+    for (const [nodeId, piece] of Object.entries(game.board)) {
+      if (!piece || teamOfOwner(piece.owner) === team) continue
+      if (minDistance(ownFlagNodes, nodeId) <= 2) {
+        enemyNearOwnFlag = true
+        break
+      }
+    }
+  }
+
+  const target = game.board[move.to]
+  const targetIsEnemy = Boolean(target && teamOfOwner(target.owner) !== team)
+  const estimate = targetIsEnemy ? estimateTarget(game, move, belief) : null
+  const context: EndgameKnowledgeContext = {
+    game,
+    seat,
+    move,
+    attacker,
+    from: nodesById[move.from],
+    to: nodesById[move.to],
+    team,
+    ownEngineers,
+    ownBombs,
+    ownFlagNodes,
+    enemyFlagNodes,
+    enemyMinesRemaining,
+    enemyNearOwnFlag,
+    targetIsEnemy,
+    estimate,
+  }
+
+  let bonus = 0
+  for (const rule of ENDGAME_KNOWLEDGE_RULES) bonus += rule.bonus(context)
+  return clamp(bonus, -4, 6)
+}

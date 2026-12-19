@@ -45,7 +45,7 @@ for (const start of hqNodeIds) {
   flagDistances.set(start, distances)
 }
 
-const distanceToFlag = (flagNode: string, nodeId: string): number =>
+export const distanceToFlag = (flagNode: string, nodeId: string): number =>
   flagDistances.get(flagNode)?.get(nodeId) ?? Number.POSITIVE_INFINITY
 
 // 静态局面评估：队伍子力 + 行营控制 + 司令存活 + 军旗守卫

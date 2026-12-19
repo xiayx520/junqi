@@ -92,13 +92,25 @@ const pieceNodeWeight = (type: PieceType, nodeId: string): number => {
   }
 }
 
-export type FormationId = 'doubleWing' | 'mixedWing' | 'ironGuard' | 'flankRush'
+export type FormationId =
+  | 'doubleWing'
+  | 'mixedWing'
+  | 'ironGuard'
+  | 'flankRush'
+  | 'centerSpear'
+  | 'steelFortress'
+  | 'leftHook'
+  | 'rightHook'
 
 export const FORMATION_IDS: FormationId[] = [
   'doubleWing',
   'mixedWing',
   'ironGuard',
   'flankRush',
+  'centerSpear',
+  'steelFortress',
+  'leftHook',
+  'rightHook',
 ]
 
 interface FormationSpec {
@@ -109,24 +121,26 @@ interface FormationSpec {
   bigRows: Array<[number, number]>
   // 0..1：越高越偏边路，越低越偏中路
   flankBias: number
+  // -1..1：负数偏左翼（低列号），正数偏右翼（高列号）
+  sideBias?: number
   // 第二颗炸弹继续贴近另一名师长的概率
   secondBombPair: number
 }
 
-// 四套阵型倾向：只固定关键结构（军旗、角雷、师长后炸弹），
-// 具体落点在候选区域内随机，避免每局棋子位置完全一样。
+// 八套阵型倾向：只固定关键结构（军旗、角雷、师长后炸弹），
+// 具体落点在候选区域内随机，并叠加随机变体避免每局棋子位置完全一样。
 const FORMATIONS: Record<FormationId, FormationSpec> = {
   doubleWing: {
     id: 'doubleWing',
     anchorRows: [
       [3, 1],
       [4, 1.3],
-      [5, 0.5],
+      [5, 0.8],
     ],
     bigRows: [
       [3, 0.8],
       [4, 1.6],
-      [5, 0.5],
+      [5, 0.8],
     ],
     flankBias: 0.8,
     secondBombPair: 0.65,
@@ -136,12 +150,12 @@ const FORMATIONS: Record<FormationId, FormationSpec> = {
     anchorRows: [
       [3, 1],
       [4, 1],
-      [5, 0.35],
+      [5, 0.6],
     ],
     bigRows: [
       [3, 0.9],
       [4, 1.4],
-      [5, 0.5],
+      [5, 0.7],
     ],
     flankBias: 0.5,
     secondBombPair: 0.45,
@@ -151,7 +165,7 @@ const FORMATIONS: Record<FormationId, FormationSpec> = {
     anchorRows: [
       [3, 1],
       [4, 1.2],
-      [5, 0.3],
+      [5, 0.35],
     ],
     bigRows: [
       [3, 1.1],
@@ -165,36 +179,133 @@ const FORMATIONS: Record<FormationId, FormationSpec> = {
     id: 'flankRush',
     anchorRows: [
       [4, 1],
-      [5, 0.8],
+      [5, 0.9],
       [3, 0.7],
     ],
     bigRows: [
       [3, 0.6],
       [4, 1.5],
-      [5, 0.7],
+      [5, 0.8],
     ],
     flankBias: 0.9,
     secondBombPair: 0.7,
   },
+  centerSpear: {
+    id: 'centerSpear',
+    anchorRows: [
+      [4, 1.3],
+      [5, 1],
+      [3, 0.6],
+    ],
+    bigRows: [
+      [4, 1.4],
+      [5, 1.1],
+      [3, 0.8],
+    ],
+    flankBias: 0.15,
+    secondBombPair: 0.5,
+  },
+  steelFortress: {
+    id: 'steelFortress',
+    anchorRows: [
+      [3, 1.2],
+      [4, 1.1],
+      [5, 0.25],
+    ],
+    bigRows: [
+      [3, 1.3],
+      [4, 1.2],
+      [5, 0.3],
+    ],
+    flankBias: 0.35,
+    secondBombPair: 0.8,
+  },
+  leftHook: {
+    id: 'leftHook',
+    anchorRows: [
+      [4, 1.2],
+      [3, 1],
+      [5, 0.7],
+    ],
+    bigRows: [
+      [4, 1.3],
+      [3, 1.1],
+      [5, 0.7],
+    ],
+    flankBias: 0.6,
+    sideBias: -0.8,
+    secondBombPair: 0.55,
+  },
+  rightHook: {
+    id: 'rightHook',
+    anchorRows: [
+      [4, 1.2],
+      [3, 1],
+      [5, 0.7],
+    ],
+    bigRows: [
+      [4, 1.3],
+      [3, 1.1],
+      [5, 0.7],
+    ],
+    flankBias: 0.6,
+    sideBias: 0.8,
+    secondBombPair: 0.55,
+  },
 }
 
 const FORMATION_WEIGHTS: Array<[FormationId, number]> = [
-  ['doubleWing', 0.3],
-  ['mixedWing', 0.25],
-  ['ironGuard', 0.25],
-  ['flankRush', 0.2],
+  ['doubleWing', 0.2],
+  ['mixedWing', 0.15],
+  ['ironGuard', 0.15],
+  ['flankRush', 0.12],
+  ['centerSpear', 0.12],
+  ['steelFortress', 0.1],
+  ['leftHook', 0.08],
+  ['rightHook', 0.08],
 ]
 
 const chooseFormationId = (rng: Rng): FormationId =>
   pickWeighted(FORMATION_WEIGHTS, ([, weight]) => weight, rng)[0]
 
+// 随机变体：在保留阵型倾向的基础上扰动行权重、侧翼偏向与炸弹配合概率
+interface FormationVariant {
+  anchorRows: Array<[number, number]>
+  bigRows: Array<[number, number]>
+  flankBias: number
+  sideBias: number
+  secondBombPair: number
+}
+
+const clamp = (value: number, min: number, max: number): number =>
+  Math.max(min, Math.min(max, value))
+
+const randomizeFormation = (spec: FormationSpec, rng: Rng): FormationVariant => {
+  const jitterRows = (rows: Array<[number, number]>): Array<[number, number]> =>
+    rows.map(
+      ([row, weight]) =>
+        [row, Math.max(0.05, weight * (0.75 + rng() * 0.5))] as [number, number],
+    )
+  return {
+    anchorRows: jitterRows(spec.anchorRows),
+    bigRows: jitterRows(spec.bigRows),
+    flankBias: clamp(spec.flankBias + (rng() - 0.5) * 0.25, 0, 1),
+    sideBias: clamp((spec.sideBias ?? 0) + (rng() - 0.5) * 0.25, -1, 1),
+    secondBombPair: clamp(spec.secondBombPair + (rng() - 0.5) * 0.2, 0, 1),
+  }
+}
+
 const rowWeight = (rows: Array<[number, number]>, row: number): number =>
   rows.find(([value]) => value === row)?.[1] ?? 0.05
 
-const columnWeight = (column: number, flankBias: number): number => {
-  if (column === 0 || column === 4) return 0.5 + flankBias * 1.5
-  if (column === 2) return 1.4 - flankBias * 0.7
-  return 1
+const columnWeight = (column: number, flankBias: number, sideBias: number): number => {
+  let weight = 1
+  if (column === 0 || column === 4) weight = 0.5 + flankBias * 1.5
+  else if (column === 2) weight = 1.4 - flankBias * 0.7
+  if (column !== 2 && sideBias !== 0) {
+    weight *= 1 + sideBias * ((column - 2) / 2) * 0.6
+  }
+  return Math.max(0.15, weight)
 }
 
 /**
@@ -211,7 +322,8 @@ export const createAiLayout = (
   rng: Rng = Math.random,
   formation?: FormationId,
 ): Layout => {
-  const spec = FORMATIONS[formation ?? chooseFormationId(rng)]
+  const template = FORMATIONS[formation ?? chooseFormationId(rng)]
+  const spec = randomizeFormation(template, rng)
   const layout: Layout = {}
   const seatNodes = nonCampNodeIds[seat]
   const hqs = hqNodeIds.filter((nodeId) => nodesById[nodeId].seat === seat)
@@ -291,7 +403,7 @@ export const createAiLayout = (
       const division: Coord = [r, c]
       const bomb: Coord = [r - 1, c]
       if (!isFreeNormal(division) || !isFreeNormal(bomb)) continue
-      let weight = rowWeight(spec.anchorRows, r) * columnWeight(c, spec.flankBias)
+      let weight = rowWeight(spec.anchorRows, r) * columnWeight(c, spec.flankBias, spec.sideBias)
       // 第一排的师长配合更激进，降低出现概率
       if (r === 5) weight *= 0.7
       anchorCandidates.push({ division, bomb, weight })
@@ -317,7 +429,7 @@ export const createAiLayout = (
     return result
   }
   const bigWeight = (coord: Coord, rows: Array<[number, number]>): number =>
-    rowWeight(rows, coord[0]) * columnWeight(coord[1], spec.flankBias)
+    rowWeight(rows, coord[0]) * columnWeight(coord[1], spec.flankBias, spec.sideBias)
 
   // 司令 / 军长尽量往前三排（第三至第五排）靠，避免每局都缩在后场
   const leaderRows = spec.bigRows.filter(([row]) => row >= 3 && row <= 5)

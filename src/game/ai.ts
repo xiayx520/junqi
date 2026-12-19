@@ -11,6 +11,8 @@ import { tacticalBonus } from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { analyzeOpponentStyles, styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
+import { endgameKnowledgeBonus } from './aiEndgameBook.ts'
+import { resolveTuning, type AiTuning } from './aiTuning.ts'
 import type {
   AiDifficulty,
   Board,
@@ -42,6 +44,8 @@ export interface AiMoveOptions {
   // 压缩后的战报记录，优先于 history；Web Worker 走这条路径
   records?: MoveRecord[]
   timeBudgetMs?: number
+  // 离线自对弈调参时覆盖知识库 / 战术权重；默认使用标准权重
+  tuning?: Partial<AiTuning>
 }
 
 type Rng = () => number
@@ -203,7 +207,8 @@ const heuristicScores = (
   rng: Rng,
   coordination: CoordinationInfo,
   belief: BeliefModel,
-  style?: StyleModel,
+  style: StyleModel | undefined,
+  tuning: AiTuning,
 ): number[] => {
   const endgame = isEndgame(game)
   return moves.map((move) => {
@@ -244,11 +249,15 @@ const heuristicScores = (
     }
     score += coordinationAdjust(move, samples[0] ?? game.board, coordination)
     // 规则型开局库只对非吃子着法提供小幅偏好，不覆盖战术评估
-    score += openingBonus(game, seat, move)
+    score += openingBonus(game, seat, move) * tuning.openingWeight
+    // 残局知识库：拆雷、抢旗、护旗与机动偏好
+    if (endgame) {
+      score += endgameKnowledgeBonus(game, seat, move, belief) * tuning.endgameKnowledgeWeight
+    }
     // 工兵排雷、炸弹换大棋的战术偏好
-    score += tacticalBonus(game, seat, move, belief)
+    score += tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight
     // 对手风格倾向：爱进攻则回防，偏稳则前出探路
-    score += styleAdjustment(game, seat, move, style?.team)
+    score += styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
     // 近似着法之间保留少量随机性，避免每局完全相同的走法
     score += rng() * 0.8
     return score
@@ -315,10 +324,21 @@ const chooseShallow = (
   rng: Rng,
   coordination: CoordinationInfo,
   belief: BeliefModel,
-  style?: StyleModel,
+  style: StyleModel | undefined,
+  tuning: AiTuning,
 ): Move => {
   const endgame = isEndgame(game)
-  const base = heuristicScores(game, seat, moves, samples, rng, coordination, belief, style)
+  const base = heuristicScores(
+    game,
+    seat,
+    moves,
+    samples,
+    rng,
+    coordination,
+    belief,
+    style,
+    tuning,
+  )
   refineThreatScores(game, seat, moves, base, samples)
   const topLimit = endgame ? ENDGAME.shallowTopMoves : SHALLOW_TOP_MOVES
   const ranked = moves
@@ -391,6 +411,7 @@ export const chooseAiMove = (
     typeof rngOrOptions === 'function' ? { rng: rngOrOptions } : rngOrOptions
   const rng = options.rng ?? Math.random
   const difficulty: AiDifficulty = options.difficulty ?? 'heuristic'
+  const tuning = resolveTuning(options.tuning)
 
   if (difficulty === 'random') {
     return moves[Math.floor(rng() * moves.length)] ?? moves[0]
@@ -419,7 +440,17 @@ export const chooseAiMove = (
     if (endgameMove) return endgameMove
   }
   if (difficulty === 'mcts') {
-    return chooseMcts(game, seat, belief, rng, options.timeBudgetMs ?? 800, 4000, sampler, style)
+    return chooseMcts(
+      game,
+      seat,
+      belief,
+      rng,
+      options.timeBudgetMs ?? 800,
+      4000,
+      sampler,
+      style,
+      tuning,
+    )
   }
 
   const sampleCount =
@@ -437,9 +468,19 @@ export const chooseAiMove = (
   const coordination = buildCoordination(game, seat, samples)
 
   if (difficulty === 'search') {
-    return chooseShallow(game, seat, moves, samples, rng, coordination, belief, style)
+    return chooseShallow(game, seat, moves, samples, rng, coordination, belief, style, tuning)
   }
-  const scores = heuristicScores(game, seat, moves, samples, rng, coordination, belief, style)
+  const scores = heuristicScores(
+    game,
+    seat,
+    moves,
+    samples,
+    rng,
+    coordination,
+    belief,
+    style,
+    tuning,
+  )
   refineThreatScores(game, seat, moves, scores, samples)
   return chooseBest(moves, scores, rng)
 }
