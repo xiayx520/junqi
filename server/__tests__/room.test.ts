@@ -709,6 +709,67 @@ describe('布阵阶段的阵型可见性', () => {
     expect(room.status).toBe('play')
     expect(buildSnapshot(room, 1).layouts[0]).toEqual(layouts[0])
   })
+
+  it('旁观者与后加入玩家也能拿到完整的跳过超时求和复盘事件', () => {
+    const room = createReadyRoom()
+    room.game!.turn = 0
+    expect(roomPass(room, TOKENS[0], 'skip')).toBeNull()
+    // 请求求和与被拒绝都归档在当前步
+    expect(requestRoomDraw(room, TOKENS[1])).toBeNull()
+    for (const token of [TOKENS[0], TOKENS[2], TOKENS[3]]) {
+      expect(voteRoomDraw(room, token, false)).toBeNull()
+    }
+    // 超时跳过并推进到新步骤
+    room.deadline = Date.now() - 1
+    expect(timeoutRoom(room)).toBe(true)
+    // 结束对局，便于后加入玩家拿到完整时间线与复盘事件
+    room.game!.moveCount = 20
+    room.game!.turn = 1
+    expect(roomSurrender(room, TOKENS[1])).toBeNull()
+    room.game!.turn = 3
+    expect(roomSurrender(room, TOKENS[3])).toBeNull()
+    expect(room.status).toBe('end')
+
+    const spectator = buildSnapshot(room, null)
+    const skipEvent = spectator.replayEvents.find((event) => event.text.includes('选择跳过'))
+    expect(skipEvent?.step).toBe(1)
+    expect(spectator.replayEvents.some((event) => event.text.includes('请求求和'))).toBe(true)
+    expect(spectator.replayEvents.some((event) => event.text.includes('求和请求被拒绝'))).toBe(true)
+    const timeoutEvent = spectator.replayEvents.find((event) => event.text.includes('超时未行动'))
+    expect(timeoutEvent?.step).toBe(2)
+    expect(spectator.replayEvents.some((event) => event.text.includes('投降'))).toBe(true)
+
+    // 结算后空位可以加入新玩家，同样能获取完整复盘事件与对应步号
+    leaveRoom(room, TOKENS[0])
+    const late = joinRoom(room, 'late', '后来者')
+    expect(late.ok).toBe(true)
+    const lateSnapshot = late.ok ? buildSnapshot(room, late.seat) : null
+    expect(lateSnapshot?.timeline?.length).toBeGreaterThan(1)
+    expect(lateSnapshot?.replayEvents).toEqual(room.replayEvents)
+    expect(lateSnapshot?.replayEvents.every((event) => event.step < (lateSnapshot.timeline?.length ?? 0))).toBe(true)
+  })
+
+  it('准备新局后未完成调度玩家的保留阵型不会展示给其他人与旁观者', () => {
+    const room = createReadyRoom()
+    room.status = 'end'
+    for (const token of TOKENS) {
+      expect(restartRoom(room, token)).toBeNull()
+    }
+    expect(room.status).toBe('setup')
+    expect(room.confirmed).toEqual({ 0: false, 1: false, 2: false, 3: false })
+
+    // 本人仍可看到保留的上一局阵型，其他人的保留阵型在重新确认前隐藏
+    expect(Object.keys(buildSnapshot(room, 0).layouts[0]).length).toBeGreaterThan(0)
+    expect(buildSnapshot(room, 1).layouts[0]).toEqual({})
+    expect(buildSnapshot(room, null).layouts[0]).toEqual({})
+
+    // 完成调度后其他玩家才看到该家的翻面占位
+    expect(submitLayout(room, TOKENS[0], room.layouts[0])).toBeNull()
+    const otherView = buildSnapshot(room, 1).layouts[0]
+    expect(Object.keys(otherView).length).toBeGreaterThan(0)
+    expect(Object.values(otherView).every((type) => type === HIDDEN_PIECE_TYPE)).toBe(true)
+    expect(buildSnapshot(room, null).layouts[0]).toEqual(otherView)
+  })
 })
 
 describe('断线托管与安全校验', () => {

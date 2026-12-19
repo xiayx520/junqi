@@ -21,6 +21,9 @@ export function StepPanel() {
     return () => window.clearTimeout(timer)
   }, [state.autoPlay, state.replayIndex, state.timeline.length])
 
+  // 对局结束后关闭结算弹窗但未点击「查看复盘」时，不展示复盘步数框
+  if (state.stage === 'end' && state.replayIndex === null) return null
+
   return (
     <div className="step-panel">
       <div className="step-top">

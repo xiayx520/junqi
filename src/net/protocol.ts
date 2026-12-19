@@ -1,7 +1,13 @@
 import type { GameState, Layout, Seat, VisibilityMode } from '../game/types'
 
 // 规则或协议变更时递增，用于拒绝仍在运行旧代码的联机客户端
-export const RULES_VERSION = 8
+export const RULES_VERSION = 9
+
+// 复盘事件：跳过、超时、求和等非走子操作，step 对应当前对局 timeline 步号
+export interface ReplayEventRecord {
+  step: number
+  text: string
+}
 
 export const DRAW_SECONDS = 15
 
@@ -99,6 +105,8 @@ export interface Snapshot {
   yourToken: string | null
   chat: ChatMessage[]
   logs: string[]
+  // 完整复盘事件，随服务端操作序列归档，旁观者与后加入玩家也能看到跳过、超时、求和等记录
+  replayEvents: ReplayEventRecord[]
   scores: Record<Seat, number> | null
   scoreNote: string | null
 }

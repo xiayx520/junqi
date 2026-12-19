@@ -18,8 +18,8 @@ export function SideActions() {
   }
 
   if (state.settings.mode === 'online') {
-    // 旁观者不参与布阵、行棋与新局准备
-    if (state.spectating) return null
+    // 旁观者不参与布阵、行棋与新局准备，但结算后仍可查看复盘
+    if (state.spectating && state.stage !== 'end') return null
     if (state.stage === 'setup') {
       if (state.mySeat !== null && state.confirmed[state.mySeat]) {
         return (
@@ -122,21 +122,32 @@ export function SideActions() {
       )
     }
 
+    const replaying = state.replayIndex !== null
     return (
       <div className="side-actions">
         <button type="button" className="btn btn-orange" onClick={() => state.openModal('online')}>
           联机房间
         </button>
-        <button type="button" className="btn btn-orange" onClick={() => state.openModal('saveLayout')}>
-          保存布局
-        </button>
-        <button
-          type="button"
-          className={`btn btn-gold ${state.autoPlay ? 'is-on' : ''}`}
-          onClick={() => state.toggleAutoPlay()}
-        >
-          {state.autoPlay ? '暂停播放' : '自动播放'}
-        </button>
+        {!state.spectating && (
+          <button type="button" className="btn btn-orange" onClick={() => state.openModal('saveLayout')}>
+            保存布局
+          </button>
+        )}
+        {replaying ? (
+          <button
+            type="button"
+            className={`btn btn-gold ${state.autoPlay ? 'is-on' : ''}`}
+            onClick={() => state.toggleAutoPlay()}
+          >
+            {state.autoPlay ? '暂停播放' : '自动播放'}
+          </button>
+        ) : (
+          state.stage === 'end' && (
+            <button type="button" className="btn btn-green" onClick={() => state.startReplay()}>
+              查看复盘
+            </button>
+          )
+        )}
         {state.roomStatus === 'end' && state.mySeat !== null && (
           state.restartVotes[state.mySeat] ? (
             <span className="online-wait-chip">已准备新局，等待其他玩家…</span>
@@ -211,6 +222,7 @@ export function SideActions() {
   }
 
   const canReplay = state.timeline.length > 1
+  const replaying = state.replayIndex !== null
   return (
     <div className="side-actions">
       <button type="button" className="btn btn-orange" onClick={() => state.openModal('importReplay')}>
@@ -219,19 +231,23 @@ export function SideActions() {
       <button type="button" className="btn btn-orange" onClick={() => state.openModal('saveLayout')}>
         保存布局
       </button>
-      <button
-        type="button"
-        className={`btn btn-gold ${state.autoPlay ? 'is-on' : ''} ${canReplay ? '' : 'is-disabled'}`}
-        onClick={() => state.toggleAutoPlay()}
-        title={canReplay ? '自动播放复盘' : '暂无复盘记录'}
-      >
-        {state.autoPlay ? '暂停播放' : '自动播放'}
-      </button>
-      {state.replayIndex !== null && (
-        <button type="button" className="btn btn-green" onClick={() => state.newGame()}>
-          新开一局
+      {replaying ? (
+        <button
+          type="button"
+          className={`btn btn-gold ${state.autoPlay ? 'is-on' : ''} ${canReplay ? '' : 'is-disabled'}`}
+          onClick={() => state.toggleAutoPlay()}
+          title={canReplay ? '自动播放复盘' : '暂无复盘记录'}
+        >
+          {state.autoPlay ? '暂停播放' : '自动播放'}
+        </button>
+      ) : (
+        <button type="button" className="btn btn-green" onClick={() => state.startReplay()}>
+          查看复盘
         </button>
       )}
+      <button type="button" className="btn btn-green" onClick={() => state.newGame()}>
+        {replaying ? '新开一局' : '再来一局'}
+      </button>
     </div>
   )
 }

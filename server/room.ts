@@ -12,7 +12,7 @@ import { fromRelativeLayout, toRelativeLayout, validateLayout } from '../src/gam
 import { computeScores } from '../src/game/levels.ts'
 import { chooseAiMove } from '../src/game/ai.ts'
 import type { GameState, Layout, Seat, Team, VisibilityMode } from '../src/game/types'
-import { DRAW_SECONDS, RULES_VERSION, type ChatMessage, type RoomStatus, type RoomSummary, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol.ts'
+import { DRAW_SECONDS, RULES_VERSION, type ChatMessage, type ReplayEventRecord, type RoomStatus, type RoomSummary, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol.ts'
 
 export const TURN_MS = 30_000
 // 当前行动玩家掉线后，回合计时延长到 60 秒
@@ -100,6 +100,8 @@ export interface JunqiRoom {
   chat: ChatMessage[]
   chatSeq: number
   logs: string[]
+  // 完整复盘事件：与 timeline 步号对应，供所有客户端（含旁观者与后加入玩家）复盘战报使用
+  replayEvents: ReplayEventRecord[]
   scores: Record<Seat, number> | null
   scoreNote: string | null
 }
@@ -124,6 +126,20 @@ const emptyTakeover = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: fal
 const pushLog = (room: JunqiRoom, line: string) => {
   room.logs.push(line)
   if (room.logs.length > MAX_LOGS) room.logs = room.logs.slice(-MAX_LOGS)
+}
+
+const REPLAY_EVENT_PATTERN = /(超时|跳过|投降|逃跑|求和|和棋|判负|获胜|掉线|重连|代管|出局)/
+
+const recordReplayEvent = (room: JunqiRoom, text: string, step: number) => {
+  if (step < 0 || !REPLAY_EVENT_PATTERN.test(text)) return
+  room.replayEvents.push({ step, text })
+}
+
+// 对局中的系统日志同时归档为复盘事件；可传入即将进入的步号（走子 / 跳过等会追加新步骤）
+const pushGameLog = (room: JunqiRoom, line: string, step?: number) => {
+  pushLog(room, line)
+  if (room.status !== 'play') return
+  recordReplayEvent(room, line, step ?? Math.max(0, room.timeline.length - 1))
 }
 
 const nameOf = (room: JunqiRoom, seat: Seat): string =>
@@ -223,6 +239,7 @@ export const createRoom = (
     chat: [],
     chatSeq: 0,
     logs: [`房间 ${id} 已创建，进入房间即可布阵`],
+    replayEvents: [],
     scores: null,
     scoreNote: null,
   }
@@ -363,11 +380,11 @@ export const markConnected = (room: JunqiRoom, token: string, connected: boolean
   slot.connected = connected
   if (!connected) {
     room.replaying[seat] = false
-    pushLog(room, `${slot.name} 掉线，座位将保留`)
+    pushGameLog(room, `${slot.name} 掉线，座位将保留`)
     // 当前行动玩家掉线：本回合计时延长到 60 秒，等待重连或队友开启 AI 代管
     if (room.status === 'play' && room.game?.turn === seat && room.game.winner === null) {
       room.deadline = Date.now() + DISCONNECT_TURN_MS
-      pushLog(room, `${slot.name} 掉线，本回合行动时间延长至 60 秒`)
+      pushGameLog(room, `${slot.name} 掉线，本回合行动时间延长至 60 秒`)
     }
     if (room.swapRequest && (room.swapRequest.from === seat || room.swapRequest.to === seat)) {
       room.swapRequest = null
@@ -377,11 +394,11 @@ export const markConnected = (room: JunqiRoom, token: string, connected: boolean
     // 玩家重连：自动取消 AI 代管并交还操作权
     if (room.takeover[seat]) {
       room.takeover[seat] = false
-      pushLog(room, `${slot.name} 已重连，AI 代管自动取消`)
+      pushGameLog(room, `${slot.name} 已重连，AI 代管自动取消`)
     }
     if (room.status === 'play' && room.game?.turn === seat && room.game.winner === null) {
       room.deadline = Date.now() + TURN_MS
-      pushLog(room, `${slot.name} 已重连，交还操作权`)
+      pushGameLog(room, `${slot.name} 已重连，交还操作权`)
     }
   }
 }
@@ -393,11 +410,11 @@ export const markReconnected = (room: JunqiRoom, seat: Seat) => {
   slot.connected = true
   if (room.takeover[seat]) {
     room.takeover[seat] = false
-    pushLog(room, `${slot.name} 已重连，AI 代管自动取消`)
+    pushGameLog(room, `${slot.name} 已重连，AI 代管自动取消`)
   }
   if (room.status === 'play' && room.game?.turn === seat && room.game.winner === null) {
     room.deadline = Date.now() + TURN_MS
-    pushLog(room, `${slot.name} 已重连，交还操作权`)
+    pushGameLog(room, `${slot.name} 已重连，交还操作权`)
   }
 }
 
@@ -427,7 +444,7 @@ export const setTakeover = (
   }
   if (room.takeover[targetSeat] === enabled) return null
   room.takeover[targetSeat] = enabled
-  pushLog(
+  pushGameLog(
     room,
     `${nameOf(room, actor)} ${enabled ? '开启' : '关闭'}了 ${target.name} 的 AI 代管`,
   )
@@ -510,7 +527,7 @@ export const leaveRoom = (room: JunqiRoom, token: string) => {
     room.timeline.push(cloneGame(game))
     room.actionLog.push({ kind: 'escape', seat })
     room.manualFinish = true
-    pushLog(room, `${slot.name} 逃跑，本局结束`)
+    pushGameLog(room, `${slot.name} 逃跑，本局结束`)
     finishRoom(room)
     if (winner === 'draw') room.scoreNote = '有人逃跑，双方不计分'
   }
@@ -860,6 +877,7 @@ export const normalizeRestoredRoom = (room: JunqiRoom): boolean => {
   if (!Array.isArray(room.chat)) room.chat = []
   if (!Array.isArray(room.logs)) room.logs = []
   if (!Array.isArray(room.timeline)) room.timeline = []
+  if (!Array.isArray(room.replayEvents)) room.replayEvents = []
 
   const replayError = rebuildTimeline(room)
   pushLog(room, '服务已重启，房间已恢复，请重新连接')
@@ -924,12 +942,17 @@ const finishRoom = (room: JunqiRoom) => {
     slot.score += scores[seat] ?? 0
     playerRatings.set(slot.token, slot.score)
   }
+  const finalStep = Math.max(0, room.timeline.length - 1)
   if (game.winner === 'draw') {
-    pushLog(room, `本局和棋。${note}`)
+    const line = `本局和棋。${note}`
+    pushLog(room, line)
+    recordReplayEvent(room, line, finalStep)
     return
   }
   const winnerSeats = active.filter((seat) => teamOfSeat(seat) === game.winner)
-  pushLog(room, `${winnerSeats.map((seat) => nameOf(room, seat)).join('、')} 一方获胜。${note}`)
+  const line = `${winnerSeats.map((seat) => nameOf(room, seat)).join('、')} 一方获胜。${note}`
+  pushLog(room, line)
+  recordReplayEvent(room, line, finalStep)
 }
 
 const advanceRoom = (room: JunqiRoom) => {
@@ -947,11 +970,16 @@ const advanceRoom = (room: JunqiRoom) => {
   room.turnRemainingMs = null
 }
 
-const eliminatedMessage = (room: JunqiRoom, before: Record<Seat, boolean>, except: Seat) => {
+const eliminatedMessage = (
+  room: JunqiRoom,
+  before: Record<Seat, boolean>,
+  except: Seat,
+  step?: number,
+) => {
   if (!room.game) return
   for (const seat of SEATS) {
     if (seat !== except && room.game.eliminated[seat] && !before[seat]) {
-      pushLog(room, `${nameOf(room, seat)} 出局`)
+      pushGameLog(room, `${nameOf(room, seat)} 出局`, step)
     }
   }
 }
@@ -988,17 +1016,23 @@ const passBySeat = (room: JunqiRoom, seat: Seat, reason: 'skip' | 'timeout'): st
   const before = { ...room.game.eliminated }
   const name = nameOf(room, seat)
   const label = reason === 'timeout' ? '超时' : '跳过'
+  // 跳过 / 超时会在 advanceRoom 中追加新的时间线步骤
+  const nextStep = room.timeline.length
 
   if (count >= 5) {
     room.game = eliminateSeat(room.game, seat)
     room.actionLog.push({ kind: 'eliminate', seat })
-    pushLog(room, `${name} ${label}累计达到 5 次，判负`)
+    pushGameLog(room, `${name} ${label}累计达到 5 次，判负`, nextStep)
   } else {
     room.game = advanceTurnFrom(room.game, seat)
     room.actionLog.push({ kind: 'pass', seat })
-    pushLog(room, `${name} ${reason === 'timeout' ? '超时未行动' : '选择跳过'}（${count}/5）`)
+    pushGameLog(
+      room,
+      `${name} ${reason === 'timeout' ? '超时未行动' : '选择跳过'}（${count}/5）`,
+      nextStep,
+    )
   }
-  eliminatedMessage(room, before, seat)
+  eliminatedMessage(room, before, seat, nextStep)
   advanceRoom(room)
   return null
 }
@@ -1023,10 +1057,11 @@ export const roomSurrender = (room: JunqiRoom, token: string): string | null => 
   if (room.game.turn !== seat) return '只能在自己回合投降'
   if (room.game.eliminated[seat]) return '你已经出局'
   const before = { ...room.game.eliminated }
+  const nextStep = room.timeline.length
   room.game = eliminateSeat(room.game, seat)
   room.actionLog.push({ kind: 'eliminate', seat })
-  pushLog(room, `${nameOf(room, seat)} 投降，退出本局`)
-  eliminatedMessage(room, before, seat)
+  pushGameLog(room, `${nameOf(room, seat)} 投降，退出本局`, nextStep)
+  eliminatedMessage(room, before, seat, nextStep)
   advanceRoom(room)
   return null
 }
@@ -1057,7 +1092,7 @@ export const requestRoomDraw = (room: JunqiRoom, token: string): string | null =
   room.drawDeadline = Date.now() + DRAW_SECONDS * 1000
   room.drawRequester = seat
   room.drawVotes = emptyVotes()
-  pushLog(room, `${nameOf(room, seat)} 请求求和，等待其他玩家 ${DRAW_SECONDS} 秒内确认`)
+  pushGameLog(room, `${nameOf(room, seat)} 请求求和，等待其他玩家 ${DRAW_SECONDS} 秒内确认`)
   return null
 }
 
@@ -1091,7 +1126,7 @@ export const voteRoomDraw = (
     finishRoom(room)
   } else {
     closeDraw(room)
-    pushLog(room, '求和请求被拒绝')
+    pushGameLog(room, '求和请求被拒绝')
   }
   return null
 }
@@ -1101,7 +1136,7 @@ export const timeoutRoom = (room: JunqiRoom): boolean => {
   if (room.drawRequester !== null) {
     if (room.drawDeadline === null || Date.now() < room.drawDeadline) return false
     closeDraw(room)
-    pushLog(room, `求和请求 ${DRAW_SECONDS} 秒内未全部确认，已取消`)
+    pushGameLog(room, `求和请求 ${DRAW_SECONDS} 秒内未全部确认，已取消`)
     return true
   }
   if (room.deadline === null || Date.now() < room.deadline) return false
@@ -1139,6 +1174,7 @@ const startNextGame = (room: JunqiRoom) => {
   room.confirmed = emptyConfirmed()
   room.game = null
   room.timeline = []
+  room.replayEvents = []
   room.duel = false
   room.swapRequest = null
   room.strikes = emptyStrikes()
@@ -1191,6 +1227,9 @@ export const buildSnapshot = (
   for (const seat of SEATS) {
     const layout = room.layouts[seat]
     if (!layout || Object.keys(layout).length === 0) continue
+    // 布阵阶段未完成调度的玩家不向其他人与旁观者展示棋子；
+    // 准备新局会保留上一局阵型，未重新确认前不能提前出现在其他玩家棋盘上
+    if (room.status === 'setup' && viewer !== seat && !room.confirmed[seat]) continue
     // 布阵阶段只向本人展示真实棋种，其他玩家与旁观者一律看到翻面占位；开局后才按明暗模式展示
     layouts[seat] =
       room.status === 'end'
@@ -1237,6 +1276,7 @@ export const buildSnapshot = (
     yourToken: viewerToken,
     chat: room.chat.map((message) => ({ ...message })),
     logs: [...room.logs],
+    replayEvents: room.replayEvents.map((event) => ({ ...event })),
     scores: room.scores ? { ...room.scores } : null,
     scoreNote: room.scoreNote,
   }

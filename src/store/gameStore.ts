@@ -338,8 +338,6 @@ const appendReplayEvents = (
   ]
 }
 
-const REPLAY_EVENT_PATTERN = /(超时|跳过|投降|逃跑|求和|和棋|判负|获胜|掉线|重连|代管|出局)/
-
 const soundForOutcome = (record: MoveRecord | null): SoundKind => {
   if (!record) return 'move'
   // 军旗被夺（包括炸弹与军旗同归于尽）优先于炸弹、司令阵亡等其他战斗音
@@ -2069,17 +2067,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (state.roomStatus === 'setup' && you !== null && snapshot.status === 'play') {
       playSound('begin', state.settings.sound)
     }
-    // 只有日志连续增长时才按增量归档事件；首次快照 / 重连拿到的是整段历史日志，
-    // 无法还原每一步的归属，交给实时战报展示，避免把旧事件全部堆到当前步
+    // 只有日志连续增长时才用于判断是否有人投降 / 逃跑 / 判负结束
     const logsContinuous =
       state.roomStatus === 'play' &&
       state.stage === 'play' &&
       snapshot.logs.length >= state.systemLogs.length
     const newLogs = logsContinuous ? snapshot.logs.slice(state.systemLogs.length) : []
-    const eventLines = newLogs.filter((line) => REPLAY_EVENT_PATTERN.test(line))
-    const replayEvents = eventLines.length
-      ? appendReplayEvents(state.replayEvents, Math.max(0, timeline.length - 1), eventLines)
-      : state.replayEvents
+    // 复盘事件由服务端随操作序列归档，旁观者、后加入与重连玩家也能拿到完整步号
+    const maxStep = Math.max(0, timeline.length - 1)
+    const replayEvents = (snapshot.replayEvents ?? []).map((event, index) => ({
+      id: index + 1,
+      step: Math.max(0, Math.min(event.step, maxStep)),
+      text: event.text,
+    }))
     const defeatEnded =
       state.roomStatus === 'play' &&
       finished &&
