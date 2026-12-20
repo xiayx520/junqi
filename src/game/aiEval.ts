@@ -25,8 +25,8 @@ const COMMANDER_DEATH_VALUE = 24
 const FLAG_PRESSURE_RANGE = 3
 const FLAG_PRESSURE_WEIGHT = 2.5
 // 敌方棋子已到军旗邻位、下一步可直接夺旗时的额外警示惩罚
-const IMMEDIATE_FLAG_THREAT = 45
-const IMMEDIATE_FLAG_ATTACK = 28
+const IMMEDIATE_FLAG_THREAT = 90
+const IMMEDIATE_FLAG_ATTACK = 50
 
 // 预先计算从每个大本营到全盘的近似最短距离，用于军旗压力和夺旗路径评估
 const flagDistances = new Map<string, Map<string, number>>()

@@ -55,4 +55,15 @@ describe('PUCT 与吃子静态搜索', () => {
     expect(move).not.toBeNull()
     expect(legal.some((item) => item.from === move?.from && item.to === move?.to)).toBe(true)
   })
+
+  it('共享信息集 PUCT 能找到直接夺旗着法', () => {
+    const game = stateWith([
+      [homeNodeId(0, 1, 1), 'commander', 0],
+      [homeNodeId(0, 0, 1), 'flag', 1],
+    ])
+    const belief = buildBelief(game, 0, 'open')
+    const rng = mulberry32(3)
+    const move = chooseMcts(game, 0, belief, rng, 120, 120)
+    expect(move).toEqual({ from: homeNodeId(0, 1, 1), to: homeNodeId(0, 0, 1) })
+  })
 })

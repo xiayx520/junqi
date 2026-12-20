@@ -19,26 +19,17 @@ export const shouldUseEndgameSearch = (
   maxPieces: number = ENDGAME_SEARCH_MAX_PIECES,
 ): boolean => game.winner === null && countPieces(game.board) <= maxPieces
 
-const enemyFlagCount = (state: GameState, rootSeat: Seat): number => {
-  const team = teamOfSeat(state, rootSeat)
-  let count = 0
-  Object.values(state.board).forEach((piece) => {
-    if (piece?.type === 'flag' && teamOfSeat(state, piece.owner) !== team) count += 1
-  })
-  return count
-}
-
 // 夺掉一面军旗即使没有立刻结束整队，也应按极高价值处理
 const applyWithFlagBonus = (
   state: GameState,
   move: Move,
-  rootSeat: Seat,
+  _rootSeat: Seat,
 ): { child: GameState; bonus: number } => {
-  const before = enemyFlagCount(state, rootSeat)
-  const child = applyFast(state, move)
-  const after = enemyFlagCount(child, rootSeat)
-  return { child, bonus: before > after ? FLAG_CAPTURE_BONUS : 0 }
+  const bonus = state.board[move.to]?.type === 'flag' ? FLAG_CAPTURE_BONUS : 0
+  return { child: applyFast(state, move), bonus }
 }
+
+const moveKey = (move: Move): string => `${move.from}|${move.to}`
 
 interface SearchContext {
   timedOut: boolean
@@ -217,12 +208,21 @@ export const chooseEndgameSearch = (
     (a, b) => quickMoveScore(orderingBoard, b, () => 0) - quickMoveScore(orderingBoard, a, () => 0),
   )
   let bestMove: Move | null = orderedMoves[0] ?? null
+  const previousScores = new Map<string, number>()
 
   for (let depth = 1; depth <= maxDepth; depth += 1) {
     const context: SearchContext = { timedOut: false }
     let depthBestMove: Move | null = null
     let depthBestScore = -Infinity
     let depthBestTieBreak = -Infinity
+    if (depth > 1) {
+      // 上一轮深度的着法得分决定本轮排序，提高 alpha-beta 剪枝效率
+      orderedMoves = [...orderedMoves].sort(
+        (a, b) =>
+          (previousScores.get(moveKey(b)) ?? -Infinity) -
+          (previousScores.get(moveKey(a)) ?? -Infinity),
+      )
+    }
 
     for (const move of orderedMoves) {
       if (context.timedOut) break
@@ -250,6 +250,7 @@ export const chooseEndgameSearch = (
       // 能立刻夺旗的着法优先于几步之后再夺旗
       if (directFlag) totalScore += FLAG_CAPTURE_BONUS
       const score = totalScore / samples.length
+      previousScores.set(moveKey(move), score)
       // 同分时优先保留快速评估更高的着法，避免在“怎么走都赢”时随机选远路
       const tieBreak = quickMoveScore(orderingBoard, move, () => 0)
       if (

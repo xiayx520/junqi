@@ -1,4 +1,4 @@
-import { getAllLegalMoves } from './moves.ts'
+import { getAllLegalMoves, getLegalMoves } from './moves.ts'
 import { eliminateSeat, resolveCombat, teamOfSeat } from './engine.ts'
 import { materialEval, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
@@ -243,189 +243,188 @@ export const quiescence = (
 }
 
 // 评估值以子力分为单位（几十到上百），默认探索常数见 aiTuning.ts
-// 根节点跨粒子世界共享统计，收窄分支以在有限预算下获得更深搜索
+// 公共信息集 PUCT：整棵树共享访问统计，每次模拟抽样一个暗子世界推进状态
 const PUCT_BRANCH = 8
+const PUCT_INITIAL_BRANCH = 3
 const PUCT_ROOT_BRANCH = 16
 
 interface PuctNode {
-  state: GameState
   depth: number
   visits: number
+  // 所有节点统一保存根阵营视角的平均价值，简化跨世界共享与备份
   value: number
-  // 走到该节点的玩家阵营，用于从根视角换算备份值
-  moverTeam: Team | null
   move: Move | null
+  prior: number
   children: PuctNode[] | null
-  priors: number[] | null
+  // 渐进展开尚未打开的候选着法与归一化先验
+  pending: Array<{ move: Move; prior: number }> | null
+  expanded: boolean
 }
 
 const moveKey = (move: Move): string => `${move.from}|${move.to}`
 
 const createPuctNode = (
-  state: GameState,
   depth: number,
-  moverTeam: Team | null,
   move: Move | null,
+  prior = 0,
 ): PuctNode => ({
-  state,
   depth,
   visits: 0,
   value: 0,
-  moverTeam,
   move,
+  prior,
   children: null,
-  priors: null,
+  pending: null,
+  expanded: false,
 })
 
-const createPuctChildren = (
-  node: PuctNode,
-  branch: number,
-  rootPriors: Map<string, number> | null,
-): boolean => {
-  const legal = getAllLegalMoves(node.state, node.state.turn)
-  if (legal.length === 0) return false
-  const scored = legal.map((move) => ({
-    move,
-    prior:
-      rootPriors?.get(moveKey(move)) ??
-      quickMoveScore(node.state.board, move, () => 0),
-  }))
-  scored.sort((a, b) => b.prior - a.prior)
-  const picked = scored.slice(0, Math.min(branch, scored.length))
-  const minPrior = Math.min(...picked.map((item) => item.prior))
-  const offset = minPrior <= 0 ? -minPrior + 0.5 : 0.5
-  const sum = picked.reduce((total, item) => total + item.prior + offset, 0) || 1
-  const moverTeam = teamOfSeat(node.state, node.state.turn)
-  node.priors = picked.map((item) => (item.prior + offset) / sum)
-  node.children = picked.map((item) =>
-    createPuctNode(applyFast(node.state, item.move), node.depth + 1, moverTeam, item.move),
-  )
-  return true
+const normalizePriors = (values: number[]): number[] => {
+  if (values.length === 0) return []
+  const min = Math.min(...values)
+  const offset = min <= 0 ? -min + 0.5 : 0.5
+  const sum = values.reduce((total, value) => total + value + offset, 0) || 1
+  return values.map((value) => (value + offset) / sum)
 }
 
-const selectPuctChild = (node: PuctNode, rng: Rng, puctC: number): PuctNode => {
+const expandPuctNode = (node: PuctNode, state: GameState, branch: number): boolean => {
+  if (node.expanded) return (node.children?.length ?? 0) > 0
+  node.expanded = true
+  const legal = getAllLegalMoves(state, state.turn)
+  if (legal.length === 0) {
+    node.children = []
+    node.pending = []
+    return false
+  }
+  const scored = legal
+    .map((move) => ({
+      move,
+      prior: quickMoveScore(state.board, move, () => 0),
+    }))
+    .sort((a, b) => b.prior - a.prior)
+  const picked = scored.slice(0, Math.min(branch, scored.length))
+  const priors = normalizePriors(picked.map((item) => item.prior))
+  const initial = Math.min(PUCT_INITIAL_BRANCH, picked.length)
+  node.children = picked
+    .slice(0, initial)
+    .map((item, index) => createPuctNode(node.depth + 1, item.move, priors[index]))
+  node.pending = picked
+    .slice(initial)
+    .map((item, index) => ({ move: item.move, prior: priors[initial + index] }))
+  return node.children.length > 0
+}
+
+// 渐进展开：节点访问越多再开放更多候选，避免低预算下把访问摊薄到过多分支
+const growPuctNode = (node: PuctNode): void => {
+  if (!node.pending || node.pending.length === 0 || !node.children) return
+  const allowed = Math.min(
+    PUCT_BRANCH,
+    2 + Math.floor(Math.sqrt(Math.max(1, node.visits))),
+  )
+  while (node.children.length < allowed && node.pending.length > 0) {
+    const next = node.pending.shift() as { move: Move; prior: number }
+    node.children.push(createPuctNode(node.depth + 1, next.move, next.prior))
+  }
+}
+
+const selectPuctChild = (
+  node: PuctNode,
+  rng: Rng,
+  puctC: number,
+  maximizing: boolean,
+): PuctNode => {
   const children = node.children as PuctNode[]
-  const priors = node.priors as number[]
   const sqrtVisits = Math.sqrt(node.visits + 1)
   let best = children[0]
   let bestScore = -Infinity
-  children.forEach((child, index) => {
+  for (const child of children) {
     const q = child.visits > 0 ? child.value / child.visits : 0
-    const u = (puctC * priors[index] * sqrtVisits) / (1 + child.visits)
-    const score = q + u + rng() * 1e-6
+    const u = (puctC * child.prior * sqrtVisits) / (1 + child.visits)
+    const score = (maximizing ? q : -q) + u + rng() * 1e-6
     if (score > bestScore) {
       bestScore = score
       best = child
     }
-  })
+  }
   return best
 }
 
-interface RootStat {
-  visits: number
-  value: number
-  prior: number
-}
-
-// 根节点使用跨世界共享统计选择着法，避免每个粒子世界分别重复探索根分支
-const selectRootChild = (
-  stats: RootStat[],
-  rng: Rng,
-  puctC: number,
-): number => {
-  const totalVisits = stats.reduce((sum, item) => sum + item.visits, 0)
-  const sqrtVisits = Math.sqrt(totalVisits + 1)
-  let bestIndex = 0
-  let bestScore = -Infinity
-  for (let index = 0; index < stats.length; index += 1) {
-    const stat = stats[index]
-    const q = stat.visits > 0 ? stat.value / stat.visits : 0
-    const u = (puctC * stat.prior * sqrtVisits) / (1 + stat.visits)
-    const score = q + u + rng() * 1e-6
-    if (score > bestScore) {
-      bestScore = score
-      bestIndex = index
-    }
-  }
-  return bestIndex
-}
+const isMoveLegalInState = (state: GameState, move: Move): boolean =>
+  getLegalMoves(state, move.from).some((candidate) => candidate.to === move.to)
 
 interface PuctSimulationOptions {
   seat: Seat
+  rootTeam: Team
   maxDepth: number
   deadline: number
   table: TranspositionTable
-  rootStats: RootStat[]
   rng: Rng
   puctC: number
   quiescenceDepth: number
   quiescenceEndgameDepth: number
 }
 
-// 单次 PUCT 模拟：共享根选择 → 扩展 → 吃子静态搜索 → 交替符号备份
-const runPuctSimulation = (root: PuctNode, options: PuctSimulationOptions): void => {
+// 单次公共信息集 PUCT 模拟：在共享树中选择着法，并沿当前抽样世界推进状态
+const runPuctSimulation = (
+  root: PuctNode,
+  worldState: GameState,
+  options: PuctSimulationOptions,
+): void => {
   const {
     seat,
+    rootTeam,
     maxDepth,
     deadline,
     table,
-    rootStats,
     rng,
     puctC,
     quiescenceDepth,
     quiescenceEndgameDepth,
   } = options
   let node = root
-  let rootChildIndex = -1
+  let state = worldState
   const path: PuctNode[] = [node]
-  while (node.state.winner === null && node.depth < maxDepth) {
-    if (node.depth === 0) {
-      if (!node.children || node.children.length === 0) break
-      rootChildIndex = selectRootChild(rootStats, rng, puctC)
-      node = node.children[rootChildIndex]
-      path.push(node)
-      continue
+
+  while (state.winner === null && node.depth < maxDepth) {
+    if (!node.children || node.children.length === 0) {
+      if (node.depth === 0) break
+      if (!expandPuctNode(node, state, PUCT_BRANCH)) break
+    } else if (node.depth > 0) {
+      growPuctNode(node)
     }
-    if (!node.children) {
-      const expanded = createPuctChildren(node, PUCT_BRANCH, null)
-      if (!expanded) break
-    }
-    node = selectPuctChild(node, rng, puctC)
+    const maximizing = teamOfSeat(state, state.turn) === rootTeam
+    const child = selectPuctChild(node, rng, puctC, maximizing)
+    if (!child.move) break
+    // 对手回合的共享子节点可能来自其他暗子世界，需要按当前世界校验走法合法性
+    if (node.depth > 0 && !maximizing && !isMoveLegalInState(state, child.move)) break
+    state = applyFast(state, child.move)
+    node = child
     path.push(node)
   }
 
-  const terminal = terminalScore(node.state, seat)
+  const terminal = terminalScore(state, seat)
   const value =
     terminal !== null
       ? terminal
-      : quiescence(node.state, seat, -Infinity, Infinity, {
-          depth: isEndgame(node.state) ? quiescenceEndgameDepth : quiescenceDepth,
+      : quiescence(state, seat, -Infinity, Infinity, {
+          depth: isEndgame(state) ? quiescenceEndgameDepth : quiescenceDepth,
           deadline,
           table,
         })
-  // 叶子节点保存的是“走子方（父节点玩家）”视角的分数，之后逐层取反
-  const rootTeam = teamOfSeat(node.state, seat)
-  let backup = node.moverTeam === rootTeam ? value : -value
+  // 所有节点统一累计根阵营视角的价值
   for (let index = path.length - 1; index >= 0; index -= 1) {
     const item = path[index]
     item.visits += 1
-    item.value += backup
-    backup = -backup
-  }
-  // value 始终是根阵营视角，直接累计到共享根统计
-  if (rootChildIndex >= 0) {
-    const stat = rootStats[rootChildIndex]
-    stat.visits += 1
-    stat.value += value
+    item.value += value
   }
 }
 
 /**
- * 确定化 PUCT / MCTS：
- * - 每个暗子粒子世界各自维护一棵深度受限的 PUCT 树，避免不同抽样局面互相污染；
+ * 公共信息集 PUCT / MCTS：
+ * - 整棵树共享访问统计与先验，每次模拟抽样一个暗子世界推进状态；
+ * - 内部节点采用渐进展开，对手回合的共享着法需在当前抽样世界校验合法性；
  * - 先验来自快速评估、开局库、战术偏好、对手风格与根节点威胁图；
  * - 叶节点用吃子静态搜索（置换表加速），减少“下一步被反吃”的误判；
- * - 时间预算耗尽后聚合各世界根节点的访问次数选择着法。
+ * - 所有节点统一累计根阵营视角价值，预算耗尽后选择访问次数最多的根着法。
  */
 export const chooseMcts = (
   game: GameState,
@@ -488,32 +487,18 @@ export const chooseMcts = (
     .map((move, index) => ({ move, prior: priorNorm[index] ?? 0 }))
     .sort((a, b) => b.prior - a.prior || moveKey(a.move).localeCompare(moveKey(b.move)))
     .slice(0, Math.min(PUCT_ROOT_BRANCH, moves.length))
-  const rootMinPrior = Math.min(...rankedRoot.map((item) => item.prior))
-  const rootOffset = rootMinPrior <= 0 ? -rootMinPrior + 0.5 : 0.5
-  const rootSum =
-    rankedRoot.reduce((acc, item) => acc + item.prior + rootOffset, 0) || 1
-  const rootPriorsNormalized = rankedRoot.map(
-    (item) => (item.prior + rootOffset) / rootSum,
+  const rootPriorsNormalized = normalizePriors(rankedRoot.map((item) => item.prior))
+  const rootTeam = teamOfSeat(game, seat)
+  const root = createPuctNode(0, null, 1)
+  root.expanded = true
+  root.children = rankedRoot.map((item, index) =>
+    createPuctNode(1, item.move, rootPriorsNormalized[index]),
   )
-  const rootStats: RootStat[] = rootPriorsNormalized.map((prior) => ({
-    visits: 0,
-    value: 0,
-    prior,
-  }))
 
   const worldCount = endgame ? tuning.mctsEndgameWorlds : tuning.mctsWorlds
   const maxDepth = endgame ? tuning.mctsEndgameDepth : tuning.mctsDepth
-  const rootTeam = teamOfSeat(game, seat)
-  const roots = Array.from({ length: worldCount }, () => {
-    const board = drawBoard()
-    const worldState: GameState = { ...game, board }
-    const root = createPuctNode(worldState, 0, null, null)
-    root.children = rankedRoot.map((item) =>
-      createPuctNode(applyFast(worldState, item.move), 1, rootTeam, item.move),
-    )
-    return root
-  })
-  // 置换表哈希包含完整抽样棋盘，多个世界可以安全共用同一张表
+  const worlds = Array.from({ length: worldCount }, () => drawBoard())
+  // 置换表哈希包含完整抽样棋盘，多个粒子世界可以安全共用同一张表
   const table = new TranspositionTable(48_000)
 
   // 固定迭代预算模式传入 Infinity 时不做时间截止，由迭代上限决定搜索量
@@ -529,13 +514,16 @@ export const chooseMcts = (
   let iterations = 0
 
   while (iterations < iterationCap && now() < deadline) {
-    const root = roots[iterations % roots.length]
-    runPuctSimulation(root, {
+    const worldState: GameState = {
+      ...game,
+      board: worlds[iterations % worlds.length],
+    }
+    runPuctSimulation(root, worldState, {
       seat,
+      rootTeam,
       maxDepth,
       deadline,
       table,
-      rootStats,
       rng,
       puctC: tuning.mctsC,
       quiescenceDepth: tuning.quiescenceDepth,
@@ -544,21 +532,17 @@ export const chooseMcts = (
     iterations += 1
   }
 
-  let bestMove: Move | null = null
-  let bestVisits = -1
-  let bestValue = -Infinity
-  for (let index = 0; index < rootStats.length; index += 1) {
-    const stat = rootStats[index]
+  let bestChild: PuctNode | null = null
+  for (const child of root.children ?? []) {
     if (
-      stat.visits > bestVisits ||
-      (stat.visits === bestVisits && stat.value > bestValue)
+      !bestChild ||
+      child.visits > bestChild.visits ||
+      (child.visits === bestChild.visits && child.value > bestChild.value)
     ) {
-      bestMove = rankedRoot[index]?.move ?? null
-      bestVisits = stat.visits
-      bestValue = stat.value
+      bestChild = child
     }
   }
-  if (bestMove) return bestMove
+  if (bestChild?.move) return bestChild.move
 
   // 极短预算下可能还没有完成任何访问，退回先验最高的根着法
   return rankedRoot[0]?.move ?? moves[0]
