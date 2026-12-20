@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AiController } from './components/AiController'
 import { Board } from './components/Board'
 import { ChatPanel } from './components/ChatPanel'
@@ -16,6 +16,16 @@ import { TopBar } from './components/TopBar'
 import type { Seat } from './game/types'
 import { useJunqi } from './store/gameStore'
 import { BOARD_SIZE, SCENE_H, SCENE_W } from './ui/constants'
+import {
+  DEFAULT_MOBILE_ZOOM,
+  MOBILE_ZOOM_QUICK_SCALE,
+  centerRatioToScroll,
+  pinchZoomScale,
+  readMobileZoomState,
+  scrollToCenterRatio,
+  writeMobileZoomState,
+  type MobileZoomState,
+} from './ui/mobileZoom.ts'
 import { useIsMobile } from './ui/responsive.ts'
 import './styles.css'
 
@@ -36,10 +46,27 @@ function useSceneScale() {
   return scale
 }
 
-// 移动端棋盘按可用区域等比缩放；点按放大后放入可滚动视口，方便精确落子
-function MobileBoardStage({ zoomed }: { zoomed: boolean }) {
+// 移动端棋盘按可用区域等比缩放；支持双指连续缩放、拖动查看，并记忆缩放与视口中心
+function MobileBoardStage({
+  zoom,
+  onZoomChange,
+}: {
+  zoom: MobileZoomState
+  onZoomChange: (next: MobileZoomState) => void
+}) {
   const viewportRef = useRef<HTMLDivElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(0)
+  const fitRef = useRef(fit)
+  const zoomRef = useRef(zoom)
+  const onZoomChangeRef = useRef(onZoomChange)
+  const pinchingRef = useRef(false)
+  const scrollTimerRef = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    fitRef.current = fit
+    zoomRef.current = zoom
+    onZoomChangeRef.current = onZoomChange
+  }, [fit, zoom, onZoomChange])
 
   useEffect(() => {
     const element = viewportRef.current
@@ -55,28 +82,176 @@ function MobileBoardStage({ zoomed }: { zoomed: boolean }) {
     return () => observer.disconnect()
   }, [])
 
-  const scale = fit * (zoomed ? 1.8 : 1)
+  const scale = fit * zoom.scale
+
+  // 缩放、横竖屏切换或刷新恢复时，根据保存的中心比例定位视口
+  useLayoutEffect(() => {
+    const element = viewportRef.current
+    if (!element || fit <= 0) return
+    if (scrollTimerRef.current !== null) {
+      window.clearTimeout(scrollTimerRef.current)
+      scrollTimerRef.current = null
+    }
+    const current = zoomRef.current
+    const { scrollLeft, scrollTop } = centerRatioToScroll(
+      current.centerX,
+      current.centerY,
+      element.scrollWidth,
+      element.scrollHeight,
+      element.clientWidth,
+      element.clientHeight,
+    )
+    element.scrollLeft = scrollLeft
+    element.scrollTop = scrollTop
+  }, [fit, zoom.scale])
 
   useEffect(() => {
     const element = viewportRef.current
     if (!element) return
-    if (!zoomed) {
-      element.scrollTo({ left: 0, top: 0 })
-      return
+    let pinch: {
+      startScale: number
+      startDistance: number
+      anchorX: number
+      anchorY: number
+    } | null = null
+
+    const touchDistance = (touches: TouchList) =>
+      Math.hypot(
+        touches[0].clientX - touches[1].clientX,
+        touches[0].clientY - touches[1].clientY,
+      )
+
+    const handleTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return
+      const shell = shellRef.current
+      if (!shell || fitRef.current <= 0) return
+      const shellRect = shell.getBoundingClientRect()
+      if (shellRect.width <= 0 || shellRect.height <= 0) return
+      const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2
+      const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2
+      pinch = {
+        startScale: zoomRef.current.scale,
+        startDistance: Math.max(1, touchDistance(event.touches)),
+        anchorX: (midX - shellRect.left) / shellRect.width,
+        anchorY: (midY - shellRect.top) / shellRect.height,
+      }
+      pinchingRef.current = true
+      event.preventDefault()
     }
-    const frame = requestAnimationFrame(() => {
-      element.scrollLeft = Math.max(0, (element.scrollWidth - element.clientWidth) / 2)
-      element.scrollTop = Math.max(0, (element.scrollHeight - element.clientHeight) / 2)
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [zoomed, fit])
+
+    const handleTouchMove = (event: TouchEvent) => {
+      if (!pinch || event.touches.length !== 2) return
+      event.preventDefault()
+      const nextScale = pinchZoomScale(
+        pinch.startScale,
+        pinch.startDistance,
+        touchDistance(event.touches),
+      )
+      const rect = element.getBoundingClientRect()
+      const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2
+      const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2
+      const currentScale = zoomRef.current.scale
+      const baseWidth =
+        currentScale > 0
+          ? element.scrollWidth / currentScale
+          : BOARD_SIZE * fitRef.current
+      const baseHeight =
+        currentScale > 0
+          ? element.scrollHeight / currentScale
+          : BOARD_SIZE * fitRef.current
+      const contentWidth = baseWidth * nextScale
+      const contentHeight = baseHeight * nextScale
+      const maxScrollX = Math.max(0, contentWidth - element.clientWidth)
+      const maxScrollY = Math.max(0, contentHeight - element.clientHeight)
+      const scrollLeft = Math.min(
+        maxScrollX,
+        Math.max(0, pinch.anchorX * contentWidth - (midX - rect.left)),
+      )
+      const scrollTop = Math.min(
+        maxScrollY,
+        Math.max(0, pinch.anchorY * contentHeight - (midY - rect.top)),
+      )
+      const { centerX, centerY } = scrollToCenterRatio(
+        scrollLeft,
+        scrollTop,
+        contentWidth,
+        contentHeight,
+        element.clientWidth,
+        element.clientHeight,
+      )
+      const current = zoomRef.current
+      if (
+        Math.abs(current.scale - nextScale) < 0.001 &&
+        Math.abs(current.centerX - centerX) < 0.001 &&
+        Math.abs(current.centerY - centerY) < 0.001
+      ) {
+        return
+      }
+      onZoomChangeRef.current({ scale: nextScale, centerX, centerY })
+    }
+
+    const handleTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length < 2) {
+        pinch = null
+        pinchingRef.current = false
+      }
+    }
+
+    element.addEventListener('touchstart', handleTouchStart, { passive: false })
+    element.addEventListener('touchmove', handleTouchMove, { passive: false })
+    element.addEventListener('touchend', handleTouchEnd)
+    element.addEventListener('touchcancel', handleTouchEnd)
+    return () => {
+      element.removeEventListener('touchstart', handleTouchStart)
+      element.removeEventListener('touchmove', handleTouchMove)
+      element.removeEventListener('touchend', handleTouchEnd)
+      element.removeEventListener('touchcancel', handleTouchEnd)
+    }
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current)
+        scrollTimerRef.current = null
+      }
+    },
+    [],
+  )
+
+  const handleScroll = () => {
+    if (pinchingRef.current) return
+    if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current)
+    scrollTimerRef.current = window.setTimeout(() => {
+      scrollTimerRef.current = null
+      const element = viewportRef.current
+      if (!element || pinchingRef.current || fitRef.current <= 0) return
+      const { centerX, centerY } = scrollToCenterRatio(
+        element.scrollLeft,
+        element.scrollTop,
+        element.scrollWidth,
+        element.scrollHeight,
+        element.clientWidth,
+        element.clientHeight,
+      )
+      const current = zoomRef.current
+      if (
+        Math.abs(current.centerX - centerX) < 0.005 &&
+        Math.abs(current.centerY - centerY) < 0.005
+      ) {
+        return
+      }
+      onZoomChangeRef.current({ ...current, centerX, centerY })
+    }, 120)
+  }
 
   return (
     <div className="board-stage-wrap">
-      <div className="board-viewport" ref={viewportRef}>
+      <div className="board-viewport" ref={viewportRef} onScroll={handleScroll}>
         {fit > 0 && (
           <div
             className="board-shell"
+            ref={shellRef}
             style={{ width: BOARD_SIZE * scale, height: BOARD_SIZE * scale }}
           >
             <div
@@ -102,7 +277,22 @@ export default function App() {
   const chatRoomId = useJunqi((state) => state.roomId)
   const mySeat = useJunqi((state) => state.mySeat)
   const [panel, setPanel] = useState<'none' | 'stats' | 'chat'>('none')
-  const [boardZoomed, setBoardZoomed] = useState(false)
+  const [boardZoom, setBoardZoom] = useState<MobileZoomState>(() => readMobileZoomState())
+  const boardZoomed = boardZoom.scale > 1.05
+  const toggleBoardZoom = () => {
+    setBoardZoom((current) =>
+      current.scale > 1.05
+        ? { ...DEFAULT_MOBILE_ZOOM }
+        : {
+            scale: MOBILE_ZOOM_QUICK_SCALE,
+            centerX: 0.5,
+            centerY: 0.5,
+          },
+    )
+  }
+  useEffect(() => {
+    writeMobileZoomState(boardZoom)
+  }, [boardZoom])
   const latestChatId = chatMessages.length > 0 ? chatMessages[chatMessages.length - 1].id : 0
   const [chatRead, setChatRead] = useState<{ roomId: string | null; readId: number }>({
     roomId: chatRoomId,
@@ -166,7 +356,7 @@ export default function App() {
           {mobile ? (
             <>
               <div className="player-strip">{playerCards}</div>
-              <MobileBoardStage zoomed={boardZoomed} />
+              <MobileBoardStage zoom={boardZoom} onZoomChange={setBoardZoom} />
               <div className="mobile-footer">
                 <SetupBar />
                 {stage === 'end' && <StepPanel />}
@@ -199,7 +389,7 @@ export default function App() {
                   <button
                     type="button"
                     className={`mobile-tool${boardZoomed ? ' is-on' : ''}`}
-                    onClick={() => setBoardZoomed((value) => !value)}
+                    onClick={toggleBoardZoom}
                   >
                     {boardZoomed ? '还原棋盘' : '放大棋盘'}
                   </button>

@@ -15,6 +15,10 @@ dist-ssr
 # 联机房间与积分 SQLite 数据
 server/data/
 
+# Playwright 端到端测试产物
+test-results/
+playwright-report/
+
 # Trae HTML share packages
 .trae-html-share-packages
 .trae

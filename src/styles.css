@@ -3518,6 +3518,7 @@
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
+  touch-action: pan-x pan-y;
 }
 
 .scene.mobile .board-viewport::-webkit-scrollbar {
