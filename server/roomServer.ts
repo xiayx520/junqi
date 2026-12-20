@@ -1,6 +1,7 @@
 import type { Server as HttpServer } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
-import { resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import { RULES_VERSION, type ClientMessage, type ErrorMessage } from '../src/net/protocol.ts'
 import {
@@ -47,6 +48,8 @@ import { SlidingWindowLimiter } from './rateLimit.ts'
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const ROOM_CLEANUP_MS = 60_000
+// 部署环境网关约 30 秒无流量会断开空闲 WebSocket，定时发送心跳维持长连接
+const WS_HEARTBEAT_MS = 15_000
 // 服务重启后给房间更长的恢复时间，避免玩家还没打开页面就被清理
 const RESTORED_ROOM_GRACE_MS = 10 * 60_000
 // 掉线玩家开启 AI 代管后，稍微停顿再代走，避免瞬间连续行动
@@ -68,13 +71,21 @@ const connectionState = new WeakMap<WebSocket, ConnState>()
 const actionLimiter = new SlidingWindowLimiter(12, 1000)
 const rateLoggedAt = new Map<string, number>()
 let wss: WebSocketServer | null = null
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null
 let persistence: Persistence | null = null
 let stateRestored = false
 let shutdownHooked = false
 
+// 部署环境的应用目录只读，持久化文件必须写入临时目录（TMPDIR / os.tmpdir）
+const resolvePersistenceDir = (): string => {
+  const configured = process.env.JUNQI_DATA_DIR?.trim()
+  if (configured) return resolve(configured)
+  return join(tmpdir(), 'junqi-data')
+}
+
 const getPersistence = (): Persistence => {
   if (!persistence) {
-    persistence = new Persistence(resolve(process.cwd(), 'server', 'data'))
+    persistence = new Persistence(resolvePersistenceDir())
   }
   return persistence
 }
@@ -519,11 +530,29 @@ export const attachJunqiServer = (httpServer: HttpServer | Http2SecureServer) =>
     wss = new WebSocketServer({ noServer: true })
     wss.on('connection', handleConnection)
   }
+  if (!heartbeatTimer) {
+    heartbeatTimer = setInterval(() => {
+      const heartbeat = JSON.stringify({ type: 'heartbeat' })
+      wss?.clients.forEach((client) => {
+        if (client.readyState !== WebSocket.OPEN) return
+        client.ping()
+        // 网关不转发控制帧时，额外发送应用层数据帧维持到浏览器的连接活跃
+        client.send(heartbeat)
+      })
+    }, WS_HEARTBEAT_MS)
+    heartbeatTimer.unref()
+  }
   const server = httpServer as unknown as HttpServer & { __junqiWsAttached?: boolean }
   if (server.__junqiWsAttached) return
   server.__junqiWsAttached = true
   // Vite 重启开发服务器时先刷盘，再让新进程 / 新模块从 SQLite 恢复
-  server.on('close', () => persistence?.flush())
+  server.on('close', () => {
+    persistence?.flush()
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer)
+      heartbeatTimer = null
+    }
+  })
   if (!shutdownHooked) {
     shutdownHooked = true
     process.once('exit', () => persistence?.flush())
