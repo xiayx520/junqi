@@ -4,6 +4,7 @@ import { defineConfig, type Plugin } from 'vite'
 import { attachJunqiServer } from './server/roomServer.ts'
 
 const TUNNEL_SUFFIXES = ['.cpolar.top', '.cpolar.cn']
+const ALLOWED_HOSTS = [...TUNNEL_SUFFIXES, '.serveousercontent.com']
 
 const isTunnelHost = (host: string | undefined): boolean => {
   const name = (host ?? '').split(':')[0]?.toLowerCase() ?? ''
@@ -69,10 +70,10 @@ const tunnelHmrPlugin = (): Plugin => ({
 export default defineConfig({
   // 允许 cpolar 等内网穿透域名访问开发服务器
   server: {
-    allowedHosts: TUNNEL_SUFFIXES,
+    allowedHosts: ALLOWED_HOSTS,
   },
   preview: {
-    allowedHosts: TUNNEL_SUFFIXES,
+    allowedHosts: ALLOWED_HOSTS,
   },
   plugins: [
     react(),
