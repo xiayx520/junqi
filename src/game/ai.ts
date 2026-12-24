@@ -110,12 +110,13 @@ const evaluateBoard = (
   flagCaptured: boolean,
   endgame: boolean,
   teams?: Record<Seat, Team>,
+  tuning?: Partial<AiTuning>,
 ): number =>
   flagCaptured
     ? 1_000_000
     : endgame
-      ? endgameEval(board, seat, teams)
-      : materialEval(board, seat, teams)
+      ? endgameEval(board, seat, teams, tuning)
+      : materialEval(board, seat, teams, tuning)
 
 interface TeammateIntent {
   target: string
@@ -218,7 +219,14 @@ const heuristicScores = (
     let total = 0
     for (const sample of samples) {
       const simulation = simulateMove(sample, move)
-      total += evaluateBoard(simulation.board, seat, simulation.flagCaptured, endgame, game.teams)
+      total += evaluateBoard(
+        simulation.board,
+        seat,
+        simulation.flagCaptured,
+        endgame,
+        game.teams,
+        tuning,
+      )
     }
     let score = total / samples.length
 
@@ -260,7 +268,7 @@ const heuristicScores = (
     // 工兵排雷、炸弹换大棋的战术偏好
     score += tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight
     // 全程进攻目标：向敌方军旗候选 / 已亮军旗推进，避免中盘只在家调动
-    score += offenseObjectiveBonus(game, seat, move, belief)
+    score += offenseObjectiveBonus(game, seat, move, belief) * tuning.attackObjectiveWeight
     // 对手风格倾向：爱进攻则回防，偏稳则前出探路
     score += styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
     // 近似着法之间保留少量随机性，避免每局完全相同的走法
@@ -280,6 +288,7 @@ const refineThreatScores = (
   moves: Move[],
   scores: number[],
   samples: Board[],
+  tuning: AiTuning,
 ): void => {
   if (samples.length === 0) return
   const endgame = isEndgame(game)
@@ -301,7 +310,7 @@ const refineThreatScores = (
       if (simulation.flagCaptured) continue
       loss += analyzeThreats(game, seat, simulation.board).loss
     }
-    scores[index] -= loss / boards.length
+    scores[index] -= (loss / boards.length) * tuning.rootThreatWeight
   }
 }
 
@@ -344,7 +353,7 @@ const chooseShallow = (
     style,
     tuning,
   )
-  refineThreatScores(game, seat, moves, base, samples)
+  refineThreatScores(game, seat, moves, base, samples, tuning)
   const topLimit = endgame ? tuning.endgameShallowTopMoves : SHALLOW_TOP_MOVES
   const ranked = moves
     .map((move, index) => ({ move, index, score: base[index] }))
@@ -365,7 +374,7 @@ const chooseShallow = (
         flagWin = true
         break
       }
-      let value = evaluateBoard(after.board, seat, false, endgame, game.teams)
+      let value = evaluateBoard(after.board, seat, false, endgame, game.teams, tuning)
       const replyState: GameState = { ...game, board: after.board }
       for (const enemy of enemies) {
         // 按快速评估挑出对手威胁最大的应手，再逐一计算最坏局面
@@ -379,7 +388,7 @@ const chooseShallow = (
             value,
             simulation.flagCaptured
               ? -1_000_000
-              : evaluateBoard(simulation.board, seat, false, endgame, game.teams),
+              : evaluateBoard(simulation.board, seat, false, endgame, game.teams, tuning),
           )
         }
       }
@@ -487,6 +496,6 @@ export const chooseAiMove = (
     style,
     tuning,
   )
-  refineThreatScores(game, seat, moves, scores, samples)
+  refineThreatScores(game, seat, moves, scores, samples, tuning)
   return chooseBest(moves, scores, rng)
 }

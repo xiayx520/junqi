@@ -1,6 +1,6 @@
 import { sampleBoardFromBelief, sampleDistinctBoards, type BeliefModel } from './aiBelief.ts'
 import { countPieces, endgameEval } from './aiEndgame.ts'
-import { applyFast, quiescence } from './aiSearch.ts'
+import { applyFast, quiescence, refineRootThreats, rootPriorScores } from './aiSearch.ts'
 import { eliminateSeat, teamOfSeat } from './engine.ts'
 import { getAllLegalMoves } from './moves.ts'
 import { quickMoveScore } from './aiEval.ts'
@@ -46,6 +46,7 @@ const search = (
   table: TranspositionTable,
   quiescenceTable: TranspositionTable,
   quiescenceDepth: number,
+  tuning: AiTuning,
 ): number => {
   if (state.winner !== null) {
     if (state.winner === 'draw') return 0
@@ -53,7 +54,7 @@ const search = (
   }
   if (now() >= deadline) {
     context.timedOut = true
-    return endgameEval(state.board, rootSeat, state.teams)
+    return endgameEval(state.board, rootSeat, state.teams, tuning)
   }
 
   const useTable = state.noCaptureMoves < 60
@@ -78,6 +79,7 @@ const search = (
       deadline,
       table: quiescenceTable,
       context,
+      tuning,
     })
   }
 
@@ -95,6 +97,7 @@ const search = (
       table,
       quiescenceTable,
       quiescenceDepth,
+      tuning,
     )
   }
 
@@ -130,6 +133,7 @@ const search = (
           table,
           quiescenceTable,
           quiescenceDepth,
+          tuning,
         ) + bonus
       if (score > best) {
         best = score
@@ -161,6 +165,7 @@ const search = (
         table,
         quiescenceTable,
         quiescenceDepth,
+        tuning,
       ) + bonus
     if (score < best) {
       best = score
@@ -202,10 +207,15 @@ export const chooseEndgameSearch = (
   // 每个抽样局面各自使用独立的置换表，避免不同暗子类型的世界互相污染
   const tables = samples.map(() => new TranspositionTable(20_000))
   const quiescenceTables = samples.map(() => new TranspositionTable(20_000))
-  // 先按快速评估排序，保证夺旗等关键着法在时间耗尽前先被搜索
-  const orderingBoard = samples[0] ?? game.board
+  // 根着法排序使用与 MCTS 一致的改进先验：快速评分 + 取样评估增量 + 知识/战术/进攻目标，并做威胁修正
+  const rootPriors = rootPriorScores(game, seat, rootMoves, belief, samples, tuning)
+  refineRootThreats(game, seat, rootMoves, rootPriors, samples, tuning)
+  const priorByKey = new Map<string, number>()
+  rootMoves.forEach((move, index) => {
+    priorByKey.set(moveKey(move), rootPriors[index] ?? 0)
+  })
   let orderedMoves = [...rootMoves].sort(
-    (a, b) => quickMoveScore(orderingBoard, b, () => 0) - quickMoveScore(orderingBoard, a, () => 0),
+    (a, b) => (priorByKey.get(moveKey(b)) ?? -Infinity) - (priorByKey.get(moveKey(a)) ?? -Infinity),
   )
   let bestMove: Move | null = orderedMoves[0] ?? null
   const previousScores = new Map<string, number>()
@@ -227,7 +237,6 @@ export const chooseEndgameSearch = (
     for (const move of orderedMoves) {
       if (context.timedOut) break
       let totalScore = 0
-      const directFlag = samples.some((board) => board[move.to]?.type === 'flag')
       for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex += 1) {
         const sampled: GameState = { ...game, board: samples[sampleIndex] }
         const { child, bonus } = applyWithFlagBonus(sampled, move, seat)
@@ -243,16 +252,16 @@ export const chooseEndgameSearch = (
             tables[sampleIndex],
             quiescenceTables[sampleIndex],
             tuning.quiescenceEndgameDepth,
+            tuning,
           ) + bonus
         if (context.timedOut) break
       }
       if (context.timedOut) break
-      // 能立刻夺旗的着法优先于几步之后再夺旗
-      if (directFlag) totalScore += FLAG_CAPTURE_BONUS
+      // 各抽样局面的夺旗奖励已由 applyWithFlagBonus 逐局面计入，这里取真实结果平均，不再重复加分
       const score = totalScore / samples.length
       previousScores.set(moveKey(move), score)
-      // 同分时优先保留快速评估更高的着法，避免在“怎么走都赢”时随机选远路
-      const tieBreak = quickMoveScore(orderingBoard, move, () => 0)
+      // 同分时优先保留根先验更高的着法，避免在“怎么走都赢”时随机选远路
+      const tieBreak = priorByKey.get(moveKey(move)) ?? 0
       if (
         score > depthBestScore + 1e-9 ||
         (Math.abs(score - depthBestScore) <= 1e-9 &&

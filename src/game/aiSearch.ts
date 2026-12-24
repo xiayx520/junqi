@@ -157,10 +157,14 @@ const terminalScore = (state: GameState, seat: Seat): number | null => {
   return state.winner === teamOfSeat(state, seat) ? 100_000 : -100_000
 }
 
-const evaluateForSeat = (state: GameState, seat: Seat): number =>
+const evaluateForSeat = (
+  state: GameState,
+  seat: Seat,
+  tuning?: Partial<AiTuning>,
+): number =>
   isEndgame(state)
-    ? endgameEval(state.board, seat, state.teams)
-    : materialEval(state.board, seat, state.teams)
+    ? endgameEval(state.board, seat, state.teams, tuning)
+    : materialEval(state.board, seat, state.teams, tuning)
 
 const FLAG_CAPTURE_BONUS = 5_000
 const QUIESCENCE_DEPTH = 4
@@ -171,6 +175,7 @@ export interface QuiescenceOptions {
   deadline?: number
   table?: TranspositionTable
   context?: { timedOut: boolean }
+  tuning?: Partial<AiTuning>
 }
 
 /**
@@ -194,7 +199,7 @@ export const quiescence = (
   const deadline = options.deadline ?? Number.POSITIVE_INFINITY
   const table = options.table
   const context = options.context
-  const stand = evaluateForSeat(state, seat)
+  const stand = evaluateForSeat(state, seat, options.tuning)
   if (remaining <= 0) return stand
   if (now() >= deadline) {
     if (context) context.timedOut = true
@@ -240,6 +245,7 @@ export const quiescence = (
       deadline,
       table,
       context,
+      tuning: options.tuning,
     })
   }
 
@@ -273,6 +279,7 @@ export const quiescence = (
         deadline,
         table,
         context,
+        tuning: options.tuning,
       }) + bonus
     if (maximizing) {
       if (score > best) best = score
@@ -335,10 +342,167 @@ const normalizePriors = (values: number[]): number[] => {
   return values.map((value) => (value + offset) / sum)
 }
 
+const PUCT_INTERNAL_EVAL_LIMIT = 3
+const PUCT_INTERNAL_EVAL_SCALE = 0.4
+const ROOT_THREAT_TOP_MOVES = 12
+const PRIOR_FLAG_CAPTURE_BONUS = 5000
+
+// 仅用于先验评估的轻量走子：不推进回合 / 出局结算，避免为每个候选着法枚举下一方全部合法着法
+const simulateBoardForEval = (
+  board: Board,
+  move: Move,
+): { board: Board; flagCaptured: boolean; changed: boolean } => {
+  const next: Board = { ...board }
+  const attacker = next[move.from]
+  if (!attacker) return { board: next, flagCaptured: false, changed: false }
+  const defender = next[move.to]
+  const result = resolveCombat(attacker, defender)
+  switch (result.outcome) {
+    case 'move':
+    case 'attackerWins':
+      next[move.to] = attacker
+      next[move.from] = null
+      break
+    case 'flagCaptured':
+      next[move.to] = attacker
+      next[move.from] = null
+      return { board: next, flagCaptured: true, changed: true }
+    case 'defenderWins':
+      next[move.from] = null
+      break
+    case 'bothDie':
+      next[move.from] = null
+      next[move.to] = null
+      if (defender?.type === 'flag') {
+        return { board: next, flagCaptured: true, changed: true }
+      }
+      break
+  }
+  return { board: next, flagCaptured: false, changed: true }
+}
+
+const scorePuctMoveCandidates = (
+  state: GameState,
+  legalMoves: Move[],
+  tuning: AiTuning,
+): Array<{ move: Move; prior: number }> => {
+  const scored = legalMoves
+    .map((move) => ({
+      move,
+      prior: quickMoveScore(state.board, move, () => 0),
+    }))
+    .sort((a, b) => b.prior - a.prior)
+  // 内部节点只给快速评分最高的少量候选补轻量评估增量，控制评估调用次数
+  const evalLimit = Math.min(PUCT_INTERNAL_EVAL_LIMIT, scored.length)
+  if (evalLimit > 0 && tuning.rootEvalPriorWeight !== 0) {
+    const mover = state.turn
+    const baseEval = evaluateForSeat(state, mover, tuning)
+    for (let index = 0; index < evalLimit; index += 1) {
+      const simulation = simulateBoardForEval(state.board, scored[index].move)
+      let delta = 0
+      if (simulation.flagCaptured) {
+        delta = 500
+      } else if (simulation.changed) {
+        delta =
+          evaluateForSeat({ ...state, board: simulation.board }, mover, tuning) - baseEval
+      }
+      scored[index].prior += delta * tuning.rootEvalPriorWeight * PUCT_INTERNAL_EVAL_SCALE
+    }
+  }
+  return scored
+}
+
+/**
+ * 根节点先验：快速评分均值 + 2～3 个抽样局面的静态评估增量 + 开局/残局知识库、战术、进攻目标与风格偏好。
+ */
+export const rootPriorScores = (
+  game: GameState,
+  seat: Seat,
+  moves: Move[],
+  belief: BeliefModel,
+  boards: Board[],
+  tuning: AiTuning,
+  style?: StyleModel,
+): number[] => {
+  const endgame = isEndgame(game)
+  const evalBoards = boards.slice(0, endgame ? 3 : 2)
+  const evalStates: GameState[] = evalBoards.map((board) => ({ ...game, board }))
+  const baseEvals = evalStates.map((state) => evaluateForSeat(state, seat, tuning))
+  // 评估增量使用根座位视角
+  return moves.map((move) => {
+    let quickTotal = 0
+    for (const board of boards) quickTotal += quickMoveScore(board, move, () => 0)
+    let prior = boards.length > 0 ? quickTotal / boards.length : 0
+    if (evalStates.length > 0 && tuning.rootEvalPriorWeight !== 0) {
+      let deltaTotal = 0
+      for (let index = 0; index < evalStates.length; index += 1) {
+        const state = evalStates[index]
+        const simulation = simulateBoardForEval(state.board, move)
+        if (simulation.flagCaptured) {
+          deltaTotal += PRIOR_FLAG_CAPTURE_BONUS
+        } else if (simulation.changed) {
+          deltaTotal +=
+            evaluateForSeat({ ...state, board: simulation.board }, seat, tuning) -
+            baseEvals[index]
+        }
+      }
+      prior += (deltaTotal / evalStates.length) * tuning.rootEvalPriorWeight
+    }
+    prior +=
+      openingBonus(game, seat, move, tuning) +
+      (endgame ? endgameKnowledgeBonus(game, seat, move, belief, tuning) : 0) +
+      tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight +
+      offenseObjectiveBonus(game, seat, move, belief) * tuning.attackObjectiveWeight +
+      styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
+    // 避免同一枚棋子在原地反复折返，工兵无目的绕行惩罚更重
+    if (
+      game.record?.seat === seat &&
+      game.lastMove &&
+      move.from === game.lastMove.to &&
+      move.to === game.lastMove.from
+    ) {
+      prior -= game.board[move.from]?.type === 'engineer' ? 20 : 8
+    }
+    return prior
+  })
+}
+
+// 完整威胁图修正根节点先验：只检查先验靠前的候选，跨 2～3 个抽样局面平均
+export const refineRootThreats = (
+  game: GameState,
+  seat: Seat,
+  moves: Move[],
+  priors: number[],
+  boards: Board[],
+  tuning: AiTuning,
+  topLimit = ROOT_THREAT_TOP_MOVES,
+): void => {
+  const endgame = isEndgame(game)
+  const threatBoards = boards.slice(0, endgame ? 3 : 2)
+  if (threatBoards.length === 0 || tuning.rootThreatWeight === 0) return
+  const indices = moves
+    .map((_, index) => index)
+    .sort((a, b) => priors[b] - priors[a])
+    .slice(0, Math.min(topLimit, moves.length))
+  for (const index of indices) {
+    let loss = 0
+    let valid = 0
+    for (const board of threatBoards) {
+      const simulation = simulateBoardForEval(board, moves[index])
+      // 已经夺旗获胜的着法不需要再防守
+      if (simulation.flagCaptured) continue
+      loss += analyzeThreats(game, seat, simulation.board).loss
+      valid += 1
+    }
+    if (valid > 0) priors[index] -= (loss / valid) * tuning.rootThreatWeight
+  }
+}
+
 const expandPuctNode = (
   node: PuctNode,
   state: GameState,
   branch: number,
+  tuning: AiTuning,
   legalOverride?: Move[],
 ): boolean => {
   if (node.expanded) return (node.children?.length ?? 0) > 0
@@ -349,12 +513,7 @@ const expandPuctNode = (
     node.pending = []
     return false
   }
-  const scored = legal
-    .map((move) => ({
-      move,
-      prior: quickMoveScore(state.board, move, () => 0),
-    }))
-    .sort((a, b) => b.prior - a.prior)
+  const scored = scorePuctMoveCandidates(state, legal, tuning)
   const picked = scored.slice(0, Math.min(branch, scored.length))
   const priors = normalizePriors(picked.map((item) => item.prior))
   const initial = Math.min(PUCT_INITIAL_BRANCH, picked.length)
@@ -428,6 +587,7 @@ const addDynamicLegalChildren = (
   node: PuctNode,
   state: GameState,
   legalMoves: Move[],
+  tuning: AiTuning,
 ): void => {
   if (!node.children) node.children = []
   const legalKeys = new Set(legalMoves.map(moveKey))
@@ -453,12 +613,7 @@ const addDynamicLegalChildren = (
   if (hasLegalChild) return
   const missing = legalMoves.filter((move) => !existingKeys.has(moveKey(move)))
   if (missing.length === 0) return
-  const scored = missing
-    .map((move) => ({
-      move,
-      prior: quickMoveScore(state.board, move, () => 0),
-    }))
-    .sort((a, b) => b.prior - a.prior)
+  const scored = scorePuctMoveCandidates(state, missing, tuning)
   const picked = scored.slice(0, Math.min(PUCT_INITIAL_BRANCH, scored.length))
   const priors = normalizePriors(picked.map((item) => item.prior))
   picked.forEach((item, index) => {
@@ -476,6 +631,7 @@ export interface PuctSimulationOptions {
   puctC: number
   quiescenceDepth: number
   quiescenceEndgameDepth: number
+  tuning?: Partial<AiTuning>
 }
 
 // 单次公共信息集 PUCT 模拟：在共享树中选择着法，并沿当前抽样世界推进状态。
@@ -497,6 +653,7 @@ export const runPuctSimulation = (
     quiescenceDepth,
     quiescenceEndgameDepth,
   } = options
+  const tuning = resolveTuning(options.tuning)
   let node = root
   let state = worldState
   const path: PuctNode[] = [node]
@@ -528,9 +685,9 @@ export const runPuctSimulation = (
         continue
       }
       if (!node.expanded && node.depth > 0) {
-        expandPuctNode(node, state, PUCT_BRANCH, legalMoves)
+        expandPuctNode(node, state, PUCT_BRANCH, tuning, legalMoves)
       } else {
-        addDynamicLegalChildren(node, state, legalMoves)
+        addDynamicLegalChildren(node, state, legalMoves, tuning)
       }
       legalTargets.clear()
       child = selectPuctChild(node, rng, puctC, maximizing, (move) =>
@@ -552,6 +709,7 @@ export const runPuctSimulation = (
           depth: isEndgame(state) ? quiescenceEndgameDepth : quiescenceDepth,
           deadline,
           table,
+          tuning,
         })
   // 所有节点统一累计根阵营视角的价值
   for (let index = path.length - 1; index >= 0; index -= 1) {
@@ -587,41 +745,11 @@ export const chooseMcts = (
   const endgame = isEndgame(game)
   const tuning = resolveTuning(tuningOverrides)
   const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
-  // 启发式先验：在信念抽样局面上用快速评估预排候选，并叠加开局 / 残局知识库、战术与风格偏好
+  // 启发式先验：快速评估 + 抽样局面评估增量 + 开局 / 残局知识库、战术、进攻目标与风格偏好
   const priorBoards = sampleDistinctBoards(drawBoard, endgame ? 10 : 6, belief)
-  const priors = moves.map((move) => {
-    let total = 0
-    for (const board of priorBoards) total += quickMoveScore(board, move, () => 0)
-    let prior =
-      total / priorBoards.length +
-      openingBonus(game, seat, move, tuning) +
-      (endgame ? endgameKnowledgeBonus(game, seat, move, belief, tuning) : 0) +
-      tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight +
-      offenseObjectiveBonus(game, seat, move, belief) +
-      styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
-    // 避免同一枚棋子在原地反复折返，工兵无目的绕行惩罚更重
-    if (
-      game.record?.seat === seat &&
-      game.lastMove &&
-      move.from === game.lastMove.to &&
-      move.to === game.lastMove.from
-    ) {
-      prior -= game.board[move.from]?.type === 'engineer' ? 20 : 8
-    }
-    return prior
-  })
-  // 完整威胁图修正根节点先验：只检查先验靠前的候选，控制成本
-  const threatBoard = priorBoards[0]
-  if (threatBoard) {
-    const threatIndices = priors
-      .map((_, index) => index)
-      .sort((a, b) => priors[b] - priors[a])
-      .slice(0, 8)
-    for (const index of threatIndices) {
-      const after = applyFast({ ...game, board: threatBoard }, moves[index])
-      priors[index] -= analyzeThreats(game, seat, after.board).loss
-    }
-  }
+  const priors = rootPriorScores(game, seat, moves, belief, priorBoards, tuning, style)
+  // 完整威胁图修正根节点先验：前 12 候选跨 2～3 个抽样局面平均，控制成本
+  refineRootThreats(game, seat, moves, priors, priorBoards, tuning)
   const minPrior = Math.min(...priors)
   const offset = minPrior < 0 ? -minPrior + 1 : 1
   const sum = priors.reduce((acc, value) => acc + value + offset, 0) || 1
@@ -673,6 +801,7 @@ export const chooseMcts = (
       puctC: tuning.mctsC,
       quiescenceDepth: tuning.quiescenceDepth,
       quiescenceEndgameDepth: tuning.quiescenceEndgameDepth,
+      tuning,
     })
     iterations += 1
   }
