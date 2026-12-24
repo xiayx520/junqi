@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { HUMAN_SEAT } from '../game/ai'
 import { chooseAiMoveAsync } from '../game/aiClient'
-import { createAiGameLayouts, replaceAiSeats } from '../game/aiLayout'
+import { AI_LAYOUT_SEATS, createAiGameLayouts, replaceAiSeats } from '../game/aiLayout'
 import {
   advanceTurnFrom,
   applyMove,
@@ -790,6 +790,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       difficulty: settings.aiDifficulty,
       history: state.timeline,
       timeBudgetMs: settings.aiTimeBudgetMs,
+      layoutPrior: 'ai',
+      layoutPriorSeats: AI_LAYOUT_SEATS,
     })
       .then((move) => {
         if (!move) return

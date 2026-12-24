@@ -80,6 +80,8 @@ export const chooseAiMoveAsync = async (
     difficulty: options.difficulty ?? 'heuristic',
     timeBudgetMs: budget,
     records,
+    layoutPrior: options.layoutPrior,
+    layoutPriorSeats: options.layoutPriorSeats ? [...options.layoutPriorSeats] : undefined,
   }
   nextRequestId += 1
 

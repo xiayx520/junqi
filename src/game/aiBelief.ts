@@ -1,4 +1,5 @@
 import {
+  homeNodeId,
   nodesById,
   railEdgeById,
   railIncidence,
@@ -6,6 +7,7 @@ import {
   railTransition,
   roadAdjacency,
 } from './board.ts'
+import { resolveCombat } from './engine.ts'
 import { PIECE_DEFS, PIECE_ORDER } from './pieces.ts'
 import { canSeePiece, visibleSeats } from './view.ts'
 import type {
@@ -20,6 +22,16 @@ import type {
 } from './types.ts'
 
 type TypeCounts = Partial<Record<PieceType, number>>
+
+export type LayoutPriorMode = 'ai' | 'general'
+
+export interface BeliefOptions {
+  // 单机电脑使用规则化 AI 阵型，启用较强的布局位置先验；
+  // 联机代管默认保留温和通用先验，避免过度假设真人自定义阵型。
+  layoutPrior?: LayoutPriorMode
+  // 只有这些座位使用规则化 AI 阵型；其余隐藏座位回退通用先验（例如单机玩家座位）
+  layoutPriorSeats?: readonly Seat[]
+}
 
 export interface HiddenSeatBelief {
   nodes: string[]
@@ -109,12 +121,157 @@ const emptyCounts = (): TypeCounts => {
   return counts
 }
 
+// 与 createAiLayout 一致的工兵固定落点：第一排 2/4 号公路位 + 四个行营内部公路格
+const isAiEngineerSafeNode = (row: number, col: number): boolean =>
+  (row === 5 && (col === 1 || col === 3)) ||
+  (row === 2 && col === 2) ||
+  (row === 3 && (col === 1 || col === 3)) ||
+  (row === 4 && col === 2)
+
+// 初始布阵位置先验。只对未移动过的棋子使用：移动后的落点由走子证据决定，
+// 不能把 AI 初始阵型的固定落点强加到已经离开原位或移动过来的棋子上。
+const layoutPositionPrior = (
+  type: PieceType,
+  nodeId: string,
+  owner: Seat,
+  mode: LayoutPriorMode,
+): number => {
+  const node = nodesById[nodeId]
+  if (!node || node.seat !== owner) return 1
+  const { r: row, c: col } = node
+  if (mode === 'general') {
+    // 温和通用先验：只表达基本布阵常识，避免对真人自定义阵型过度假设
+    switch (type) {
+      case 'mine':
+        return row === 1 ? 1.25 : row === 0 ? 0.85 : 1
+      case 'bomb':
+        return row >= 2 && row <= 4 ? 1.12 : 0.88
+      case 'engineer':
+        return railNodeIds.has(nodeId) ? 1.1 : 0.96
+      case 'commander':
+      case 'armyCommander':
+      case 'divisionCommander':
+        return row >= 3 ? 1.15 : row <= 1 ? 0.84 : 1
+      case 'brigadeCommander':
+      case 'regimentCommander':
+      case 'battalionCommander':
+        return row >= 2 ? 1.04 : 0.96
+      case 'companyCommander':
+      case 'platoonCommander':
+        return row === 5 ? 1.08 : row <= 1 ? 0.95 : 1
+      default:
+        return 1
+    }
+  }
+
+  // 单机规则化 AI 阵型先验（来自 createAiLayout 的分布特征）
+  switch (type) {
+    case 'flag':
+      return node.kind === 'hq' ? 1 : 0.1
+    case 'mine':
+      if (row === 1) return col === 0 || col === 4 ? 5.4 : 4.7
+      return row === 0 ? 0.07 : 0.1
+    case 'engineer':
+      return isAiEngineerSafeNode(row, col) ? 12 : 0.08
+    case 'bomb': {
+      if (row > 4) return 0.03
+      if (row < 2) return 0.28
+      const base = 2.6
+      const front = nodesById[homeNodeId(owner, row + 1, col)]
+      // 炸弹常贴在大子身后；用位置结构近似“正前方是普通兵站且处在高三排”
+      return front && front.kind === 'normal' ? base * 1.55 : base
+    }
+    case 'commander':
+    case 'armyCommander':
+    case 'divisionCommander':
+      // AI 阵型中司令 / 军长 / 两枚师长只在前三排（第 3～5 排）
+      return row >= 3 ? 3.6 : 0.04
+    case 'brigadeCommander':
+      return row >= 2 && row <= 4 ? 1.8 : row === 5 ? 1 : 0.35
+    case 'regimentCommander':
+    case 'battalionCommander':
+      return row === 5 ? 2 : row >= 3 ? 1.7 : row === 2 ? 1 : 0.35
+    case 'companyCommander':
+      return row === 5 ? 2.4 : row >= 2 ? 1 : 0.28
+    case 'platoonCommander':
+      // 另一个大本营固定放排长
+      if (node.kind === 'hq') return 9
+      return row === 5 ? 2.4 : row >= 2 ? 1 : 0.28
+    default:
+      return 1
+  }
+}
+
+// 用正式战斗结算反推阵亡暗子的候选棋种，不读取暗子的真实棋种字段
+const inferencePiece = (type: PieceType): Piece => ({ id: '__infer__', type, owner: 0 })
+const combatOutcomeOf = (attackerType: PieceType, defenderType: PieceType) =>
+  resolveCombat(inferencePiece(attackerType), inferencePiece(defenderType)).outcome
+
+const ATTACKING_TYPES = PIECE_ORDER.filter(
+  (type) => type !== 'flag' && type !== 'mine' && type !== 'bomb',
+)
+const MOVABLE_TYPES = PIECE_ORDER.filter((type) => type !== 'flag' && type !== 'mine')
+
+const attackerTypesLosingTo = (defenderType: PieceType): PieceType[] =>
+  ATTACKING_TYPES.filter((type) => combatOutcomeOf(type, defenderType) === 'defenderWins')
+const attackerTypesBothDieWith = (defenderType: PieceType): PieceType[] =>
+  MOVABLE_TYPES.filter((type) => combatOutcomeOf(type, defenderType) === 'bothDie')
+const defenderTypesLosingTo = (attackerType: PieceType): PieceType[] =>
+  PIECE_ORDER.filter((type) => combatOutcomeOf(attackerType, type) === 'attackerWins')
+const defenderTypesBothDieWith = (attackerType: PieceType): PieceType[] =>
+  PIECE_ORDER.filter((type) => combatOutcomeOf(attackerType, type) === 'bothDie')
+
+// 将阵亡未知棋子的期望数量按候选棋种/剩余数量扣减；扣减总量保持为 1
+const consumeMass = (
+  caps: TypeCounts,
+  preferred: PieceType[],
+  amount: number,
+): number => {
+  if (amount <= 1e-9) return 0
+  let left = amount
+  let guard = 0
+  while (left > 1e-9 && guard < 16) {
+    guard += 1
+    const preferredPool = preferred.filter((type) => (caps[type] ?? 0) > 1e-9)
+    const allPool = PIECE_ORDER.filter((type) => (caps[type] ?? 0) > 1e-9)
+    const pool = preferredPool.length > 0 ? preferredPool : allPool
+    if (pool.length === 0) break
+    const total = pool.reduce((sum, type) => sum + Math.max(0, caps[type] ?? 0), 0)
+    if (total <= 0) break
+    const take = Math.min(left, total)
+    for (const type of pool) {
+      const cap = Math.max(0, caps[type] ?? 0)
+      if (cap <= 0) continue
+      caps[type] = Math.max(0, cap - take * (cap / total))
+    }
+    left -= take
+  }
+  return amount - left
+}
+
+const normalizeCounts = (caps: TypeCounts, targetTotal: number): TypeCounts => {
+  for (const type of PIECE_ORDER) {
+    const value = caps[type] ?? 0
+    if (value < 1e-7) caps[type] = 0
+  }
+  const sum = PIECE_ORDER.reduce((acc, type) => acc + (caps[type] ?? 0), 0)
+  const residual = sum - targetTotal
+  if (Math.abs(residual) > 1e-7) {
+    let largest: PieceType = 'flag'
+    for (const type of PIECE_ORDER) {
+      if ((caps[type] ?? 0) > (caps[largest] ?? 0)) largest = type
+    }
+    caps[largest] = Math.max(0, (caps[largest] ?? 0) - residual)
+  }
+  return caps
+}
+
 /**
  * 根据当前可见局面与历史战报构建暗子信念：
- * - 记牌：从总棋种中扣除本家可见棋子与公开阵亡棋种
- * - 军旗：只可能位于未移动过的大本营
- * - 地雷 / 炸弹：结合布阵规则限制在合法行数，移动过的棋子排除
- * - 战报：用“我方攻击结果 / 敌方击败我方”推断暗子强弱范围
+ * - 记牌：从总棋种中扣除本家可见棋子与公开阵亡棋种，并扣除可推断的阵亡暗子期望
+ * - 军旗：只可能位于未移动过的大本营；地雷 / 炸弹按布阵规则做硬约束
+ * - 位置先验：单机 AI 阵型启用规则化位置权重，联机代管默认使用温和通用先验
+ * - 战报：利用可见/可确认战报推断存活暗子强弱，并反推阵亡暗子的候选棋种
  */
 export const buildBelief = (
   game: GameState,
@@ -122,7 +279,10 @@ export const buildBelief = (
   visibility: VisibilityMode,
   history: GameState[] = [],
   records?: MoveRecord[],
+  options: BeliefOptions = {},
 ): BeliefModel => {
+  const priorMode: LayoutPriorMode = options.layoutPrior ?? 'general'
+  const priorSeats = options.layoutPriorSeats ? new Set(options.layoutPriorSeats) : null
   const visible = visibleSeats(seat, visibility, {
     eliminated: game.eliminated,
     teams: game.teams,
@@ -165,16 +325,18 @@ export const buildBelief = (
   const seats = new Map<Seat, HiddenSeatBelief>()
   hidden.forEach((nodeIds, owner) => {
     const nodeSet = new Set(nodeIds)
-    const counts = emptyCounts()
+    const ownerPriorMode: LayoutPriorMode =
+      priorMode === 'ai' && (!priorSeats || priorSeats.has(owner)) ? 'ai' : 'general'
+    const rawCounts = emptyCounts()
     for (const [nodeId, piece] of Object.entries(game.board)) {
       if (!piece || piece.owner !== owner || nodeSet.has(nodeId)) continue
-      counts[piece.type] = (counts[piece.type] ?? 0) - 1
+      rawCounts[piece.type] = (rawCounts[piece.type] ?? 0) - 1
     }
     for (const type of PIECE_ORDER) {
-      counts[type] = (counts[type] ?? 0) - (deadKnown[owner]?.[type] ?? 0)
+      rawCounts[type] = (rawCounts[type] ?? 0) - (deadKnown[owner]?.[type] ?? 0)
     }
 
-    const available = PIECE_ORDER.filter((type) => (counts[type] ?? 0) > 0)
+    const available = PIECE_ORDER.filter((type) => (rawCounts[type] ?? 0) > 0)
     const allowed = new Map<string, PieceType[]>()
     const flagNodes: string[] = []
     for (const nodeId of nodeIds) {
@@ -193,14 +355,24 @@ export const buildBelief = (
       if (list.includes('flag')) flagNodes.push(nodeId)
     }
 
-    // 遍历全部历史战报，用公开战果反复缩小暗子可能棋种
+    const deadInferences: Array<{ candidates: PieceType[]; fallback: PieceType[] }> = []
+    const addDeadInference = (candidates: PieceType[], fallback: PieceType[]) => {
+      const valid = candidates.filter((type) => (rawCounts[type] ?? 0) > 0)
+      deadInferences.push({ candidates: valid.length > 0 ? valid : fallback, fallback })
+    }
+
+    // 遍历全部历史战报：只用公开归属与可确认一方的公开棋种推断，
+    // 不读取仍处于暗子状态的真实 pieceType / capturedType。
     for (const record of knownRecords) {
-      const attackerRank = PIECE_DEFS[record.pieceType].rank
-      // 我方进攻失败：存活下来的防守方一定比进攻方大（工兵对地雷除外）
-      if (record.seat === seat && record.outcome === 'defenderWins') {
+      const attackerVisible = canKnow(record.seat)
+      const defenderVisible =
+        record.capturedOwner !== null && canKnow(record.capturedOwner)
+      // 可见 / 可确认的进攻方失败：存活下来的暗子防守方一定比进攻方大（工兵对地雷除外）
+      if (attackerVisible && record.outcome === 'defenderWins') {
         if (lastTouchIndex.get(record.to) !== record.index) continue
         const defender = game.board[record.to]
         if (!defender || defender.owner !== owner || !nodeSet.has(record.to)) continue
+        const attackerRank = PIECE_DEFS[record.pieceType].rank
         const current = allowed.get(record.to) ?? []
         const filtered = current.filter((type) =>
           type === 'mine' ? attackerRank !== 1 : PIECE_DEFS[type].rank > attackerRank,
@@ -208,32 +380,124 @@ export const buildBelief = (
         if (filtered.length) allowed.set(record.to, filtered)
         continue
       }
-      // 敌方进攻获胜：活下来的进攻方一定大于被吃掉的已知棋种
+      // 暗子进攻获胜且存活：一定大于被吃掉的已知棋种；吃地雷则只能是工兵
       if (
-        record.seat !== seat &&
+        !attackerVisible &&
         record.outcome === 'attackerWins' &&
-        record.capturedOwner !== null &&
-        record.capturedType !== null &&
-        canKnow(record.capturedOwner)
+        defenderVisible &&
+        record.capturedType !== null
       ) {
         const attackerNode = nodeByPieceId.get(record.pieceId)
-        if (!attackerNode || !nodeSet.has(attackerNode)) continue
-        const piece = game.board[attackerNode]
-        if (!piece || piece.owner !== owner) continue
-        const current = allowed.get(attackerNode) ?? []
-        // 能吃掉我方地雷并存活下来的暗子只可能是工兵
-        if (record.capturedType === 'mine') {
-          if (current.includes('engineer')) allowed.set(attackerNode, ['engineer'])
-          continue
+        if (attackerNode && nodeSet.has(attackerNode)) {
+          const piece = game.board[attackerNode]
+          if (piece && piece.owner === owner) {
+            const current = allowed.get(attackerNode) ?? []
+            if (record.capturedType === 'mine') {
+              if (current.includes('engineer')) allowed.set(attackerNode, ['engineer'])
+            } else {
+              const defenderRank = PIECE_DEFS[record.capturedType].rank
+              const filtered = current.filter((type) => PIECE_DEFS[type].rank > defenderRank)
+              if (filtered.length) allowed.set(attackerNode, filtered)
+            }
+          }
         }
-        const defenderRank = PIECE_DEFS[record.capturedType].rank
-        const filtered = current.filter((type) => PIECE_DEFS[type].rank > defenderRank)
-        if (filtered.length) allowed.set(attackerNode, filtered)
+        continue
+      }
+
+      // 暗子作为进攻方阵亡：用已知防守方棋种反推候选棋种
+      if (
+        record.seat === owner &&
+        !attackerVisible &&
+        (record.outcome === 'defenderWins' || record.outcome === 'bothDie')
+      ) {
+        if (record.outcome === 'defenderWins') {
+          let knownDefenderType: PieceType | null = null
+          if (lastTouchIndex.get(record.to) === record.index) {
+            const defender = game.board[record.to]
+            if (
+              defender &&
+              defender.owner !== owner &&
+              canKnow(defender.owner)
+            ) {
+              knownDefenderType = defender.type
+            }
+          }
+          addDeadInference(
+            knownDefenderType ? attackerTypesLosingTo(knownDefenderType) : [],
+            ATTACKING_TYPES,
+          )
+        } else {
+          const knownDefenderType = defenderVisible ? record.capturedType : null
+          addDeadInference(
+            knownDefenderType ? attackerTypesBothDieWith(knownDefenderType) : [],
+            MOVABLE_TYPES,
+          )
+        }
+      }
+
+      // 暗子作为防守方阵亡：用已知进攻方棋种反推候选棋种
+      if (
+        record.capturedOwner === owner &&
+        !defenderVisible &&
+        (record.outcome === 'attackerWins' ||
+          record.outcome === 'bothDie' ||
+          record.outcome === 'flagCaptured')
+      ) {
+        if (record.outcome === 'flagCaptured') {
+          addDeadInference(['flag'], ['flag'])
+        } else if (attackerVisible) {
+          const attackerType = record.pieceType
+          addDeadInference(
+            record.outcome === 'attackerWins'
+              ? defenderTypesLosingTo(attackerType)
+              : defenderTypesBothDieWith(attackerType),
+            record.outcome === 'attackerWins'
+              ? PIECE_ORDER.filter((type) => type !== 'flag' && type !== 'bomb')
+              : PIECE_ORDER,
+          )
+        } else {
+          addDeadInference(
+            [],
+            record.outcome === 'attackerWins'
+              ? PIECE_ORDER.filter((type) => type !== 'flag' && type !== 'bomb')
+              : PIECE_ORDER,
+          )
+        }
       }
     }
 
+    // 已阵亡但棋种未知的暗子会稀释 counts；按战报推断与先验数量扣除期望，
+    // 让剩余棋种数量更接近当前仍在场上的暗子数，同时支持小数期望值。
+    const remainingCaps: TypeCounts = { ...rawCounts }
+    let deadLeft = Math.max(
+      0,
+      PIECE_ORDER.reduce((sum, type) => sum + (rawCounts[type] ?? 0), 0) - nodeIds.length,
+    )
+    for (const inference of deadInferences) {
+      if (deadLeft <= 1e-9) break
+      const take = Math.min(1, deadLeft)
+      const preferred = inference.candidates.filter((type) => (remainingCaps[type] ?? 0) > 1e-9)
+      deadLeft -= consumeMass(
+        remainingCaps,
+        preferred.length > 0 ? preferred : inference.fallback,
+        take,
+      )
+    }
+    if (deadLeft > 1e-9) deadLeft -= consumeMass(remainingCaps, PIECE_ORDER, deadLeft)
+    const counts = normalizeCounts(remainingCaps, nodeIds.length)
+
+    // 棋种期望被阵亡扣减为零后，同步收紧 allowed
+    allowed.forEach((list, nodeId) => {
+      const filtered = list.filter((type) => (counts[type] ?? 0) > 1e-9)
+      if (filtered.length > 0) allowed.set(nodeId, filtered)
+    })
+    for (let index = flagNodes.length - 1; index >= 0; index -= 1) {
+      const nodeId = flagNodes[index]
+      if (!(allowed.get(nodeId) ?? []).includes('flag')) flagNodes.splice(index, 1)
+    }
+
     // 走子行为似然：只有工兵能走的铁路弯道直接锁定工兵，
-    // 其余行为只调整抽样权重，避免过度推断
+    // 其余行为只调整抽样权重，不做硬排除
     const weights = new Map<string, TypeCounts>()
     for (const nodeId of nodeIds) {
       const piece = game.board[nodeId] as Piece
@@ -247,19 +511,65 @@ export const buildBelief = (
         allowed.set(nodeId, list)
       }
       const weight: TypeCounts = {}
-      for (const type of list) weight[type] = 1
+      const unmoved = moves.length === 0
+      for (const type of list) {
+        weight[type] = unmoved ? layoutPositionPrior(type, nodeId, owner, ownerPriorMode) : 1
+      }
       // 炸弹一般留在后场威慑，移动次数越多越不像炸弹
       if ((weight.bomb ?? 0) > 0 && moves.length > 0) {
         weight.bomb = Math.max(0.2, 0.65 ** moves.length)
       }
-      // 依赖铁路长距离调动的暗子更像工兵；多次机动继续累加权重
-      const railMoves = moves.filter(
-        (move) =>
-          (railIncidence[move.from]?.length ?? 0) > 0 &&
-          (railIncidence[move.to]?.length ?? 0) > 0,
-      )
-      if ((weight.engineer ?? 0) > 0 && railMoves.length > 0) {
-        weight.engineer = Math.min(4, 1.5 * 1.25 ** (railMoves.length - 1))
+
+      if (moves.length > 0) {
+        const railMoves = moves.filter(
+          (move) =>
+            (railIncidence[move.from]?.length ?? 0) > 0 &&
+            (railIncidence[move.to]?.length ?? 0) > 0,
+        )
+        const longRailMoves = railMoves.filter((move) => {
+          const from = nodesById[move.from]
+          const to = nodesById[move.to]
+          return Boolean(from && to && Math.abs(from.r - to.r) + Math.abs(from.c - to.c) >= 3)
+        }).length
+        const nonRailMoves = moves.length - railMoves.length
+        const backRowTouches = moves.filter((move) => {
+          const from = nodesById[move.from]
+          const to = nodesById[move.to]
+          return (from?.r ?? 9) <= 1 || (to?.r ?? 9) <= 1
+        }).length
+
+        // 依赖铁路长距离调动的暗子更像工兵；纯公路机动、反复进出后排行列则降低
+        if ((weight.engineer ?? 0) > 0) {
+          let engineerWeight = weight.engineer as number
+          if (railMoves.length > 0) {
+            engineerWeight *= Math.min(
+              3.2,
+              1.15 + 0.22 * (railMoves.length - 1) + 0.28 * longRailMoves,
+            )
+          }
+          if (nonRailMoves > 0) {
+            engineerWeight *= Math.max(0.35, 0.86 ** nonRailMoves)
+          }
+          if (backRowTouches > 0) {
+            engineerWeight *= Math.max(0.35, 0.82 ** backRowTouches)
+          }
+          weight.engineer = engineerWeight
+        }
+
+        // 多次进出后排行列的大子 / 中坚棋子更可能是后场棋子或工兵，软性降权
+        if (backRowTouches > 0) {
+          const backFactor = Math.max(0.3, 0.8 ** backRowTouches)
+          for (const type of [
+            'commander',
+            'armyCommander',
+            'divisionCommander',
+            'brigadeCommander',
+            'regimentCommander',
+            'battalionCommander',
+          ] as PieceType[]) {
+            if ((weight[type] ?? 0) > 0) weight[type] = (weight[type] as number) * backFactor
+          }
+        }
       }
       weights.set(nodeId, weight)
     }
@@ -330,7 +640,11 @@ export const sampleBoardFromBelief = (
 
     // 地雷的合法落点最受限制，先于普通棋种分配；
     // 可选棋种越少、越靠近候选军旗的暗子，越可能是地雷。
-    while ((remaining.mine ?? 0) > 0) {
+    // counts 可能因阵亡推断呈小数期望，按随机取整决定本轮分配数量。
+    const mineExpected = remaining.mine ?? 0
+    let minesToPlace = Math.floor(mineExpected)
+    if (rng() < mineExpected - minesToPlace) minesToPlace += 1
+    for (let placed = 0; placed < minesToPlace && (remaining.mine ?? 0) > 0; placed += 1) {
       const candidates: Array<{ nodeId: string; weight: number }> = []
       for (const nodeId of pending) {
         const allowed = seatBelief.allowed.get(nodeId) ?? []
@@ -420,7 +734,9 @@ const collectParticleEvidence = (records: MoveRecord[]): Map<string, ParticleEvi
   return evidence
 }
 
-// 粒子的对数似然：走子能力、铁路机动、炸弹移动次数与关键棋子的位置先验
+// 粒子只保留硬性走子能力校验与很轻的机动证据修正；
+// 位置先验与主要走子权重已经在 sampleBoardFromBelief 的 proposal 中生效，
+// 这里不再重复惩罚后排大子等 AI 阵型合法落点，避免与 ai 布局先验冲突。
 const particleLogWeight = (
   belief: BeliefModel,
   board: Board,
@@ -440,27 +756,12 @@ const particleLogWeight = (
       }
       if (observed?.engineerOnly) {
         if (piece.type !== 'engineer') return Number.NEGATIVE_INFINITY
-        log += 0.8
+        log += 0.2
+      } else if (piece.type === 'engineer') {
+        log += Math.min(0.4, (observed?.railMoves ?? 0) * 0.1)
       }
-      const node = nodesById[nodeId]
-      if (piece.type === 'engineer') {
-        log += Math.min(1.2, (observed?.railMoves ?? 0) * 0.25)
-        if (railNodeIds.has(nodeId)) log += 0.2
-      }
-      if (piece.type === 'bomb') {
-        log -= Math.min(2.4, moves * 0.55)
-        if (node.r >= 4) log -= 1.2
-      }
-      if (piece.type === 'commander' || piece.type === 'armyCommander') {
-        if (node.r === 5) log -= 2.5
-        else if (node.r <= 1) log -= 0.6
-      }
-      if (piece.type === 'divisionCommander' && node.r === 5) log -= 1.8
-      if (
-        (piece.type === 'companyCommander' || piece.type === 'platoonCommander') &&
-        node.r <= 1
-      ) {
-        log -= 0.4
+      if (piece.type === 'bomb' && moves > 0) {
+        log -= Math.min(0.6, moves * 0.15)
       }
     }
   }
@@ -511,4 +812,44 @@ export const createBeliefSampler = (
     }
     return pool[pool.length - 1]
   }
+}
+
+const hiddenAssignmentKey = (belief: BeliefModel, board: Board): string => {
+  const parts: string[] = []
+  const owners = [...belief.hidden.keys()].sort((a, b) => a - b)
+  for (const owner of owners) {
+    const nodes = [...(belief.hidden.get(owner) ?? [])].sort()
+    for (const nodeId of nodes) parts.push(`${nodeId}:${board[nodeId]?.type ?? '-'}`)
+  }
+  return parts.join('|')
+}
+
+/**
+ * 有限世界抽样去重：优先收集不同暗子配置的世界，降低重复局面带来的方差；
+ * 若可能世界数量确实少于请求数量，则在尝试预算耗尽后回退补足重复项。
+ */
+export const sampleDistinctBoards = (
+  drawBoard: () => Board,
+  count: number,
+  belief: BeliefModel,
+): Board[] => {
+  const target = Math.max(0, count)
+  if (target === 0) return []
+  if (belief.hidden.size === 0) {
+    return Array.from({ length: target }, () => drawBoard())
+  }
+  const boards: Board[] = []
+  const seen = new Set<string>()
+  const attemptsBudget = Math.max(target * 6, 24)
+  let attempts = 0
+  while (boards.length < target && attempts < attemptsBudget) {
+    const board = drawBoard()
+    attempts += 1
+    const key = hiddenAssignmentKey(belief, board)
+    if (seen.has(key)) continue
+    seen.add(key)
+    boards.push(board)
+  }
+  while (boards.length < target) boards.push(drawBoard())
+  return boards
 }

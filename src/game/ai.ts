@@ -2,7 +2,7 @@ import { nodesById, railNodeIds } from './board.ts'
 import { findMovePath, getAllLegalMoves } from './moves.ts'
 import { teamOf } from './pieces.ts'
 import { resolveCombat } from './engine.ts'
-import { buildBelief, createBeliefSampler, type BeliefModel } from './aiBelief.ts'
+import { buildBelief, createBeliefSampler, type BeliefModel, type LayoutPriorMode } from './aiBelief.ts'
 import { chooseMcts } from './aiSearch.ts'
 import { chooseEndgameSearch, shouldUseEndgameSearch } from './aiEndgameSearch.ts'
 import { materialEval, PIECE_VALUE, quickMoveScore } from './aiEval.ts'
@@ -44,6 +44,9 @@ export interface AiMoveOptions {
   // 压缩后的战报记录，优先于 history；Web Worker 走这条路径
   records?: MoveRecord[]
   timeBudgetMs?: number
+  // 单机电脑使用规则化 AI 阵型先验；联机代管默认使用温和通用先验
+  layoutPrior?: LayoutPriorMode
+  layoutPriorSeats?: readonly Seat[]
   // 离线自对弈调参时覆盖知识库 / 战术权重；默认使用标准权重
   tuning?: Partial<AiTuning>
 }
@@ -425,6 +428,7 @@ export const chooseAiMove = (
     visibility,
     options.history ?? [],
     options.records,
+    { layoutPrior: options.layoutPrior, layoutPriorSeats: options.layoutPriorSeats },
   )
   const endgame = isEndgame(game)
   // 粒子滤波采样器：本回合只生成一次粒子池，后续残局搜索 / MCTS / 启发式共用

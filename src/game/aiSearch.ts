@@ -11,7 +11,7 @@ import { DEFAULT_AI_TUNING, resolveTuning, type AiTuning } from './aiTuning.ts'
 import { TranspositionTable, hashGameState } from './aiTransposition.ts'
 import type { Board, GameState, Move, Seat, Team } from './types.ts'
 import type { BeliefModel } from './aiBelief.ts'
-import { sampleBoardFromBelief } from './aiBelief.ts'
+import { sampleBoardFromBelief, sampleDistinctBoards } from './aiBelief.ts'
 
 type Rng = () => number
 
@@ -588,7 +588,7 @@ export const chooseMcts = (
   const tuning = resolveTuning(tuningOverrides)
   const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
   // 启发式先验：在信念抽样局面上用快速评估预排候选，并叠加开局 / 残局知识库、战术与风格偏好
-  const priorBoards = Array.from({ length: endgame ? 10 : 6 }, () => drawBoard())
+  const priorBoards = sampleDistinctBoards(drawBoard, endgame ? 10 : 6, belief)
   const priors = moves.map((move) => {
     let total = 0
     for (const board of priorBoards) total += quickMoveScore(board, move, () => 0)
@@ -642,7 +642,7 @@ export const chooseMcts = (
 
   const worldCount = endgame ? tuning.mctsEndgameWorlds : tuning.mctsWorlds
   const maxDepth = endgame ? tuning.mctsEndgameDepth : tuning.mctsDepth
-  const worlds = Array.from({ length: worldCount }, () => drawBoard())
+  const worlds = sampleDistinctBoards(drawBoard, worldCount, belief)
   // 置换表哈希包含完整抽样棋盘，多个粒子世界可以安全共用同一张表
   const table = new TranspositionTable(48_000)
 

@@ -1,3 +1,4 @@
+import type { LayoutPriorMode } from './aiBelief.ts'
 import type {
   AiDifficulty,
   GameState,
@@ -15,6 +16,8 @@ export interface AiWorkerRequest {
   difficulty: AiDifficulty
   timeBudgetMs: number
   records: MoveRecord[]
+  layoutPrior?: LayoutPriorMode
+  layoutPriorSeats?: Seat[]
 }
 
 export interface AiWorkerResponse {

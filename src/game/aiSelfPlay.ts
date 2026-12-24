@@ -1,5 +1,6 @@
 import { chooseAiMove } from './ai.ts'
-import { createAiGameLayouts } from './aiLayout.ts'
+import type { LayoutPriorMode } from './aiBelief.ts'
+import { AI_LAYOUT_SEATS, createAiGameLayouts } from './aiLayout.ts'
 import { OPENING_PLIES } from './aiBook.ts'
 import { isEndgame } from './aiEndgame.ts'
 import { PIECE_VALUE } from './aiEval.ts'
@@ -61,6 +62,9 @@ export interface SelfPlayGameOptions {
   fixedIterations?: number
   // 全部座位共用一组权重
   tuning?: Partial<AiTuning>
+  // 自对弈使用单机 AI 阵型，默认启用规则化布局先验
+  layoutPrior?: LayoutPriorMode
+  layoutPriorSeats?: readonly Seat[]
   // 按座位分别指定权重，用于“候选权重 vs 默认权重”的对抗评估
   tuningForSeat?: (seat: Seat) => Partial<AiTuning> | undefined
 }
@@ -126,6 +130,8 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
       difficulty,
       rng: moveRng,
       records,
+      layoutPrior: options.layoutPrior ?? 'ai',
+      layoutPriorSeats: options.layoutPriorSeats ?? AI_LAYOUT_SEATS,
       // 固定迭代预算时不再受时间上限截断（主要针对 MCTS 搜索）
       timeBudgetMs:
         fixedIterations !== undefined && difficulty === 'mcts'

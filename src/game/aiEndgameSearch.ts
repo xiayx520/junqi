@@ -1,4 +1,4 @@
-import { sampleBoardFromBelief, type BeliefModel } from './aiBelief.ts'
+import { sampleBoardFromBelief, sampleDistinctBoards, type BeliefModel } from './aiBelief.ts'
 import { countPieces, endgameEval } from './aiEndgame.ts'
 import { applyFast, quiescence } from './aiSearch.ts'
 import { eliminateSeat, teamOfSeat } from './engine.ts'
@@ -198,7 +198,7 @@ export const chooseEndgameSearch = (
   const maxDepth = total <= 6 ? 6 : total <= 8 ? 5 : 4
   const deadline = now() + Math.max(50, timeBudgetMs)
   const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
-  const samples = Array.from({ length: sampleCount }, () => drawBoard())
+  const samples = sampleDistinctBoards(drawBoard, sampleCount, belief)
   // 每个抽样局面各自使用独立的置换表，避免不同暗子类型的世界互相污染
   const tables = samples.map(() => new TranspositionTable(20_000))
   const quiescenceTables = samples.map(() => new TranspositionTable(20_000))
