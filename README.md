@@ -32,12 +32,12 @@ npm run build   # 生产构建
 npm test        # 规则、AI 与联机测试
 npm run e2e     # Playwright 浏览器端到端测试（首次需 npx playwright install chromium）
 npm run lint    # oxlint 静态检查
-npm run selfplay -- --games=2 --maxMoves=240
-# 离线自对弈调参：默认最高难度 mcts、暗棋视角、每个候选 10 局、单步预算 1600ms
-npm run selfplay -- --games=4 --apply
-# 加 --apply 时，仅当最优候选得分严格高于 baseline 才自动写回 src/game/aiTuning.ts
-npm run selfplay -- --games=4 --fixedIterations=400 --report=reports/selfplay.json --apply --dry-run
-# --fixedIterations 固定迭代预算；--report 导出报告；--dry-run 只预览写回结果
+npm run selfplay -- --difficulty=heuristic --games=8 --maxMoves=240 --seed=1
+# 快速筛选权重候选：默认最高难度 mcts + 1600ms/步耗时很长，先用 heuristic 粗筛
+npm run selfplay -- --difficulty=mcts --visibility=dark --budget=1600 --maxMoves=320 --games=4 --jobs=8 --report=reports/mcts.json
+# 接近单机实战的 MCTS 复测：四暗 / 深思 1600ms / 320 步上限，多候选并行
+npm run selfplay -- --games=4 --apply --dry-run
+# 加 --apply 时，仅当候选配对置信下界通过门槛且相关逻辑确实触发才写回 src/game/aiTuning.ts；--dry-run 只预览
 ```
 
 > 离线自对弈调参的全部参数说明见[离线自对弈调参参数](#离线自对弈调参参数)。
@@ -80,7 +80,7 @@ npm run selfplay -- --games=4 --fixedIterations=400 --report=reports/selfplay.js
 - 暗棋标记：右键任意背面棋子可添加 `!`、`?`、`大`、`小`、横杠或军衔标记，标记跟随棋子移动且仅本地可见，可随时清除
 - 布阵阶段只向本人展示真实阵型，其他玩家与旁观者看到翻面占位；全明模式也要等开局后才亮明，取消调度会从他人棋盘撤下
 - 视角切换：棋盘按 90° 旋转，棋子文字方向随屏幕方位调整
-- 单机 AI：四档难度（随机 / 启发式 / 浅层搜索 / MCTS），基于战报与走子行为更新暗子信念（工兵弯道与吃雷锁定、炸弹移动降权、约束优先抽样、历史加权粒子滤波），支持队友协同让路、完整威胁图与交换净值评估、对手风格建模、可调搜索时间预算；深度搜索使用公共信息集 PUCT（共享树统计 + 渐进展开）+ 吃子静态搜索 + Zobrist 置换表，在 Web Worker 中执行，并接入 12 套阵型倾向与随机变体（关键结构固定、落点随机）、带分组 / 阶段 / 权重元数据的规则型开局 / 残局知识库、统一搜索与残局参数配置、离线自对弈调参、残局加深搜索与极小残局迭代加深 alpha-beta 精确搜索
+- 单机 AI：四档难度（随机 / 启发式 / 浅层搜索 / MCTS），基于战报与走子行为更新暗子信念（工兵弯道与吃雷锁定、炸弹移动降权、约束优先抽样、历史加权粒子滤波、单机 AI 布局强先验、战报反推阵亡暗子、去重世界抽样），支持队友协同让路、进攻目标推进、完整威胁图与交换净值评估、动态守旗 / 行营 / 位置项评估、对手风格建模、可调搜索时间预算；深度搜索使用公共信息集 PUCT（共享树统计 + 渐进展开 + 每世界合法性过滤与动态补子）+ 根节点评估 / 威胁先验 + 吃子静态搜索 + Zobrist 置换表，在 Web Worker 中执行，并接入 12 套阵型倾向与随机变体（关键结构固定、落点随机）、带分组 / 阶段 / 权重元数据的规则型开局 / 残局知识库、统一评估 / 搜索 / 残局参数配置、离线自对弈调参与行为统计、残局加深搜索与极小残局迭代加深 alpha-beta 精确搜索
 - 复盘：时间线步进、滑杆、上一步 / 下一步、自动播放 / 暂停播放；复盘中的「新开一局」会回到布阵并保留上一局阵型（单机模式仅保留玩家阵型，电脑重新布阵）；联机模式改为「准备新局」，需所有在线玩家准备后才开始
 - 复盘战报：跳过、超时、投降、逃跑、求和 / 和棋、判负等非走子事件按步归档，与走子记录交错展示，回退时只显示当前步之前的信息；导出 / 导入复盘文件时一并保存事件
 - 对局评论仅在复盘时出现，按步保存；联机复盘时评论与聊天互不冲突
@@ -131,15 +131,18 @@ npm run selfplay -- --games=4 --fixedIterations=400 --report=reports/selfplay.js
 
 ### 评估与威胁感知
 
-- **子力评估**：队伍子力差 + 行营控制 + 司令存活奖惩 + 军旗守卫（敌军逼近己方军旗扣分、己方棋子拱卫加分）；按阶段动态调整工兵（敌方地雷尚存时更重要）与炸弹（敌方大子尚存时更有威慑）价值，并对敌方棋子到达军旗邻位的即时夺旗威胁额外重罚。
+- **子力评估**：队伍子力差 + 价值加权行营（基础值 + 棋子价值比例，权重 `campValueWeight`）+ 司令存活奖惩 + 动态守旗（权重 `flagDefenseWeight`）+ 进攻目标（权重 `attackObjectiveWeight`）+ 位置项（权重 `positionWeight`）；按阶段动态调整工兵（敌方地雷尚存时更重要）与炸弹（敌方大子尚存时更有威慑）价值。
+- **动态守旗与进攻目标**：只对真实可移动的敌子计算一步 / 两步军旗威胁，不再对军旗邻位任意敌子固定重罚；守旗棋子按类型区分（地雷价值随敌方剩余工兵变化、炸弹次之、其他棋子按价值），进攻方按到敌方军旗候选位置的距离推进、多人协同与邻旗夺旗威胁加分。
+- **位置项**：按队伍对称计算工兵到敌方剩余地雷的可达性、己方后排机动兵力拥挤惩罚、道路与铁路邻点全被己方占据的“被堵”惩罚、炸弹贴近己方大子的协同加分，以及有价值棋子旁有友军保护的小幅加分。
 - **威胁检查**：走完后若会被对手立即吃掉，按棋子大部分价值扣分，避免白送大子。
 - **交换评估**：吃子时同时计算进攻方可能付出的代价，不吃“亏本”的交换；炸弹优先换价值更高的目标。
 - **完整威胁图**：枚举对手所有即时吃子，推演我方反吃、同归于尽与交换净值，统一评估军旗、司令、队友棋子与多路分兵威胁；对启发式 / 浅层搜索的候选着法以及 MCTS 根节点先验按威胁损失修正，避免顾此失彼。
-- **工兵排雷**：根据暗子信念估算目标为地雷的概率，优先用工兵清理后排与军旗附近的地雷；非工兵攻击高概率地雷时会扣分，减少盲目送子。
+- **工兵排雷与主动引爆**：根据暗子信念估算目标为地雷 / 炸弹的概率，优先清理后排与军旗附近的地雷；非工兵攻击高概率地雷时会扣分。工兵可主动攻击高疑似或已知炸弹（当前高疑似阈值 `HIGH_BOMB_PROBABILITY = 0.3`，若目标邻接空行营、下回合可躲入行营时额外加权），避免炸弹躲进行营后无法处理；高疑似地雷仍优先于疑似炸弹，只剩最后一名工兵且敌方仍有地雷时会更保守。
+- **全程进攻推进**：`offenseObjectiveBonus` 在开局 / 中局 / 残局全程生效，棋子（尤其工兵）向敌方军旗候选位置靠近或进入邻位会获得加分，鼓励主动夺旗而不是只做安全交换。
 - **炸弹换大棋**：炸弹换子按“目标价值 - 炸弹价值”计算净收益，优先炸司令 / 军长 / 师长，避免炸小棋或地雷；炸弹被大棋反吃时不再按普通送子重罚，因为双方会同归于尽。
 - **炸弹提前布位**：炸弹可移动到已知大棋附近，为下一回合换子做准备，同时仍会受到普通威胁检查约束。
 - **司令亮旗价值**：司令阵亡除了子力损失，还会让对方军旗亮出；评估中提高击杀敌方司令的收益，并加强对己方司令的保护。
-- **军旗压力与夺旗路径**：按大本营到全盘的近似最短距离，评估敌方棋子对己方军旗的威胁，以及己方棋子接近敌方军旗的程度；临近军旗会额外提高权重。
+- **军旗压力与夺旗路径**：按大本营到全盘的近似最短距离，评估敌方棋子对己方军旗的真实一步 / 两步威胁，以及己方棋子接近敌方军旗的程度；临近军旗、多子协同与真实可达威胁会额外提高权重。
 - **铁路与机动性**：铁路节点、中央节点和工兵铁路连通度计入评估；启发式走子也会偏向铁路落点，提升调动和增援效率。
 - **资源管理**：只剩最后一名工兵时不再轻易赌低概率地雷；只剩最后一颗炸弹时避免继续换小棋或地雷；没有工兵时会提高对高概率地雷的风险惩罚。
 - **和棋策略**：接近 70 步无吃子时，领先方主动寻找吃子避免被拖和，落后方保留和棋机会。
@@ -147,14 +150,16 @@ npm run selfplay -- --games=4 --fixedIterations=400 --report=reports/selfplay.js
 
 ### 暗子信念
 
-- **记牌**：从整套棋子中扣除本家可见棋子与公开阵亡棋种，得到敌方剩余棋种池。
+- **记牌**：从整套棋子中扣除本家可见棋子与公开阵亡棋种，得到敌方剩余棋种池；若暗子阵亡时棋种未知，再按战报反推的候选棋种扣减小数期望数量，使剩余棋种数与仍在场暗子数保持一致。
+- **布局先验**：`buildBelief` 支持 `layoutPrior: 'ai' | 'general'` 与 `layoutPriorSeats`。只对未移动过的暗子应用初始落点先验：`ai` 强先验来自规则化 AI 阵型（军旗只在大本营、地雷集中在倒数第二排、炸弹贴大子身后、司令 / 军长 / 师长在前三排、工兵固定安全落点等）；`general` 仅使用温和的通用布阵常识。单机模式只对电脑座位（1 / 2 / 3）开启 `ai` 先验，玩家座位 0 与联机代管默认使用 `general`，避免把 AI 固定阵型强加给真人自定义阵型。
 - **军旗推断**：军旗只可能位于未移动过的大本营；移动过的棋子不会再被抽样成军旗。
 - **地雷 / 炸弹推断**：遵循布阵规则中的行数限制；移动过的棋子排除地雷，结合行数排除不可能落点。
 - **工兵推断**：如果某枚暗子走过普通棋子不能转向的铁路直角弯，或吃掉地雷后仍存活，则直接锁定为工兵。
-- **走子似然**：移动次数越多，暗子为炸弹的抽样权重越低；依赖铁路长距离调动的暗子更可能是工兵，铁路机动次数越多权重越高。
+- **走子似然**：移动次数越多，暗子为炸弹的抽样权重越低（`max(0.2, 0.65^移动次数)`）；依赖铁路长距离调动的暗子更可能是工兵（铁路移动次数与长距离铁路移动会提升工兵权重，纯公路机动会降低）；反复触碰后排行列的工兵与大中棋子会软性降权；所有修正只调整权重，不硬排除合法棋种。
 - **约束优先抽样**：先放置军旗与地雷，再按可用棋种数量从少到多分配其余棋种，避免生成“前排地雷、移动过的地雷”等不可能局面。
-- **历史加权粒子滤波**：先按信念生成一组候选局面，再用全部已知走子证据（铁路机动、炸弹移动、关键棋子位置）重新加权；后续残局搜索、MCTS 与启发式评估都从同一个后验粒子池采样，使工兵、炸弹等判断不会只生效一回合。
-- **战报约束**：遍历全部历史战报，而不只是最新一步；我方连长攻击失败时，暗子不可能比连长更小；敌方击败我方棋子时，按其已知棋种推断敌方强度下界。
+- **历史加权粒子滤波**：先按信念生成一组候选局面，再用全部已知走子证据（铁路机动、炸弹移动、工兵弯道等）重新加权；后续残局搜索、MCTS 与启发式评估都从同一个后验粒子池采样，使工兵、炸弹等判断不会只生效一回合。粒子权重复核只阻止不可能棋种，不会重复惩罚后排大子，避免与 AI 布局先验冲突。
+- **战报约束**：遍历全部历史战报，而不只是最新一步；只要战报中的进攻方 / 防守方对本座位可确认（包括双明模式下的队友可见战报），即使该棋子当前仍是暗子也会参与推断；暗子阵亡时按正式战斗结算候选集扣减期望棋种数，未知棋种不会读取真实类型。暗子作为进攻方击败已知防守方时收紧强度下界，作为防守方阵亡时按已知进攻方反推候选棋种，军旗被夺直接归入军旗。
+- **去重抽样**：`sampleDistinctBoards` 优先抽取不同暗子配置的完整局面并去重，降低多个世界完全相同带来的方差；若可能世界确实少于请求数量，则在尝试预算耗尽后回退补足重复项。
 - **AI 布阵**：单机电脑从 12 套阵型倾向中随机选择（双翼、混合双翼、铁卫、侧翼突袭、中路突击、铁桶防守、左翼钩击、右翼钩击、铁楔突击、双堡防守、梯队推进、伏击），每套阵型带特征标签；每局对行 / 列权重、侧翼偏向、地雷边路偏好、大子间距与“第二颗炸弹贴师长”概率叠加随机变体，只固定关键结构：另一个大本营放排长；三颗地雷集中在倒数第二排，随机一个角落固定、另外两颗按边路 / 中路偏好抽取；至少保留一组“师长身后带炸弹”。司令 / 军长 / 师长尽量放在前三排（第三至第五排），避免长期缩在后场；一颗工兵固定在第一排第 2 / 4 号公路位（随机二选一），另外两颗放在行营内部公路格；其余棋子按位置权重加随机扰动填充，具体落点每局变化。
 - 所有推断只使用公开信息，暗子的真实棋种不会进入采样与评估。
 
@@ -166,12 +171,13 @@ npm run selfplay -- --games=4 --fixedIterations=400 --report=reports/selfplay.js
 
 ### 更强的搜索
 
-- **公共信息集 PUCT / MCTS**：整棵搜索树共享访问统计与先验，每次模拟从信念粒子池抽取一个暗子世界推进状态，树上所有节点统一累计根阵营视角价值；根节点保留先验前 16 个着法，内部节点采用渐进展开（先开放少量高先验分支，再随访问量增长开放至最多 8 个），对手回合的共享着法需在当前抽样世界校验合法性，避免不可行推演；相比每个粒子世界独立建树，相同预算下能获得更深搜索和更集中的根访问。
-- **根节点先验**：快速单步评估 + 开局库 + 战术偏好 + 对手风格 + 完整威胁图修正，让有潜力的着法优先获得访问；对立即折返的着法加先验惩罚。
-- **吃子静态搜索**：叶节点不再只取静态评估，而是只推演吃子着法做 alpha-beta 清理，计算反吃与同归于尽的交换净值，减少「下一步就被吃回」的误判。
+- **公共信息集 PUCT / MCTS**：整棵搜索树共享访问统计与先验，每次模拟从信念粒子池抽取一个暗子世界推进状态，树上所有节点统一累计根阵营视角价值；根节点保留先验前 16 个着法，内部节点采用渐进展开（先开放少量高先验分支，再随访问量增长开放至最多 8 个）。共享着法在每个抽样世界都会重新校验合法性：当前世界不合法的子节点不会进入选择，缺失的合法着法在节点展开 / 访问时按当前世界动态补充；推演中遇到无合法着法时按引擎的出局 / 跳过语义推进，不污染其它世界状态。
+- **根节点先验**：快速单步评估（多个抽样局面求平均）+ 根节点评估增量（普通 2 个 / 残局 3 个抽样局面的静态评估走子前后差，权重 `rootEvalPriorWeight`）+ 开局库 + 战术偏好 + 进攻目标 + 对手风格 + 完整威胁图修正（先验前 12 个候选跨 2～3 个抽样局面计算威胁损失，权重 `rootThreatWeight`）；直接夺旗着法在根先验中有高额奖励，并避免同一枚棋子原地折返。
+- **内部节点先验**：内部节点先按快速评分 + 前 3 个候选的轻量静态评估增量排序（评估增量权重 `rootEvalPriorWeight * 0.4`），再按渐进展开只开放前列分支，减少低预算下访问被无关着法摊薄。
+- **吃子静态搜索**：叶节点不再只取静态评估，而是只推演吃子着法做 alpha-beta 清理，计算反吃与同归于尽的交换净值，减少「下一步就被吃回」的误判；搜索参数 `quiescenceDepth` / `quiescenceEndgameDepth` 与调参权重会透传到递归搜索。
 - **置换表**：用 Zobrist 哈希（棋子位置 / 棋种 / 归属、行棋方、出局座位、胜负与无吃子计数）缓存搜索值，按剩余深度与精确值 / 上下界复用；哈希包含完整抽样棋盘，粒子世界可在 MCTS 中共享同一张置换表，残局 alpha-beta 与静态搜索各自维护缓存。
-- **时间预算**：默认 800ms，可在设置中切换 300 / 800 / 1600ms；同时设置最大迭代次数，避免长时间阻塞。
-- **极小残局精确搜索**：剩余棋子不超过 14 枚时，从加权粒子池抽取多个局面，对根着法做迭代加深 alpha-beta 推演；各深度按上一轮着法得分重新排序以提高剪枝效率，快速判定直接夺旗奖励；叶节点接入吃子静态搜索，置换表按抽样局面隔离；时间预算内只保留最后一个完整深度的结果，启发式难度在残局也会启用并限制预算。
+- **时间预算**：默认 800ms，可在设置中切换 300 / 800 / 1600ms；同时设置最大迭代次数（默认 `mctsMaxIterations = 4000`）避免长时间阻塞。时间预算是每一步的墙上时间，并行跑多个 MCTS 任务时会因 CPU 争抢减少实际迭代数。
+- **极小残局精确搜索**：剩余棋子不超过 `endgameSearchMaxPieces`（默认 14）枚时，从加权粒子池抽取多个不同局面，对根着法做迭代加深 alpha-beta 推演；根排序复用公共的 `rootPriorScores` / `refineRootThreats`，各深度按上一轮着法得分重新排序以提高剪枝效率，叶节点接入吃子静态搜索，置换表按抽样局面隔离；时间预算内只保留最后一个完整深度的结果，启发式难度在残局也会启用并限制预算。夺旗奖励按每个抽样局面 `applyWithFlagBonus` 逐局计入后取平均，不再对“存在直接夺旗着法”重复加分。
 - **自定义阵营**：子力/军旗评估、暗子可见性、PUCT、静态搜索与残局搜索统一使用 `game.teams`，双人对战与服务端 AI 代管也能正确区分队友与敌人。
 
 ### 后台搜索与开局 / 残局
@@ -180,50 +186,176 @@ npm run selfplay -- --games=4 --fixedIterations=400 --report=reports/selfplay.js
 - **失败降级**：浏览器不支持 Worker、Worker 报错或超时时，自动回退到同步 AI，保证电脑仍能走棋。
 - **规则型开局知识库**：规则带分组（进攻 / 防守 / 机动 / 配合 / 节奏 / 转换）、阶段与可调权重元数据，同类规则先按分组封顶再加总；开局前 24 步覆盖军旗守卫与邻位补防、行营 / 中央控制、铁路机动、工兵铁路连续机动与中央转场、大子推进节奏、小棋前场掩护、炸弹大子身后协防、中段向对手半场施压、根据己方大子分布选择侧翼 / 中路展开与同子连续移动惩罚；吃子和残局不受影响，偏好分不会覆盖战术搜索。
 - **残局知识库**：残局阶段结合公开棋盘、己方棋子与暗子信念，为工兵拆雷、保护最后工兵、向敌方军旗候选位置逼近、己方军旗回防 / 守邻位、行营与铁路机动、炸弹换大子、保护最后炸弹、避免非工兵踩雷与敌方少子时主动施压提供移动偏好；同样使用规则元数据、权重与分组上限；不读取暗子真实棋种。
-- **离线自对弈调参**：`npm run selfplay` 使用确定性随机种子让四个 AI 座位离线自对弈，默认采用最高难度 `mcts`、暗棋视角与 `1600ms` 单步预算，把知识库 / 战术 / 风格权重与残局搜索参数的候选配置和默认配置配对对抗（同一组种子、奇偶局交换阵营，逐局计算相对于 baseline 的配对差值与置信下界），输出胜率、和棋、截断率、子力差、步数、耗时、参数触发统计与最佳候选；支持 `--truncation=material` 截断子力折算、`--fixedIterations` 固定迭代预算、`--jobs` 并行、`--only` 指定候选、`--stage=auto` 两阶段筛选、`--report` 导出报告、`--dry-run` 预览；加 `--apply` 仅当候选配对置信下界通过门槛、触发相关逻辑且满足最小局数 / 提升要求时自动写回 `src/game/aiTuning.ts`，`--force` 可强制写回最佳候选。
+- **离线自对弈调参**：`npm run selfplay` 使用确定性随机种子让四个 AI 座位离线自对弈，默认采用最高难度 `mcts`、暗棋视角与 `1600ms` 单步预算，把知识库 / 战术 / 风格 / 评估权重与搜索、残局参数的候选配置和默认配置配对对抗（同一组种子、奇偶局交换阵营，逐局计算相对于 baseline 的配对差值与置信下界），输出胜率、和棋、截断率、子力差、步数、耗时、参数触发统计、进攻夺旗与工兵行为指标（`attackMetrics`）以及最佳 / 推荐候选；支持 `--truncation=material` 截断子力折算、`--fixedIterations` 固定迭代预算、`--jobs` 按候选并行、`--only` 指定候选、`--stage=auto` 两阶段筛选、`--report` 导出报告、`--dry-run` 预览；加 `--apply` 仅当候选配对置信下界通过门槛、触发相关逻辑且满足最小局数 / 提升要求时自动写回 `src/game/aiTuning.ts`，`--force` 可强制写回最佳候选。统计口径与测试参数见下方「离线自对弈调参参数」。
 - **残局模式**：剩余棋子不超过 18 枚时进入残局，使用加强的工兵拆雷 / 地雷防守评估，并提高信念抽样数、PUCT 深度、静态搜索预算与迭代上限。
 - **信息边界**：开局库只读取己方棋子和公开落点；残局评估运行在信念抽样局面上，不会读取暗子真实棋种。
+
+### AI 可调权重与默认值
+
+以下字段定义在 `src/game/aiTuning.ts` 的 `DEFAULT_AI_TUNING` 中，可通过 `--apply` 写回；`resolveTuning` 只覆盖传入字段。
+
+| 字段 | 默认值 | 作用 |
+| --- | ---: | --- |
+| `openingWeight` | `1` | 开局知识库偏好权重 |
+| `endgameKnowledgeWeight` | `1` | 残局知识库偏好权重 |
+| `tacticalWeight` | `1` | 工兵排雷 / 炸弹换子等战术偏好权重（启发式 / 浅层 / MCTS） |
+| `styleWeight` | `1` | 对手风格建模修正权重 |
+| `campValueWeight` | `1` | 行营价值权重；行营基础价值与棋子价值比例均受此缩放 |
+| `flagDefenseWeight` | `1` | 守旗棋子价值、军旗防守压力与两步 / 邻旗威胁权重 |
+| `attackObjectiveWeight` | `1` | 进攻推进距离、夺旗协同与全程进攻目标推进权重 |
+| `positionWeight` | `1` | 位置项权重：工兵可达地雷、后排拥挤、被堵、炸弹与大子协同、友军保护 |
+| `rootEvalPriorWeight` | `0.3` | MCTS 根节点 / 内部节点先验中的静态评估增量权重 |
+| `rootThreatWeight` | `1` | MCTS 与残局搜索根节点先验中的完整威胁图修正权重 |
+| `endgameSearchMaxPieces` | `14` | 极小残局精确搜索的剩余棋子上限 |
+| `endgameHeuristicSamples` | `12` | 残局启发式评估采样局面数 |
+| `endgameShallowSamples` | `8` | 残局浅层搜索采样局面数 |
+| `endgameShallowTopMoves` | `10` | 残局浅层搜索保留的根候选数 |
+| `endgameShallowReplies` | `5` | 残局浅层搜索每个候选推演的主要应手数 |
+| `quiescenceDepth` | `4` | 普通阶段吃子静态搜索最大深度 |
+| `quiescenceEndgameDepth` | `6` | 残局吃子静态搜索最大深度 |
+| `mctsC` | `80` | PUCT 探索常数；越大越倾向尝试低访问分支 |
+| `mctsDepth` | `6` | 普通阶段 MCTS 推演深度 |
+| `mctsEndgameDepth` | `8` | 残局阶段 MCTS 推演深度 |
+| `mctsWorlds` | `8` | 普通阶段 MCTS 每次思考采样的信念世界数 |
+| `mctsEndgameWorlds` | `12` | 残局阶段 MCTS 每次思考采样的信念世界数 |
+| `mctsMaxIterations` | `4000` | MCTS 最大迭代次数；与时间预算同时生效，先到者停止 |
 
 ### 离线自对弈调参参数
 
 ```bash
-npm run selfplay -- --seed=1 --games=10 --difficulty=heuristic --visibility=dark --budget=1600 --maxMoves=320 --jobs=4 --stage=auto --apply
+# 快速筛选（启发式，适合调权重趋势）
+npm run selfplay -- --difficulty=heuristic --visibility=dark --games=8 --maxMoves=240 --seed=1
+# 接近单机实战（深度搜索 + 深思 1600ms + 四暗；耗时很长，建议按物理核心数并发）
+npm run selfplay -- --difficulty=mcts --visibility=dark --budget=1600 --maxMoves=320 --games=4 --jobs=8 --only=baseline,root-eval-mid --report=reports/mcts.json
+# 固定搜索量可复现实验（只用于对比搜索参数，不代表接近实战的强度）
+npm run selfplay -- --difficulty=mcts --fixedIterations=20 --maxMoves=120 --seed=23 --games=2 --report=reports/mcts-fixed.json
 ```
 
-| 参数 | 默认值    | 说明 |
-| --- |--------| --- |
-| `--seed=<n>` | `1`    | 随机种子；所有候选权重使用同一组种子对比，同一种子可复现对局结果 |
-| `--games=<n>` | `10`   | 每个候选权重的对局数；奇偶局会交换候选方与默认权重方的阵营，降低先手偏差 |
-| `--difficulty=<level>` | `mcts` | 自对弈 AI 难度：`random`（随机，不读取调参权重）/ `heuristic`（启发式）/ `search`（浅层搜索）/ `mcts`（最高难度 PUCT） |
-| `--visibility=<mode>` | `dark` | 明暗模式：`open`（全明）/ `partner`（双明）/ `dark`（四暗，默认暗棋视角） |
-| `--budget=<ms>` | `1600` | 每步搜索时间预算（毫秒），主要影响 `search` / `mcts` 难度 |
-| `--maxMoves=<n>` | `320`  | 单局最大步数；超过后记为 `truncated`（截断） |
-| `--truncation=<mode>` | `material` | 截断计分方式：`material` 按终局双方子力差折算得分；`draw` 统一按和棋 0.5 计分 |
-| `--fixedIterations=<n>` | 关闭     | 固定 MCTS 迭代次数并取消时间上限（由迭代次数决定搜索量），让搜索参数对比可复现 |
-| `--confidenceZ=<n>` | `1.96` | 置信下界系数；用于 `scoreLower`、配对 `deltaLower` 与自动写回门槛判定 |
-| `--minGames=<n>` | `10`   | `--apply` 要求的最佳候选最少对局数，样本不足时跳过写回 |
-| `--minDelta=<n>` | `0`    | 配对平均得分提升的最小门槛（候选得分 - baseline 得分） |
-| `--jobs=<n>` | `1`    | 并行 Worker 数量；多候选同时跑自对弈（每个 Worker 独立加载 AI 模块） |
-| `--only=<ids>` | 全部候选 | 仅评估指定候选 ID（逗号分隔）；会自动补充 `baseline` 作为基准 |
-| `--stage=auto` | 关闭     | 两阶段评估：先用 `--screenGames` 局数快速筛选，再对存活候选跑完整 `--games` |
-| `--screenGames=<n>` | `min(4, games)` | 两阶段评估的第一阶段每组对局数 |
-| `--apply` | 关闭     | 跑完后自动写回最优配置到 `src/game/aiTuning.ts`；仅当配对置信下界 `deltaLower > minDelta`、达到 `minGames` 且候选确实触发相关逻辑时生效，否则跳过并在输出 `applied` 字段说明原因 |
-| `--force` | 关闭     | 与 `--apply` 配合时跳过关卡，强制写回得分最高的候选 |
-| `--dry-run` | 关闭     | 与 `--apply` 配合时只计算写回结果，不实际修改 `aiTuning.ts` |
-| `--report=<path>` | 关闭     | 将完整评估结果另存为 JSON 报告，相对路径按项目根目录解析 |
+#### 与单机实战设置的对应关系
 
-输出 JSON 字段：
+- 游戏中的「单机对战 / 深度搜索 / 深思 1600ms / 四暗」对应 `--difficulty=mcts --visibility=dark --budget=1600 --maxMoves=320`。自对弈默认布局先验与单机一致：座位 1 / 2 / 3（电脑）使用 `layoutPrior: 'ai'` 强先验，座位 0（玩家）回退 `general` 通用先验。
+- 自对弈仍由四个 AI 座位代走，玩家座位也由 AI 代走，用于近似单机环境，不是人机对局记录。
+- `--budget` 是每一步的墙上时间预算，不是整局预算。并行任务争抢 CPU 时，1600ms 内实际完成的 MCTS 迭代数会下降，因此用 `--jobs` 跑时间预算测试时并发数不要超过物理核心数。
+- `--jobs` 并行的是「不同候选的评估任务」：先顺序跑 baseline，再让多个 Worker 并行评估其余候选；单个候选内部的多局仍顺序执行，只有一个候选时增加 `--jobs` 不会加速该候选的各局。
+- `--fixedIterations` 只控制搜索迭代次数：MCTS 会取消时间预算（设为无限）并改用固定迭代次数，适合比较 `mctsC` / `mctsDepth` / `mctsWorlds` 等搜索参数；低迭代 + 低 `maxMoves` 会产生大量截断局，只能看相对趋势，不能当作接近实战的结论。
+- 固定 seed 可以降低随机性；`heuristic` / `random` / `--fixedIterations` 更接近可复现实验，而时间预算模式的 MCTS 仍会受机器负载影响。
 
-- `results`：按配对提升排序的候选结果，包含 `wins` / `losses` / `draws` / `truncated` / `avgMoves` / `avgDurationMs` / `score` / `scoreLower` / `scoreDelta` / `deltaLower` / `beatsBaseline` / `effectObserved` / `activation` / `truncatedRate` / `avgMaterialDiff`。
-- `score`：候选方得分；`--truncation=draw` 时截断按和棋 0.5 计分，`material` 时按终局子力差折算；`scoreLower` 为候选自身得分置信下界。
-- `scoreDelta` / `deltaLower`：候选与 `baseline` 在同种子、同阵营下的配对平均差值与置信下界；`beatsBaseline` 要求 `deltaLower > minDelta` 且候选逻辑确实被触发。
-- `activation`：触发统计，记录开局库、残局知识库、极小残局搜索、启发式 / 浅层 / MCTS / 随机决策的着法次数；候选修改的参数未触发时 `effectObserved=false`。
-- `best`：综合提升最高的候选及其完整权重。
-- `recommended`：达到配对置信门槛的推荐候选；若没有候选显著优于 `baseline`，则为 `baseline`。
-- `stage`：仅在 `--stage=auto` 时出现，记录筛选局数、存活候选与第一阶段摘要。
-- `applied`：仅在传入 `--apply` 时出现，包含写回文件、候选 ID、权重、`changed`、`dryRun` 或跳过原因；传入 `--report` 时还会记录 `report` 路径。
+#### 测试规模建议
 
-> 默认 `mcts + 1600ms` 单局耗时较长，正式调参建议增大 `--games` 并使用空闲时间运行；快速试跑可指定 `--difficulty=heuristic` 或减小 `--maxMoves`。
+| 目的 | 推荐配置 | 预期与注意 |
+| --- | --- | --- |
+| 快速筛选权重候选 | `--difficulty=heuristic --games=4~8 --maxMoves=160~260` | 每局秒级到十几秒；仍会有截断局，适合粗筛 |
+| 相对比较搜索参数 | `--difficulty=mcts --fixedIterations=20~200 --maxMoves=120~240` | 搜索量固定、可复现；只能判断参数相对趋势 |
+| 接近单机实战的 MCTS 复测 | `--difficulty=mcts --visibility=dark --budget=1600 --maxMoves=320 --games=4~8 --jobs=物理核心数` | 单步约 1.6 秒，单局常在数分钟量级；必须同时看 `truncatedRate` 与 `attackMetrics`，不能只看 `draws` |
+| 正式写回默认参数 | 在接近实战配置下增加 `--games`，配合 `--minGames` 与 `--report` 检查配对显著性 | 默认不写回，只有 `recommended` 不是 baseline 且 `deltaLower > minDelta` 才触发 |
+
+#### 默认候选配置
+
+`DEFAULT_TUNING_CANDIDATES` 当前包含以下候选；`effectObserved` 规则是：候选覆盖的字段所对应的决策类型在 `activation` 中计数大于 0 才算生效（例如 heuristic 不会触发 `rootEvalPriorWeight`）。
+
+| 候选 ID | 覆盖参数 | 主要触发条件 |
+| --- | --- | --- |
+| `baseline` | `{}` | 默认配置基准 |
+| `opening-strong` / `opening-light` | `openingWeight: 1.35` / `0.75` | 开局库着法 |
+| `endgame-strong` / `endgame-light` | `endgameKnowledgeWeight: 1.4` / `0.65` | 残局知识库着法 |
+| `knowledge-balanced` | `openingWeight: 1.15, endgameKnowledgeWeight: 1.2` | 开局 / 残局知识库着法 |
+| `tactical-strong` | `tacticalWeight: 1.25` | 启发式 / 浅层 / MCTS 着法 |
+| `style-light` | `styleWeight: 0.75` | 启发式 / 浅层 / MCTS 着法 |
+| `camp-strong` | `campValueWeight: 1.35` | 启发式 / 浅层 / MCTS / 极小残局搜索着法 |
+| `flag-defense-strong` | `flagDefenseWeight: 1.3` | 同上 |
+| `attack-strong` | `attackObjectiveWeight: 1.35` | 同上 |
+| `position-strong` | `positionWeight: 1.3` | 同上 |
+| `root-eval-mid` | `rootEvalPriorWeight: 0.45` | MCTS / 极小残局搜索着法 |
+| `search-deep-endgame` | `endgameSearchMaxPieces: 16, quiescenceEndgameDepth: 8` | 极小残局搜索 / MCTS / 残局静态搜索 |
+| `mcts-wide` | `mctsWorlds: 12, mctsEndgameWorlds: 16` | MCTS 着法 |
+| `mcts-deep` | `mctsDepth: 7, mctsEndgameDepth: 9` | MCTS 着法 |
+| `mcts-explore` | `mctsC: 100` | MCTS 着法 |
+
+#### 命令行参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--seed=<n>` | `1` | 随机种子；候选与 baseline 使用同一组 `seed + 局号` |
+| `--games=<n>` | `10` | 每个候选的对局数；第 i 局（i 从 0 开始）候选方为偶数局 team0、奇数局 team1 |
+| `--difficulty=<level>` | `mcts` | `random` / `heuristic` / `search` / `mcts` |
+| `--visibility=<mode>` | `dark` | `open`（全明）/ `partner`（双明）/ `dark`（四暗） |
+| `--budget=<ms>` | `1600` | 每步搜索时间预算（毫秒），主要影响 `search` / `mcts` |
+| `--maxMoves=<n>` | `320` | 单局最大步数；超过后记为 `truncated`（截断），不产生真实胜者 |
+| `--truncation=<mode>` | `material` | 截断计分：`material` 按终局子力差折算；`draw` 统一按和棋 0.5 计分 |
+| `--fixedIterations=<n>` | 关闭 | MCTS 固定迭代次数并取消时间上限，适合复现搜索参数对比；不代表实战时间预算 |
+| `--confidenceZ=<n>` | `1.96` | 置信下界系数；用于 `scoreLower`、`deltaLower` 与自动写回门槛 |
+| `--minGames=<n>` | `10` | `--apply` 要求的最佳候选最少对局数 |
+| `--minDelta=<n>` | `0` | 配对平均得分提升的最小门槛（`deltaLower > minDelta`） |
+| `--jobs=<n>` | `1` | 并行 Worker 数，按候选并行；时间预算模式下不要超过物理核心数 |
+| `--only=<ids>` | 全部候选 | 仅评估指定候选（逗号分隔）；会自动补充 `baseline` 作为基准 |
+| `--stage=auto` | 关闭 | 两阶段评估：先用 `--screenGames` 快速筛选（排除未触发或配对差低于 -0.05 的候选），再对存活候选跑完整 `--games` |
+| `--screenGames=<n>` | `min(4, games)` | 第一阶段每组对局数 |
+| `--apply` | 关闭 | 跑完后仅在 `recommended` 不是 baseline 且满足配对显著性与触发门槛时写回 `src/game/aiTuning.ts`；否则输出 `applied` 跳过原因 |
+| `--force` | 关闭 | 与 `--apply` 配合时跳过关卡，强制写回 `best` 候选 |
+| `--dry-run` | 关闭 | 与 `--apply` 配合时只计算写回结果，不实际修改文件 |
+| `--report=<path>` | 关闭 | 将完整评估结果另存为 JSON（相对路径按项目根目录解析）；控制台输出额外附带 `report` 路径 |
+
+#### 统计口径
+
+**阵营、种子与配对**
+
+- 座位 0 / 2 属于 team0，座位 1 / 3 属于 team1。第 i 局（从 0 开始）中，`candidateTeam = i % 2 === 0 ? team0 : team1`，`seed = seed + i`。
+- 候选配置只作用于 `candidateTeam`，另一队始终使用 `DEFAULT_AI_TUNING`；`baseline` 双方都用默认配置，但仍以 `candidateTeam` 视角统计。
+- `scoreDelta` / `deltaLower` 是候选与 `baseline` 在同一局号、同一种子、同一 `candidateTeam` 下的逐局差值统计，而不是拿候选的总体 `score` 直接和 baseline 的总体 `score` 比较。
+
+**单局胜负、和棋与截断**
+
+- `winner === candidateTeam`：`wins += 1`，该局得分 `outcome = 1`。
+- `winner === null`（达到 `maxMoves` 截断）或 `winner === 'draw'`（规则和棋，如 70 步无吃子）：`draws += 1`。若该局 `truncated` 则另记 `truncated += 1`，且：
+  - `--truncation=material`（默认）：`outcome = 0.5 + 0.5 * tanh(materialDiff / 60)`；
+  - `--truncation=draw`：`outcome = 0.5`。
+- 其余情况为负：`losses += 1`，`outcome = 0`。
+- 因此始终有 `wins + losses + draws = games`，且 **`draws` 包含截断局**；`truncated` 是截断局数（通常是 `draws` 的子集），不会计入 `losses`。`materialDiff = teamMaterial[candidateTeam] - teamMaterial[otherTeam]`，终局真实的夺旗 / 出局胜负不看子力差，直接按 1 / 0 计分。
+- 想判断真实胜负看 `wins` / `losses` / `flagWins` / `truncated`；想评估截断局质量看 `score` / `avgMaterialDiff`；不要把 `draws` 全部理解为规则和棋。
+
+**聚合与写回判定**
+
+- `score = mean(outcomes)`；`scoreLower = clamp(score - confidenceZ * sqrt(sampleVariance(outcomes) / games), 0, 1)`，其中单样本或空样本的方差按 `0.25` 兜底。
+- 逐局配对差 `diff[i] = outcomeCandidate[i] - outcomeBaseline[i]`；`scoreDelta = mean(diff)`；`deltaLower = scoreDelta - confidenceZ * sqrt(sampleVariance(diff) / games)`。
+- `beatsBaseline = candidate.id !== 'baseline' && effectObserved && deltaLower > minDelta`。
+- `best` 按 `scoreDelta ?? score` 降序、再按 `score` 降序排序；`recommended` 取第一个 `beatsBaseline` 的候选，否则取 `baseline`（若没有 baseline 则取 `best`）。
+- `activation` 统计本候选所有对局中被触发的决策类型：`openingBookMoves` / `endgameBookMoves` / `endgameSearchMoves` / `heuristicMoves` / `shallowMoves` / `mctsMoves` / `randomMoves`。候选覆盖的参数对应类型计数全为 0 时 `effectObserved = false`。
+
+**进攻与工兵行为指标（`attackMetrics`）**
+
+`attackMetrics` 只统计候选方队伍，在 `playSelfPlayGame` 中每步走子前读取当前可见局面与信念，不改变 AI 决策；由于工兵攻击时需要额外构建一次信念，会增加少量离线自对弈耗时。
+
+| 字段 | 含义 |
+| --- | --- |
+| `flagWins` | 候选方以夺旗结束并获胜的局数（最后一步 `flagCaptured`，或 `bothDie` 且 `capturedType === 'flag'`） |
+| `flagWinRate` | `flagWins / games` |
+| `avgFlagWinMoves` | 上述夺旗胜局的平均总步数；没有夺旗胜局时为 `0` |
+| `engineerMoves` | 候选方工兵移动次数（含走空点与吃子） |
+| `engineerAttacks` | 候选方工兵攻击有棋子目标的次数（合法走子不会攻击己方 / 队友） |
+| `engineerAttacksOnMine` | 工兵攻击中实际目标是地雷的次数 |
+| `engineerAttacksSuspectedMine` | 走子前按该座位可见信念估算 `mineProbability >= 0.3` 的工兵攻击次数 |
+| `engineerAttacksSuspectedMineHits` | 上述高疑似地雷攻击中实际命中地雷的次数 |
+| `engineerAttacksOnBomb` | 工兵攻击中实际目标是炸弹的次数 |
+| `engineerAttacksSuspectedBomb` | 走子前估算 `bombProbability >= 0.3` 的工兵攻击次数 |
+| `engineerAttacksSuspectedBombWrong` | 上述高疑似炸弹攻击中实际目标不是炸弹的次数（用于观察误攻） |
+| `engineerMineRate` | `engineerAttacksOnMine / engineerAttacks`，工兵全部攻击中实际排雷占比 |
+| `engineerSuspectedMineHitRate` | `engineerAttacksSuspectedMineHits / engineerAttacksSuspectedMine`，高疑似地雷攻击命中率 |
+
+> 统计阈值 `0.3` 与 AI 的高疑似炸弹判断阈值一致，属于当前统计口径，不是命令行参数。单局原始 `teamMetrics` 也会随 `SelfPlayGameResult` 返回，便于脚本自行汇总。
+
+#### 输出 JSON 字段
+
+- `results`：按配对提升排序的候选结果，包含 `id` / `tuning` / `games` / `wins` / `losses` / `draws` / `truncated` / `truncatedRate` / `score` / `scoreLower` / `scoreDelta` / `deltaLower` / `beatsBaseline` / `effectObserved` / `activation` / `avgMaterialDiff` / `attackMetrics` / `avgMoves` / `avgDurationMs`。
+- `score`：候选方得分；截断局按 `--truncation` 规则计分，`scoreLower` 为其置信下界。
+- `scoreDelta` / `deltaLower`：与 `baseline` 同种子、同局号的配对平均差值与置信下界。
+- `attackMetrics`：候选方的夺旗与工兵行为汇总，字段定义见上表。
+- `activation`：决策类型触发次数；候选修改参数未触发时 `effectObserved=false`。
+- `best`：配对提升最高的候选及其完整权重。
+- `recommended`：第一个通过 `beatsBaseline` 的候选；若没有候选显著优于 baseline，则为 baseline。
+- `stage`：仅 `--stage=auto` 时出现，记录筛选局数、存活候选与第一阶段摘要。
+- `applied`：仅 `--apply` 时出现，包含写回文件、候选、权重、`changed`、`dryRun` 或跳过原因；写入文件的 JSON 在追加控制台 `report` 字段之前生成，因此报告文件本身不含 `report` 字段（控制台输出会显示路径）。
+
+> 默认 `mcts + 1600ms` 单局耗时很长（实测 8 核并行的 320 步上限对局通常仍需数分钟到十几分钟），正式调参请增加 `--games` 并用接近实战的设置；快速筛选可先用 `--difficulty=heuristic`，固定低迭代的 MCTS 只适合比较参数相对趋势。
 
 ## 联机模式
 
@@ -264,7 +396,8 @@ npm run preview    # 本地预览生产构建（不作为公网生产部署方�
 | `server/roomServer.ts` | 挂载在 `/ws` 的 WebSocket 网关：连接上下文、心跳、广播、断线、回合 / AI 代管定时器、限流、幂等与令牌同步 |
 | `server/aiWorker.ts` / `server/aiWorkerPool.ts` | 服务端 AI Worker 入口与有界线程池：结构化克隆输入、并发 / 队列限制、超时与关闭清理 |
 | `server/persist.ts` | 房间与积分持久化：Node 内置 SQLite、WAL、差异增量写入、prepared statements、启动恢复与过期房间清理 |
-| `server/rateLimit.ts` | 按座位令牌或匿名连接的滑动窗口限流器 |
+| `server/rateLimit.ts` | 按座位令牌或匿名连接的滑动窗口限流器，连接断开时回收对应限流与日志状态 |
+| `server/messageValidation.ts` | 入站 JSON 逐字段校验与消息重建：字段白名单、长度 / 座位 / 布阵 / `actionId` 校验，非法消息不进入业务层 |
 | `src/net/protocol.ts` | 客户端与服务端共享的消息与快照类型 |
 | `src/net/client.ts` | 浏览器端连接管理：自动重连、消息队列、座位令牌 |
 | `src/game/mask.ts` | 按座位与明暗模式裁剪棋子类型、战报与布阵 |
@@ -356,7 +489,7 @@ npm run preview    # 本地预览生产构建（不作为公网生产部署方�
 | 联机 | Node WebSocket（`ws`）+ 服务端权威房间状态机 |
 | 棋盘 | SVG + 绝对定位 HTML 棋子 |
 | 样式 | 原生 CSS（渐变、纹理、动画） |
-| 测试 | Vitest |
+| 测试 | Vitest + Playwright（E2E） |
 | 静态检查 | oxlint |
 | 持久化 | 本地 localStorage；联机房间与积分使用 SQLite（`node:sqlite`） |
 
@@ -394,31 +527,42 @@ npm run preview    # 本地预览生产构建（不作为公网生产部署方�
 ## 目录结构
 
 ```text
+README.md               # 项目说明、AI / 联机机制与自对弈调参文档
+package.json            # npm 脚本与依赖
+package-lock.json       # 依赖锁定
+index.html              # Vite 页面入口
 vite.config.ts          # Vite 配置：开发 / 预览服务器挂载 /ws 联机网关
+vitest.config.ts        # Vitest 单元测试配置
+tsconfig.json / tsconfig.app.json / tsconfig.node.json / tsconfig.server.json # TypeScript 配置
+.oxlintrc.json          # oxlint 静态检查规则
+.gitignore              # 忽略依赖、构建产物、测试结果与本地 SQLite 数据目录
 scripts/
 ├── selfPlay.mjs        # 离线自对弈调参 CLI（筛选、并行、配对评估与写回）
 └── selfPlayWorker.mjs  # 自对弈并行 Worker：加载 AI 模块并评估候选
 server/
 ├── room.ts             # 权威房间状态机：布阵、走子、求和、投降、托管、结算与回放校验
 ├── roomServer.ts       # /ws 网关：连接上下文、广播、断线、回合 / AI 代管定时器、限流、令牌轮换
-├── persist.ts          # 房间与积分持久化：SQLite 初始化、启动恢复与过期房间清理
-├── rateLimit.ts        # 按令牌的滑动窗口限流器
-└── __tests__/          # 房间状态机、持久化与限流测试
+├── aiWorker.ts         # 服务端 AI 代管 Worker 入口（读取可见信息执行 MCTS）
+├── aiWorkerPool.ts     # 服务端 AI 有界线程池：并发 / 队列限制、超时与关闭清理
+├── messageValidation.ts # 入站消息逐字段校验与安全重建
+├── persist.ts          # SQLite WAL 持久化：prepared 增量写入、启动恢复与过期房间清理
+├── rateLimit.ts        # 按令牌 / 匿名连接的滑动窗口限流与连接级状态回收
+└── __tests__/          # 房间状态机 / 生命周期、持久化、限流、消息校验与 AI 线程池测试
 src/
 ├── game/
 │   ├── ai.ts           # 单机 AI 入口：难度分级、启发式 / 浅层搜索 / MCTS 调度
-│   ├── aiBelief.ts     # 暗子信念：记牌、位置约束、战报强弱、走子似然与信念抽样
-│   ├── aiEval.ts       # 共享评估：子力 / 行营 / 军旗守卫与快速单步评分
-│   ├── aiSearch.ts     # 公共信息集 PUCT / MCTS：共享树、渐进展开、先验、吃子静态搜索
+│   ├── aiBelief.ts     # 暗子信念：记牌、布局先验、位置约束、战报与阵亡推断、走子似然、粒子滤波与去重抽样
+│   ├── aiEval.ts       # 共享评估：子力 / 加权行营 / 动态守旗 / 进攻目标 / 位置项与快速单步评分
+│   ├── aiSearch.ts     # 公共信息集 PUCT / MCTS：共享树、渐进展开、跨世界合法性、根先验、静态搜索
 │   ├── aiTransposition.ts # Zobrist 哈希与置换表：精确值 / 上下界、按深度复用
 │   ├── aiStyle.ts      # 对手风格建模：进攻 / 防守 / 吃子压力与风格倾向分
-│   ├── aiTactics.ts    # 战术奖励：吃子价值、炸弹换子、工兵排雷等
+│   ├── aiTactics.ts    # 战术奖励：吃子价值、炸弹换子、工兵目标概率 / 高疑似炸弹主动引爆
 │   ├── aiThreats.ts    # 完整威胁图：反吃交换、军旗 / 司令 / 多路分兵威胁
 │   ├── aiBook.ts       # 规则型开局知识库：可扩展规则表与开局偏好
 │   ├── aiEndgameBook.ts # 残局知识库：拆雷、抢旗、护旗与机动偏好
 │   ├── aiTuning.ts     # 单机 AI 权重、残局与搜索参数配置及规则元数据类型
-│   ├── aiSelfPlay.ts   # 离线自对弈、配对评估、置信度判定与自动写回建议
-│   ├── aiEndgame.ts    # 残局评估与参数
+│   ├── aiSelfPlay.ts   # 离线自对弈、配对评估、置信度判定、进攻 / 工兵指标与自动写回建议
+│   ├── aiEndgame.ts    # 残局评估与参数：动态守旗、工兵 / 地雷残局奖励
 │   ├── aiEndgameSearch.ts # 极小残局迭代加深 alpha-beta 精确搜索
 │   ├── aiLayout.ts     # AI 多套阵型倾向与合法布阵：关键结构固定、落点随机
 │   ├── aiClient.ts     # AI Web Worker 客户端与同步降级
@@ -434,16 +578,18 @@ src/
 │   ├── onlineTimeline.ts # 联机快照与本地复盘时间线合并
 │   ├── types.ts        # 规则与状态类型
 │   ├── view.ts         # 可见性与战报描述
-│   └── __tests__/      # 规则、可见性、AI、暗子信念与时间线测试
+│   └── __tests__/      # 规则、可见性、AI（多难度 / 进攻 / 信念 / 先验 / 搜索）、自对弈与时间线测试
 ├── net/
 │   ├── protocol.ts     # 客户端 / 服务端共享消息与快照类型
-│   └── client.ts       # 浏览器连接管理、自动重连、座位令牌
+│   ├── client.ts       # 浏览器连接管理、自动重连、座位令牌
+│   └── client.test.ts  # 连接 / 重连 / 令牌单元测试
 ├── store/gameStore.ts  # 阶段、布阵、对局、交接、复盘事件、导入导出、AI 与联机同步
 ├── components/
 │   ├── Board.tsx       # 棋盘、道路 / 铁路、行棋动画与落点方框
 │   ├── PieceView.tsx   # 棋子外观、翻面与移动过渡
 │   ├── PieceMark.tsx   # 暗子标记面板
 │   ├── PlayerCard.tsx  # 四家角色卡与联机状态
+│   ├── Avatar.tsx      # 角色立绘
 │   ├── StatsPanel.tsx  # 对局信息与按步战报
 │   ├── ChatPanel.tsx   # 联机聊天 / 复盘评论
 │   ├── QuickChat.tsx   # 快捷表情与快捷短语
@@ -451,11 +597,17 @@ src/
 │   ├── SideActions.tsx # 跳过 / 求和 / 投降
 │   ├── AiController.tsx # 单机 AI 回合调度
 │   ├── Modals.tsx      # 设置、帮助、结算、联机大厅等弹窗
-│   └── ...             # 角色立绘、顶栏、布阵条、计时、计分横幅、交接幕布、Toast 等
+│   ├── HandoffOverlay.tsx # 交接幕布
+│   ├── ScoreBanner.tsx # 计分横幅
+│   ├── SetupBar.tsx    # 布阵操作条
+│   ├── Toast.tsx       # 轻提示
+│   ├── TopBar.tsx      # 顶栏
+│   └── TurnClock.tsx   # 回合倒计时
 ├── ui/
 │   ├── constants.ts    # 1280×900 场景与棋盘尺寸
 │   ├── mobileZoom.ts   # 移动端棋盘缩放、中心比例与本地记忆辅助函数
-│   └── responsive.ts   # 移动端断点与响应式 Hook
+│   ├── responsive.ts   # 移动端断点与响应式 Hook
+│   └── __tests__/mobileZoom.test.ts # 移动端缩放与横竖屏恢复单元测试
 ├── lib/
 │   ├── sound.ts        # 音效预解码与合成回退
 │   └── storage.ts      # 昵称、设置、布局库与战绩本地存储
@@ -464,8 +616,10 @@ src/
 ├── styles.css          # 场景、棋盘、弹窗与移动端样式
 └── main.tsx            # 应用入口
 public/
+├── favicon.svg         # 站点图标
 └── sounds/             # 对局音效（QQ 游戏四国军棋 res 素材，仅个人学习）
 e2e/
+├── globalSetup.ts      # 每轮 E2E 启动独立 Vite 服务、临时数据目录并在结束时清理
 ├── game.spec.ts        # 热座、单机 AI、联机房间 / 聊天 / 布阵端到端测试
 └── mobile-zoom.spec.ts # 移动端双指缩放、按钮同步、刷新与横竖屏恢复测试
 playwright.config.ts    # Playwright 配置：自动启动测试服务与浏览器
