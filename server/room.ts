@@ -10,8 +10,7 @@ import { maskGameFor, maskGameForPublic, maskLayoutFor, maskLayoutPieces } from 
 import { SEAT_NAMES, teamOf } from '../src/game/pieces.ts'
 import { fromRelativeLayout, toRelativeLayout, validateLayout } from '../src/game/setup.ts'
 import { computeScores } from '../src/game/levels.ts'
-import { chooseAiMove } from '../src/game/ai.ts'
-import type { GameState, Layout, Seat, Team, VisibilityMode } from '../src/game/types'
+import type { GameState, Layout, Move, Seat, Team, VisibilityMode } from '../src/game/types'
 import { DRAW_SECONDS, RULES_VERSION, type ChatMessage, type ReplayEventRecord, type RoomStatus, type RoomSummary, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol.ts'
 
 export const TURN_MS = 30_000
@@ -460,21 +459,24 @@ export const takeoverSeatOf = (room: JunqiRoom): Seat | null => {
   return seat
 }
 
-// 服务端使用最高强度 AI 代走一步；返回是否成功行棋
-export const runTakeoverMove = (
+// 房间身份、局面引用与操作序号共同决定 Worker 结果是否仍属于当前回合。
+export const isTakeoverResultCurrent = (
   room: JunqiRoom,
-  timeBudgetMs: number = TAKEOVER_AI_BUDGET_MS,
-): boolean => {
+  game: GameState,
+  seat: Seat,
+  gameVersion: number,
+): boolean =>
+  room.game === game &&
+  room.actionLog.length === gameVersion &&
+  takeoverSeatOf(room) === seat
+
+// 将 Worker 返回的着法交给服务端权威规则再次校验，不信任计算结果本身。
+export const applyTakeoverMove = (room: JunqiRoom, move: Move | null): boolean => {
+  if (!move) return false
   const seat = takeoverSeatOf(room)
   if (seat === null) return false
   const slot = room.seats[seat]
   if (!slot) return false
-  const move = chooseAiMove(room.game as GameState, seat, room.visibility, {
-    difficulty: 'mcts',
-    history: room.timeline,
-    timeBudgetMs,
-  })
-  if (!move) return false
   return roomMove(room, slot.token, move.from, move.to) === null
 }
 
@@ -746,19 +748,31 @@ const replayRoomActions = (room: JunqiRoom): RoomReplay | { error: string } => {
   const timeline: GameState[] = []
   try {
     for (const action of room.actionLog) {
+      if (replay.winner !== null) return { error: '终局后仍存在操作记录' }
       if (action.kind === 'move') {
-        if (replay.winner !== null) return { error: '终局后仍存在走子记录' }
+        if (replay.turn !== action.seat) return { error: '走子行动方与回合不一致' }
+        const piece = replay.board[action.from]
+        if (!piece || piece.owner !== action.seat) return { error: '走子棋子与行动方不一致' }
+        if (!getLegalMoves(replay, action.from).some((move) => move.to === action.to)) {
+          return { error: '操作序列包含非法着法' }
+        }
         const path = findMovePath(replay, action.from, action.to)
         replay = applyMove(replay, { from: action.from, to: action.to, path }).state
       } else if (action.kind === 'pass') {
+        if (replay.turn !== action.seat || replay.eliminated[action.seat]) {
+          return { error: '跳过记录与行动方不一致' }
+        }
         replay = advanceTurnFrom(replay, action.seat)
       } else if (action.kind === 'eliminate') {
+        if (replay.turn !== action.seat || replay.eliminated[action.seat]) {
+          return { error: '出局记录与行动方不一致' }
+        }
         replay = eliminateSeat(replay, action.seat)
       } else if (action.kind === 'draw') {
         // 求和投票通过：和棋由终局直接写入操作序列，供回放与重启恢复校验
         replay = { ...replay, winner: 'draw' }
       } else {
-        // escape 为人工结束，不参与规则回放
+        // escape 为人工结束，不参与规则推演，但仍不允许在正式终局后追加。
         continue
       }
       timeline.push(cloneGame(replay))
@@ -769,15 +783,28 @@ const replayRoomActions = (room: JunqiRoom): RoomReplay | { error: string } => {
   return { replay, timeline }
 }
 
-const compareReplayBoard = (replay: GameState, game: GameState): string | null => {
-  if (replay.moveCount > game.moveCount) return '步数超出记录范围'
+const compareReplayState = (replay: GameState, game: GameState, manualFinish: boolean): string | null => {
+  if (replay.moveCount !== game.moveCount) return '走子步数不一致'
+  if (replay.noCaptureMoves !== game.noCaptureMoves) return '无吃子步数不一致'
+  if (replay.turn !== game.turn) return '当前回合不一致'
+  if (replay.lastMove?.from !== game.lastMove?.from || replay.lastMove?.to !== game.lastMove?.to) {
+    return '最后走子记录不一致'
+  }
+  if (JSON.stringify(replay.record) !== JSON.stringify(game.record)) return '最后战报不一致'
+  for (const seat of SEATS) {
+    if (replay.eliminated[seat] !== game.eliminated[seat]) return '出局状态不一致'
+    if (replay.revealedFlags[seat] !== game.revealedFlags[seat]) return '军旗公开状态不一致'
+    if ((replay.teams?.[seat] ?? null) !== (game.teams?.[seat] ?? null)) return '阵营状态不一致'
+  }
   for (const nodeId of Object.keys({ ...replay.board, ...game.board })) {
     const a = replay.board[nodeId]
     const b = game.board[nodeId]
     if (Boolean(a) !== Boolean(b)) return '棋盘棋子数量不一致'
     if (!a || !b) continue
-    if (a.owner !== b.owner || a.type !== b.type) return '棋盘棋子状态不一致'
+    if (a.id !== b.id || a.owner !== b.owner || a.type !== b.type) return '棋盘棋子状态不一致'
   }
+  // 逃跑等人工结束的胜负无法由规则推导，其余字段仍必须逐项一致。
+  if (!manualFinish && replay.winner !== game.winner) return '胜负判定不一致'
   return null
 }
 
@@ -786,18 +813,7 @@ export const verifyRoomReplay = (room: JunqiRoom): string | null => {
   if (!game) return null
   const result = replayRoomActions(room)
   if ('error' in result) return result.error
-  const boardError = compareReplayBoard(result.replay, game)
-  if (boardError) return boardError
-  if (!room.manualFinish) {
-    for (const seat of SEATS) {
-      if (result.replay.eliminated[seat] !== game.eliminated[seat]) return '出局状态不一致'
-    }
-    // 求和和棋由投票直接写入终局，无法从操作序列推导；
-    // 其余终局仍必须与回放胜负一致，避免掩盖真实的状态漂移。
-    const drawByVote = game.winner === 'draw' && result.replay.winner === null
-    if (result.replay.winner !== game.winner && !drawByVote) return '胜负判定不一致'
-  }
-  return null
+  return compareReplayState(result.replay, game, room.manualFinish)
 }
 
 // 从初始布阵与操作序列重建复盘时间线，避免把整张大时间线写入数据库
@@ -812,24 +828,10 @@ export const rebuildTimeline = (room: JunqiRoom): string | null => {
     room.timeline = [cloneGame(game)]
     return result.error
   }
-  const boardError = compareReplayBoard(result.replay, game)
-  if (boardError) {
+  const stateError = compareReplayState(result.replay, game, room.manualFinish)
+  if (stateError) {
     room.timeline = [cloneGame(game)]
-    return boardError
-  }
-  if (!room.manualFinish) {
-    for (const seat of SEATS) {
-      if (result.replay.eliminated[seat] !== game.eliminated[seat]) {
-        room.timeline = [cloneGame(game)]
-        return '出局状态不一致'
-      }
-    }
-    // 和棋由终局状态直接写入，无法从操作序列推导
-    const drawByVote = game.winner === 'draw' && result.replay.winner === null
-    if (result.replay.winner !== game.winner && !drawByVote) {
-      room.timeline = [cloneGame(game)]
-      return '胜负判定不一致'
-    }
+    return stateError
   }
   const timeline = result.timeline
   const last = timeline[timeline.length - 1]

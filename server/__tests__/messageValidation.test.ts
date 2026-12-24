@@ -13,6 +13,7 @@ describe('WebSocket 客户端消息运行时校验', () => {
           visibility: 'dark',
           token: 'token',
           version: RULES_VERSION,
+          actionId: 'action-1',
           unexpected: 'discard',
         }),
       ),
@@ -22,6 +23,7 @@ describe('WebSocket 客户端消息运行时校验', () => {
       visibility: 'dark',
       token: 'token',
       version: RULES_VERSION,
+      actionId: 'action-1',
     })
     expect(
       parseClientMessage(
@@ -56,6 +58,8 @@ describe('WebSocket 客户端消息运行时校验', () => {
       '{"type":"swap-request","targetSeat":4}',
       '{"type":"draw-vote","agree":"yes"}',
       '{"type":"takeover","seat":0,"enabled":1}',
+      '{"type":"move","from":"h0-1-0","to":"h0-1-1","actionId":""}',
+      '{"type":"move","from":"h0-1-0","to":"h0-1-1","actionId":{}}',
       '{"type":"create","name":"玩家","visibility":"secret","token":"t","version":9}',
       `{"type":"chat","text":"${'x'.repeat(201)}"}`,
     ]

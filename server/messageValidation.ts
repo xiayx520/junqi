@@ -32,6 +32,16 @@ const isLayout = (value: unknown): value is Layout => {
   )
 }
 
+const attachActionId = (
+  value: MessageObject,
+  message: ClientMessage | null,
+): ClientMessage | null => {
+  if (!message) return null
+  if (value.actionId === undefined) return message
+  if (!isString(value.actionId, 64, false)) return null
+  return { ...message, actionId: value.actionId }
+}
+
 // JSON.parse 的结果不能直接当作 ClientMessage；逐字段校验并重建消息，避免把多余字段传入业务层。
 export const parseClientMessage = (raw: string): ClientMessage | null => {
   let value: unknown
@@ -41,7 +51,10 @@ export const parseClientMessage = (raw: string): ClientMessage | null => {
     return null
   }
   if (!isObject(value) || typeof value.type !== 'string') return null
+  return attachActionId(value, parseMessageObject(value))
+}
 
+const parseMessageObject = (value: MessageObject): ClientMessage | null => {
   switch (value.type) {
     case 'create':
       if (

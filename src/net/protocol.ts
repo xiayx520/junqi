@@ -49,7 +49,7 @@ export interface SwapRequest {
   to: Seat
 }
 
-export type ClientMessage =
+export type ClientMessage = (
   | { type: 'create'; name: string; visibility: VisibilityMode; token: string; version: number }
   | {
       type: 'join'
@@ -75,6 +75,7 @@ export type ClientMessage =
   | { type: 'replay-status'; active: boolean }
   | { type: 'takeover'; seat: Seat; enabled: boolean }
   | { type: 'restart' }
+) & { actionId?: string }
 
 export interface Snapshot {
   type: 'snapshot'

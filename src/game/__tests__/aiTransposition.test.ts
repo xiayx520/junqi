@@ -12,6 +12,7 @@ describe('Zobrist 哈希与置换表', () => {
     expect(hashGameState(clone)).toBe(hash)
 
     expect(hashGameState({ ...game, turn: 1 })).not.toBe(hash)
+    expect(hashGameState({ ...game, noCaptureMoves: game.noCaptureMoves + 1 })).not.toBe(hash)
     expect(
       hashGameState({ ...game, eliminated: { ...game.eliminated, 0: true } }),
     ).not.toBe(hash)

@@ -31,6 +31,28 @@ let currentRoom: { roomId: string; name: string; spectate: boolean } | null = nu
 
 // 恢复房间后只补发不依赖旧回合的消息；走子、布阵、投票等以最新快照为准重新操作
 const RESUMABLE_AFTER_RECONNECT = new Set<ClientMessage['type']>(['chat', 'rooms', 'rename'])
+const ACTION_ID_TYPES = new Set<ClientMessage['type']>([
+  'swap-request',
+  'swap-response',
+  'layout',
+  'cancel-layout',
+  'move',
+  'pass',
+  'surrender',
+  'draw',
+  'draw-vote',
+  'takeover',
+  'restart',
+])
+
+const withActionId = (message: ClientMessage): ClientMessage => {
+  if (message.actionId || !ACTION_ID_TYPES.has(message.type)) return message
+  const actionId =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return { ...message, actionId }
+}
 
 const setStatus = (next: NetStatus) => {
   if (status === next) return
@@ -103,7 +125,8 @@ const scheduleReconnect = () => {
     setStatus('closed')
     return
   }
-  const delay = Math.min(1000 * (retryCount + 1), 5000)
+  const baseDelay = Math.min(1000 * 2 ** retryCount, 10_000)
+  const delay = Math.round(baseDelay * (0.75 + Math.random() * 0.5))
   reconnectTimer = window.setTimeout(() => {
     reconnectTimer = undefined
     retryCount += 1
@@ -184,13 +207,29 @@ export const connect = () => {
     if (socket !== next) return
     socket = null
     awaitingSnapshot = false
+    next.close()
     setStatus('closed')
     scheduleReconnect()
   }
 }
 
+export const reconnect = () => {
+  if (typeof window === 'undefined') return
+  shouldReconnect = true
+  retryCount = 0
+  if (reconnectTimer !== undefined) {
+    window.clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+  }
+  const previous = socket
+  socket = null
+  awaitingSnapshot = false
+  previous?.close()
+  connect()
+}
+
 export const send = (message: ClientMessage) => {
-  queue.push(message)
+  queue.push(withActionId(message))
   connect()
   flush()
 }

@@ -721,6 +721,11 @@ export function OnlineModal() {
         <div className="online-status">
           <span className={`online-dot ${state.onlineConn}`} />
           {statusLabel}
+          {state.onlineConn === 'closed' && (
+            <button type="button" className="btn btn-mini btn-ghost" onClick={() => state.onlineReconnect()}>
+              重新连接
+            </button>
+          )}
           {state.onlineError && <span className="online-error">{state.onlineError}</span>}
         </div>
         <p className="import-note">
@@ -745,6 +750,11 @@ export function OnlineModal() {
         {state.spectating && <span className="seat-tag host">旁观中</span>}
         <span className={`online-dot ${state.onlineConn}`} />
         {statusLabel}
+        {state.onlineConn === 'closed' && (
+          <button type="button" className="btn btn-mini btn-ghost" onClick={() => state.onlineReconnect()}>
+            重新连接
+          </button>
+        )}
         <button type="button" className="btn btn-mini btn-ghost copy-invite" onClick={copyInvite}>
           复制邀请链接
         </button>

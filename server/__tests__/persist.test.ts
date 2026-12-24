@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { getAllLegalMoves } from '../../src/game/moves'
 import { createRandomLayouts } from '../../src/game/setup'
@@ -15,6 +16,7 @@ import {
   normalizeRestoredRoom,
   rotateSeatToken,
   roomMove,
+  sendChat,
   submitLayout,
 } from '../room.ts'
 
@@ -110,5 +112,80 @@ describe('SQLite 联机持久化', () => {
     expect(snapshot.seats[0]?.connected).toBe(false)
     expect(snapshot.spectators).toEqual([])
     expect(snapshot.deadline).toBeNull()
+  })
+
+  it('只更新发生变化的房间，不重写其他房间', () => {
+    const dir = makeDir()
+    const roomA = createRoom('AAAA', TOKENS[0], NAMES[0], 'dark')
+    const roomB = createRoom('BBBB', TOKENS[1], NAMES[1], 'dark')
+    const store = openStore(dir)
+    const state = () => ({
+      schemaVersion: PERSIST_SCHEMA_VERSION,
+      rulesVersion: RULES_VERSION,
+      rooms: [roomA, roomB],
+      ratings: {},
+    })
+    store.saveNow(state)
+    const db = new DatabaseSync(join(dir, 'junqi.sqlite'))
+    db.exec(`
+      CREATE TRIGGER prevent_b_delete BEFORE DELETE ON rooms
+      WHEN OLD.id = 'BBBB' BEGIN SELECT RAISE(ABORT, 'room B must not be rewritten'); END;
+    `)
+    sendChat(roomA, TOKENS[0], '只更新 A')
+    store.saveNow(state)
+    db.exec('DROP TRIGGER prevent_b_delete')
+    db.close()
+
+    const reopened = openStore(dir)
+    const loaded = reopened.load()
+    expect(loaded?.rooms.find((room) => room.id === 'AAAA')?.chat.at(-1)?.text).toBe('只更新 A')
+    expect(loaded?.rooms.some((room) => room.id === 'BBBB')).toBe(true)
+  })
+
+  it('房间删除只移除对应行', () => {
+    const dir = makeDir()
+    const roomA = createRoom('AAAA', TOKENS[0], NAMES[0], 'dark')
+    const roomB = createRoom('BBBB', TOKENS[1], NAMES[1], 'dark')
+    const store = openStore(dir)
+    store.saveNow(() => ({
+      schemaVersion: PERSIST_SCHEMA_VERSION,
+      rulesVersion: RULES_VERSION,
+      rooms: [roomA, roomB],
+      ratings: {},
+    }))
+    store.saveNow(() => ({
+      schemaVersion: PERSIST_SCHEMA_VERSION,
+      rulesVersion: RULES_VERSION,
+      rooms: [roomA],
+      ratings: {},
+    }))
+    const loaded = openStore(dir).load()
+    expect(loaded?.rooms.map((room) => room.id)).toEqual(['AAAA'])
+  })
+
+  it('事务失败后保留脏快照，下次 flush 自动重试', () => {
+    const dir = makeDir()
+    const room = createRoom('AAAA', TOKENS[0], NAMES[0], 'dark')
+    const store = openStore(dir)
+    const provider = () => ({
+      schemaVersion: PERSIST_SCHEMA_VERSION,
+      rulesVersion: RULES_VERSION,
+      rooms: [room],
+      ratings: {},
+    })
+    store.saveNow(provider)
+    const db = new DatabaseSync(join(dir, 'junqi.sqlite'))
+    db.exec(`
+      CREATE TRIGGER fail_a_update BEFORE UPDATE ON rooms
+      WHEN OLD.id = 'AAAA' BEGIN SELECT RAISE(ABORT, 'forced failure'); END;
+    `)
+    sendChat(room, TOKENS[0], '故障后必须恢复')
+    store.saveNow(provider)
+    db.exec('DROP TRIGGER fail_a_update')
+    db.close()
+    store.flush()
+
+    const loaded = openStore(dir).load()
+    expect(loaded?.rooms[0]?.chat.at(-1)?.text).toBe('故障后必须恢复')
   })
 })

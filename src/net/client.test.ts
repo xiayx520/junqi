@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RULES_VERSION, type Snapshot } from './protocol'
 import {
+  connect,
   leaveRoom,
+  reconnect,
   rememberRoom,
   send,
   setNetHandlers,
@@ -119,5 +121,40 @@ describe('联机重连消息顺序', () => {
     ws.message({ type: 'error', message: '房间不存在或已经关闭' })
     send({ type: 'rooms' })
     expect(sentTypes(ws)).toEqual(['join', 'rooms'])
+  })
+
+  it('为行动生成 actionId，聊天与大厅请求保持无标识', () => {
+    send({ type: 'move', from: 'h0-1-0', to: 'h0-1-1' })
+    send({ type: 'chat', text: '你好' })
+    const ws = FakeWebSocket.instances[0]!
+    ws.open()
+    const move = JSON.parse(ws.sent[0]!) as { actionId?: string }
+    const chat = JSON.parse(ws.sent[1]!) as { actionId?: string }
+    expect(move.actionId).toEqual(expect.any(String))
+    expect(move.actionId).not.toBe('')
+    expect(chat.actionId).toBeUndefined()
+  })
+
+  it('重连退避指数增长，手动重连会取消定时器并复位退避', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const timers = vi.mocked(window.setTimeout)
+    connect()
+    const first = FakeWebSocket.instances[0]!
+    first.open()
+    first.close()
+    expect(timers.mock.calls[0]?.[1]).toBe(1000)
+
+    const retry = timers.mock.calls[0]?.[0] as unknown as () => void
+    retry()
+    const second = FakeWebSocket.instances[1]!
+    second.close()
+    expect(timers.mock.calls[1]?.[1]).toBe(2000)
+
+    reconnect()
+    expect(vi.mocked(window.clearTimeout).mock.calls.length).toBeGreaterThan(0)
+    const third = FakeWebSocket.instances[2]!
+    third.open()
+    third.close()
+    expect(timers.mock.calls[2]?.[1]).toBe(1000)
   })
 })
