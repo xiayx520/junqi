@@ -59,6 +59,34 @@ const settleFastTurn = (state: GameState) => {
   }
 }
 
+// 轻量推演的状态浅拷贝：供无棋可走出局等快速状态推进使用，避免修改共享的抽样世界
+const cloneFastState = (state: GameState): GameState => ({
+  ...state,
+  board: { ...state.board },
+  eliminated: { ...state.eliminated },
+  revealedFlags: { ...state.revealedFlags },
+})
+
+// 与正式引擎 eliminateSeat 保持一致：移除该座位棋子、判负/判胜并继续结算回合
+export const eliminateSeatFast = (state: GameState, seat: Seat): GameState => {
+  const next = cloneFastState(state)
+  if (next.eliminated[seat]) return next
+  eliminateFastPlayer(next, seat)
+  if (next.winner === null) {
+    next.turn = seat
+    settleFastTurn(next)
+  }
+  return next
+}
+
+// 当前回合座位已在其他世界出局时，按引擎 advanceTurnFrom 语义跳过并结算
+const advanceTurnFast = (state: GameState, seat: Seat): GameState => {
+  const next = cloneFastState(state)
+  next.turn = seat
+  settleFastTurn(next)
+  return next
+}
+
 // 轻量走子：不生成战报与完整时间线，供 MCTS / 残局搜索快速推演
 export const applyFast = (state: GameState, move: Move): GameState => {
   const board = { ...state.board }
@@ -269,7 +297,7 @@ const PUCT_BRANCH = 8
 const PUCT_INITIAL_BRANCH = 3
 const PUCT_ROOT_BRANCH = 16
 
-interface PuctNode {
+export interface PuctNode {
   depth: number
   visits: number
   // 所有节点统一保存根阵营视角的平均价值，简化跨世界共享与备份
@@ -284,7 +312,7 @@ interface PuctNode {
 
 const moveKey = (move: Move): string => `${move.from}|${move.to}`
 
-const createPuctNode = (
+export const createPuctNode = (
   depth: number,
   move: Move | null,
   prior = 0,
@@ -307,10 +335,15 @@ const normalizePriors = (values: number[]): number[] => {
   return values.map((value) => (value + offset) / sum)
 }
 
-const expandPuctNode = (node: PuctNode, state: GameState, branch: number): boolean => {
+const expandPuctNode = (
+  node: PuctNode,
+  state: GameState,
+  branch: number,
+  legalOverride?: Move[],
+): boolean => {
   if (node.expanded) return (node.children?.length ?? 0) > 0
   node.expanded = true
-  const legal = getAllLegalMoves(state, state.turn)
+  const legal = legalOverride ?? getAllLegalMoves(state, state.turn)
   if (legal.length === 0) {
     node.children = []
     node.pending = []
@@ -352,12 +385,16 @@ const selectPuctChild = (
   rng: Rng,
   puctC: number,
   maximizing: boolean,
-): PuctNode => {
-  const children = node.children as PuctNode[]
+  isLegal?: (move: Move) => boolean,
+): PuctNode | null => {
+  const children = node.children
+  if (!children || children.length === 0) return null
   const sqrtVisits = Math.sqrt(node.visits + 1)
-  let best = children[0]
+  let best: PuctNode | null = null
   let bestScore = -Infinity
   for (const child of children) {
+    if (!child.move) continue
+    if (isLegal && !isLegal(child.move)) continue
     const q = child.visits > 0 ? child.value / child.visits : 0
     const u = (puctC * child.prior * sqrtVisits) / (1 + child.visits)
     const score = (maximizing ? q : -q) + u + rng() * 1e-6
@@ -369,10 +406,67 @@ const selectPuctChild = (
   return best
 }
 
-const isMoveLegalInState = (state: GameState, move: Move): boolean =>
-  getLegalMoves(state, move.from).some((candidate) => candidate.to === move.to)
+// 当前抽样世界的合法着法集合：必须同时校验当前回合、座位出局状态与真实走子规则
+const isMoveLegalForTurn = (
+  state: GameState,
+  move: Move,
+  targetsCache: Map<string, Set<string>>,
+): boolean => {
+  const piece = state.board[move.from]
+  if (!piece || piece.owner !== state.turn || state.eliminated[piece.owner]) return false
+  let targets = targetsCache.get(move.from)
+  if (!targets) {
+    targets = new Set(getLegalMoves(state, move.from).map((candidate) => candidate.to))
+    targetsCache.set(move.from, targets)
+  }
+  return targets.has(move.to)
+}
 
-interface PuctSimulationOptions {
+// 共享树子节点在当前世界全部非法时，从当前世界合法着法动态补齐候选：
+// 先提升 pending 中合法的候选，再从合法着法里按快速评分取前几个建立新子节点。
+const addDynamicLegalChildren = (
+  node: PuctNode,
+  state: GameState,
+  legalMoves: Move[],
+): void => {
+  if (!node.children) node.children = []
+  const legalKeys = new Set(legalMoves.map(moveKey))
+  const existingKeys = new Set<string>()
+  for (const child of node.children) {
+    if (child.move) existingKeys.add(moveKey(child.move))
+  }
+  if (node.pending && node.pending.length > 0) {
+    for (let index = node.pending.length - 1; index >= 0; index -= 1) {
+      const item = node.pending[index]
+      const key = moveKey(item.move)
+      if (!legalKeys.has(key)) continue
+      if (!existingKeys.has(key)) {
+        node.children.push(createPuctNode(node.depth + 1, item.move, item.prior))
+        existingKeys.add(key)
+      }
+      node.pending.splice(index, 1)
+    }
+  }
+  const hasLegalChild = node.children.some(
+    (child) => child.move !== null && legalKeys.has(moveKey(child.move)),
+  )
+  if (hasLegalChild) return
+  const missing = legalMoves.filter((move) => !existingKeys.has(moveKey(move)))
+  if (missing.length === 0) return
+  const scored = missing
+    .map((move) => ({
+      move,
+      prior: quickMoveScore(state.board, move, () => 0),
+    }))
+    .sort((a, b) => b.prior - a.prior)
+  const picked = scored.slice(0, Math.min(PUCT_INITIAL_BRANCH, scored.length))
+  const priors = normalizePriors(picked.map((item) => item.prior))
+  picked.forEach((item, index) => {
+    node.children?.push(createPuctNode(node.depth + 1, item.move, priors[index]))
+  })
+}
+
+export interface PuctSimulationOptions {
   seat: Seat
   rootTeam: Team
   maxDepth: number
@@ -384,8 +478,10 @@ interface PuctSimulationOptions {
   quiescenceEndgameDepth: number
 }
 
-// 单次公共信息集 PUCT 模拟：在共享树中选择着法，并沿当前抽样世界推进状态
-const runPuctSimulation = (
+// 单次公共信息集 PUCT 模拟：在共享树中选择着法，并沿当前抽样世界推进状态。
+// 共享子节点可能在另一个暗子世界展开，因此每一步都按当前世界的真实合法着法过滤；
+// 当前世界没有合法共享子节点时动态补齐；无棋可走的座位按正式引擎语义出局跳过。
+export const runPuctSimulation = (
   root: PuctNode,
   worldState: GameState,
   options: PuctSimulationOptions,
@@ -404,19 +500,45 @@ const runPuctSimulation = (
   let node = root
   let state = worldState
   const path: PuctNode[] = [node]
+  let noMoveGuard = 0
 
   while (state.winner === null && node.depth < maxDepth) {
-    if (!node.children || node.children.length === 0) {
-      if (node.depth === 0) break
-      if (!expandPuctNode(node, state, PUCT_BRANCH)) break
-    } else if (node.depth > 0) {
+    if (node.depth > 0 && node.children && node.children.length > 0) {
       growPuctNode(node)
     }
     const maximizing = teamOfSeat(state, state.turn) === rootTeam
-    const child = selectPuctChild(node, rng, puctC, maximizing)
+    const legalTargets = new Map<string, Set<string>>()
+    let child = node.children?.length
+      ? selectPuctChild(node, rng, puctC, maximizing, (move) =>
+          isMoveLegalForTurn(state, move, legalTargets),
+        )
+      : null
+    if (!child) {
+      const legalMoves = getAllLegalMoves(state, state.turn)
+      if (legalMoves.length === 0) {
+        if (noMoveGuard >= 8) break
+        noMoveGuard += 1
+        if (state.eliminated[state.turn]) {
+          const previousTurn = state.turn
+          state = advanceTurnFast(state, state.turn)
+          if (state.winner === null && state.turn === previousTurn) break
+        } else {
+          state = eliminateSeatFast(state, state.turn)
+        }
+        continue
+      }
+      if (!node.expanded && node.depth > 0) {
+        expandPuctNode(node, state, PUCT_BRANCH, legalMoves)
+      } else {
+        addDynamicLegalChildren(node, state, legalMoves)
+      }
+      legalTargets.clear()
+      child = selectPuctChild(node, rng, puctC, maximizing, (move) =>
+        isMoveLegalForTurn(state, move, legalTargets),
+      )
+      if (!child) break
+    }
     if (!child.move) break
-    // 对手回合的共享子节点可能来自其他暗子世界，需要按当前世界校验走法合法性
-    if (node.depth > 0 && !maximizing && !isMoveLegalInState(state, child.move)) break
     state = applyFast(state, child.move)
     node = child
     path.push(node)
@@ -442,7 +564,8 @@ const runPuctSimulation = (
 /**
  * 公共信息集 PUCT / MCTS：
  * - 整棵树共享访问统计与先验，每次模拟抽样一个暗子世界推进状态；
- * - 内部节点采用渐进展开，对手回合的共享着法需在当前抽样世界校验合法性；
+ * - 内部节点采用渐进展开，共享着法在所有回合都需按当前抽样世界的合法着法集合校验，
+ *   没有合法共享子节点时动态补选；无棋可走的座位按正式引擎出局语义推进；
  * - 先验来自快速评估、开局库、战术偏好、对手风格与根节点威胁图；
  * - 叶节点用吃子静态搜索（置换表加速），减少“下一步被反吃”的误判；
  * - 所有节点统一累计根阵营视角价值，预算耗尽后选择访问次数最多的根着法。
