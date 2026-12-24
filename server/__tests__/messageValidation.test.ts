@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest'
+import { createRandomLayout } from '../../src/game/setup'
+import { RULES_VERSION } from '../../src/net/protocol'
+import { parseClientMessage } from '../messageValidation'
+
+describe('WebSocket 客户端消息运行时校验', () => {
+  it('接受合法消息并剔除未声明字段', () => {
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'create',
+          name: '玩家',
+          visibility: 'dark',
+          token: 'token',
+          version: RULES_VERSION,
+          unexpected: 'discard',
+        }),
+      ),
+    ).toEqual({
+      type: 'create',
+      name: '玩家',
+      visibility: 'dark',
+      token: 'token',
+      version: RULES_VERSION,
+    })
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'join',
+          roomId: 'ABCD',
+          name: '玩家',
+          token: 'token',
+          version: RULES_VERSION,
+          spectate: true,
+        }),
+      ),
+    ).toMatchObject({ type: 'join', roomId: 'ABCD', spectate: true })
+  })
+
+  it('接受合法布局和全部无附加字段的操作', () => {
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'layout', layout: createRandomLayout(0) })),
+    ).toMatchObject({ type: 'layout' })
+    for (const type of ['leave', 'rooms', 'cancel-layout', 'pass', 'surrender', 'draw', 'restart']) {
+      expect(parseClientMessage(JSON.stringify({ type }))).toEqual({ type })
+    }
+  })
+
+  it('拒绝错误 JSON、字段类型、越界值和未知消息', () => {
+    const invalid = [
+      '{',
+      'null',
+      '[]',
+      '{"type":"unknown"}',
+      '{"type":"move","from":{},"to":"h0-1-0"}',
+      '{"type":"swap-request","targetSeat":4}',
+      '{"type":"draw-vote","agree":"yes"}',
+      '{"type":"takeover","seat":0,"enabled":1}',
+      '{"type":"create","name":"玩家","visibility":"secret","token":"t","version":9}',
+      `{"type":"chat","text":"${'x'.repeat(201)}"}`,
+    ]
+    for (const raw of invalid) expect(parseClientMessage(raw)).toBeNull()
+  })
+
+  it('拒绝非法棋种、未知落点和超长布局', () => {
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'layout', layout: { 'h0-0-0': 'king' } })),
+    ).toBeNull()
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'layout', layout: { unknown: 'flag' } })),
+    ).toBeNull()
+    const oversized = Object.fromEntries(
+      Array.from({ length: 26 }, (_, index) => [`h0-${Math.floor(index / 5)}-${index % 5}`, 'flag']),
+    )
+    expect(parseClientMessage(JSON.stringify({ type: 'layout', layout: oversized }))).toBeNull()
+  })
+})

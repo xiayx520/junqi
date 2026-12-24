@@ -3,7 +3,7 @@ import { createGame } from '../../src/game/engine'
 import { HIDDEN_PIECE_TYPE, maskGameFor, maskLayoutFor } from '../../src/game/mask'
 import { getAllLegalMoves } from '../../src/game/moves'
 import { createRandomLayouts } from '../../src/game/setup'
-import type { Seat } from '../../src/game/types'
+import type { Seat, VisibilityMode } from '../../src/game/types'
 import {
   DISCONNECT_TURN_MS,
   buildSnapshot,
@@ -44,8 +44,8 @@ import {
 const TOKENS = ['t0', 't1', 't2', 't3']
 const NAMES = ['甲', '乙', '丙', '丁']
 
-const createReadyRoom = () => {
-  const room = createRoom('TEST', TOKENS[0], NAMES[0], 'dark')
+const createReadyRoom = (visibility: VisibilityMode = 'dark') => {
+  const room = createRoom('TEST', TOKENS[0], NAMES[0], visibility)
   for (let seat = 1; seat < 4; seat += 1) {
     expect(joinRoom(room, TOKENS[seat], NAMES[seat]).ok).toBe(true)
   }
@@ -517,8 +517,9 @@ describe('联机房间状态机', () => {
 })
 
 describe('联机旁观与聊天', () => {
-  it('对局中仍可旁观，旁观者不占座位且能看到完整棋盘', () => {
+  it('对局中仍可旁观，旁观者不占座位且只能看到公开信息', () => {
     const room = createReadyRoom()
+    room.game!.revealedFlags[1] = true
     // 四家坐满且已经开局，普通加入会被拒绝
     expect(joinRoom(room, 'spec', '观棋').ok).toBe(false)
     expect(joinSpectator(room, 'spec', '观棋').ok).toBe(true)
@@ -531,9 +532,40 @@ describe('联机旁观与聊天', () => {
     expect(snapshot.game).not.toBeNull()
     for (const [nodeId, piece] of Object.entries(room.game!.board)) {
       if (!piece) continue
-      // 四暗房间的旁观者依然收到真实棋种，避免旁观时全是暗子
-      expect(snapshot.game!.board[nodeId]?.type).toBe(piece.type)
+      const expected = piece.type === 'flag' && piece.owner === 1 ? 'flag' : HIDDEN_PIECE_TYPE
+      expect(snapshot.game!.board[nodeId]?.type).toBe(expected)
     }
+    for (const seat of [0, 1, 2, 3] as const) {
+      expect(Object.values(snapshot.layouts[seat])).toContain(HIDDEN_PIECE_TYPE)
+      expect(Object.values(snapshot.layouts[seat]).every((type) => type === HIDDEN_PIECE_TYPE)).toBe(true)
+    }
+  })
+
+  it('双明旁观者同样不获得座位明牌，全明旁观保持完整棋盘', () => {
+    const partner = createReadyRoom('partner')
+    const partnerSnapshot = buildSnapshot(partner, null)
+    for (const piece of Object.values(partnerSnapshot.game!.board)) {
+      if (piece) expect(piece.type).toBe(HIDDEN_PIECE_TYPE)
+    }
+
+    const open = createReadyRoom('open')
+    const openSnapshot = buildSnapshot(open, null)
+    for (const [nodeId, piece] of Object.entries(open.game!.board)) {
+      if (piece) expect(openSnapshot.game!.board[nodeId]?.type).toBe(piece.type)
+    }
+  })
+
+  it('结算后旁观者恢复完整棋盘、阵型与回放', () => {
+    const room = createReadyRoom()
+    room.status = 'end'
+    room.game!.winner = 1
+    room.timeline = [room.game!]
+    const snapshot = buildSnapshot(room, null)
+    for (const [nodeId, piece] of Object.entries(room.game!.board)) {
+      if (piece) expect(snapshot.game!.board[nodeId]?.type).toBe(piece.type)
+    }
+    expect(snapshot.layouts).toEqual(room.layouts)
+    expect(snapshot.timeline).toEqual(room.timeline)
   })
 
   it('旁观令牌支持掉线重连，离开后从旁观列表移除', () => {

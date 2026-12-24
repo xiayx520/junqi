@@ -6,7 +6,7 @@ import {
   eliminateSeat,
 } from '../src/game/engine.ts'
 import { findMovePath, getLegalMoves } from '../src/game/moves.ts'
-import { maskGameFor, maskLayoutFor, maskLayoutPieces } from '../src/game/mask.ts'
+import { maskGameFor, maskGameForPublic, maskLayoutFor, maskLayoutPieces } from '../src/game/mask.ts'
 import { SEAT_NAMES, teamOf } from '../src/game/pieces.ts'
 import { fromRelativeLayout, toRelativeLayout, validateLayout } from '../src/game/setup.ts'
 import { computeScores } from '../src/game/levels.ts'
@@ -1223,6 +1223,7 @@ export const buildSnapshot = (
     }
   })
 
+  const publicSpectator = viewer === null && room.status === 'play' && room.visibility !== 'open'
   const layouts = emptyLayouts()
   for (const seat of SEATS) {
     const layout = room.layouts[seat]
@@ -1239,16 +1240,22 @@ export const buildSnapshot = (
             ? { ...layout }
             : maskLayoutPieces(layout)
           : viewer === null
-            ? { ...layout }
+            ? publicSpectator
+              ? maskLayoutPieces(layout)
+              : { ...layout }
             : maskLayoutFor(layout, seat, viewer, room.visibility)
   }
 
   const game =
     room.game === null
       ? null
-      : room.status === 'end' || viewer === null
+      : room.status === 'end'
         ? cloneGame(room.game)
-        : maskGameFor(room.game, viewer, room.visibility)
+        : viewer === null
+          ? publicSpectator
+            ? maskGameForPublic(room.game, room.visibility)
+            : cloneGame(room.game)
+          : maskGameFor(room.game, viewer, room.visibility)
 
   return {
     type: 'snapshot',

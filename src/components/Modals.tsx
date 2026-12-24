@@ -146,7 +146,7 @@ export function SettingsModal() {
                 {
                   value: 'mcts' as const,
                   title: '深度搜索',
-                  desc: '确定化 MCTS（UCT），在时间预算内反复推演。',
+                  desc: '公共信息集 PUCT / MCTS，按时间预算共享搜索统计并推演。',
                 },
               ]
             ).map((option) => (

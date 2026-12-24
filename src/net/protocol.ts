@@ -1,7 +1,7 @@
 import type { GameState, Layout, Seat, VisibilityMode } from '../game/types'
 
 // 规则或协议变更时递增，用于拒绝仍在运行旧代码的联机客户端
-export const RULES_VERSION = 9
+export const RULES_VERSION = 10
 
 // 复盘事件：跳过、超时、求和等非走子操作，step 对应当前对局 timeline 步号
 export interface ReplayEventRecord {

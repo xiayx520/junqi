@@ -26,7 +26,11 @@ let queue: ClientMessage[] = []
 let reconnectTimer: number | undefined
 let retryCount = 0
 let shouldReconnect = false
+let awaitingSnapshot = false
 let currentRoom: { roomId: string; name: string; spectate: boolean } | null = null
+
+// 恢复房间后只补发不依赖旧回合的消息；走子、布阵、投票等以最新快照为准重新操作
+const RESUMABLE_AFTER_RECONNECT = new Set<ClientMessage['type']>(['chat', 'rooms', 'rename'])
 
 const setStatus = (next: NetStatus) => {
   if (status === next) return
@@ -83,11 +87,14 @@ export const setOnlineName = (name: string) => {
   }
 }
 
-const flush = () => {
-  if (!socket || socket.readyState !== WebSocket.OPEN) return
+const flush = (afterReconnect = false) => {
+  if (awaitingSnapshot || !socket || socket.readyState !== WebSocket.OPEN) return
   const pending = queue
   queue = []
-  for (const message of pending) socket.send(JSON.stringify(message))
+  for (const message of pending) {
+    if (afterReconnect && !RESUMABLE_AFTER_RECONNECT.has(message.type)) continue
+    socket.send(JSON.stringify(message))
+  }
 }
 
 const scheduleReconnect = () => {
@@ -114,13 +121,24 @@ const handleMessage = (raw: string) => {
   }
   if (message.type === 'snapshot') {
     handlers?.onSnapshot(message)
+    if (awaitingSnapshot) {
+      awaitingSnapshot = false
+      flush(true)
+    }
     return
   }
   if (message.type === 'room-list') {
     handlers?.onRoomList(message.rooms)
     return
   }
-  if (message.type === 'error') handlers?.onError(message.message)
+  if (message.type === 'error') {
+    // 恢复入房期间只会先收到 join 的结果；失败后不能继续发送旧房间队列
+    if (awaitingSnapshot) {
+      awaitingSnapshot = false
+      queue = []
+    }
+    handlers?.onError(message.message)
+  }
 }
 
 export const connect = () => {
@@ -137,8 +155,8 @@ export const connect = () => {
   next.onopen = () => {
     retryCount = 0
     setStatus('open')
-    flush()
     if (currentRoom) {
+      awaitingSnapshot = true
       next.send(
         JSON.stringify({
           type: 'join',
@@ -149,18 +167,23 @@ export const connect = () => {
           spectate: currentRoom.spectate,
         } satisfies ClientMessage),
       )
+    } else {
+      awaitingSnapshot = false
+      flush()
     }
   }
   next.onmessage = (event) => handleMessage(String(event.data))
   next.onclose = () => {
     if (socket !== next) return
     socket = null
+    awaitingSnapshot = false
     setStatus('closed')
     scheduleReconnect()
   }
   next.onerror = () => {
     if (socket !== next) return
     socket = null
+    awaitingSnapshot = false
     setStatus('closed')
     scheduleReconnect()
   }
@@ -203,6 +226,7 @@ export const leaveRoom = (notifyServer = true) => {
     socket.send(JSON.stringify({ type: 'leave' } satisfies ClientMessage))
   }
   queue = []
+  awaitingSnapshot = false
   currentRoom = null
   try {
     localStorage.removeItem(ROOM_KEY)

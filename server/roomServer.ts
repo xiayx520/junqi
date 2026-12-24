@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
+import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import { RULES_VERSION, type ClientMessage, type ErrorMessage } from '../src/net/protocol.ts'
@@ -44,6 +45,7 @@ import {
 } from './room.ts'
 import { PERSIST_SCHEMA_VERSION, Persistence, type PersistedState } from './persist.ts'
 import { SlidingWindowLimiter } from './rateLimit.ts'
+import { parseClientMessage } from './messageValidation.ts'
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const ROOM_CLEANUP_MS = 60_000
@@ -51,11 +53,14 @@ const ROOM_CLEANUP_MS = 60_000
 const RESTORED_ROOM_GRACE_MS = 10 * 60_000
 // 掉线玩家开启 AI 代管后，稍微停顿再代走，避免瞬间连续行动
 const TAKEOVER_DELAY_MS = 1200
+export const MAX_WS_PAYLOAD_BYTES = 64 * 1024
 
 interface ConnState {
   roomId: string | null
   token: string
   spectating: boolean
+  // 未入座消息也按独立连接限流，避免所有匿名连接共用一个空令牌
+  limitKey: string
 }
 
 const rooms = new Map<string, JunqiRoom>()
@@ -71,10 +76,16 @@ let wss: WebSocketServer | null = null
 let persistence: Persistence | null = null
 let stateRestored = false
 let shutdownHooked = false
+let shuttingDown = false
 
-const getPersistence = (): Persistence => {
+const getPersistence = (): Persistence | null => {
+  if (shuttingDown) return null
   if (!persistence) {
-    persistence = new Persistence(resolve(process.cwd(), 'server', 'data'))
+    const configuredDir = process.env.JUNQI_DATA_DIR?.trim()
+    const dataDir = configuredDir
+      ? resolve(configuredDir)
+      : resolve(process.cwd(), 'server', 'data')
+    persistence = new Persistence(dataDir)
   }
   return persistence
 }
@@ -86,8 +97,40 @@ const buildPersistedState = (): PersistedState => ({
   ratings: exportRatings(),
 })
 
-const persistSoon = () => getPersistence().scheduleSave(buildPersistedState)
-const persistNow = () => getPersistence().saveNow(buildPersistedState)
+const persistSoon = () => {
+  if (shuttingDown) return
+  getPersistence()?.scheduleSave(buildPersistedState)
+}
+const persistNow = () => {
+  if (shuttingDown) return
+  getPersistence()?.saveNow(buildPersistedState)
+}
+const closePersistence = () => {
+  if (shuttingDown) return
+  // 先阻止迟到事件再次广播或重建数据库，再释放连接、定时器与 SQLite。
+  shuttingDown = true
+  const timerStores = [turnTimers, takeoverTimers, cleanupTimers, restoredCleanupTimers]
+  for (const store of timerStores) {
+    for (const timer of store.values()) clearTimeout(timer)
+    store.clear()
+  }
+  takeoverKeys.clear()
+
+  const socketServer = wss
+  wss = null
+  if (socketServer) {
+    for (const client of socketServer.clients) client.terminate()
+    socketServer.close()
+  }
+
+  const current = persistence
+  persistence = null
+  stateRestored = false
+  current?.close()
+  rooms.clear()
+  actionLimiter.reset()
+  rateLoggedAt.clear()
+}
 
 const sanitizeName = (name: unknown, fallback: string): string => {
   const text = typeof name === 'string' ? name.trim().slice(0, 8) : ''
@@ -193,9 +236,11 @@ const cancelRestoredCleanup = (roomId: string) => {
 }
 
 const restorePersistedState = () => {
-  if (stateRestored) return
+  if (shuttingDown || stateRestored) return
   stateRestored = true
-  const loaded = getPersistence().load()
+  const store = getPersistence()
+  if (!store) return
+  const loaded = store.load()
   if (!loaded) return
   if (loaded.schemaVersion !== PERSIST_SCHEMA_VERSION) return
   importRatings(loaded.ratings)
@@ -263,6 +308,7 @@ const applyPendingTokenRotation = (room: JunqiRoom) => {
 }
 
 export const broadcast = (room: JunqiRoom) => {
+  if (shuttingDown) return
   applyPendingTokenRotation(room)
   for (const client of roomSockets(room.id)) {
     const state = connectionState.get(client)
@@ -300,6 +346,20 @@ const applyAction = (
 }
 
 const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
+  const rateKey = state.token || state.limitKey
+  if (!actionLimiter.allow(rateKey)) {
+    const room = currentRoom(state)
+    const now = Date.now()
+    if (room && now - (rateLoggedAt.get(rateKey) ?? 0) > 5000) {
+      rateLoggedAt.set(rateKey, now)
+      const seat = seatOfToken(room, state.token)
+      const who = seat !== null ? (room.seats[seat]?.name ?? '玩家') : '旁观者'
+      recordSecurityEvent(room, `${who} 操作过于频繁，已拒绝请求`)
+    }
+    sendError(ws, '操作过于频繁，请稍后再试')
+    return
+  }
+
   const token = sanitizeToken((message as { token?: string }).token)
 
   switch (message.type) {
@@ -417,19 +477,6 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
     return
   }
 
-  // 按令牌限流：短时间大量走子 / 聊天请求直接拒绝
-  if (!actionLimiter.allow(state.token)) {
-    const now = Date.now()
-    if (now - (rateLoggedAt.get(state.token) ?? 0) > 5000) {
-      rateLoggedAt.set(state.token, now)
-      const seat = seatOfToken(room, state.token)
-      const who = seat !== null ? (room.seats[seat]?.name ?? '玩家') : '旁观者'
-      recordSecurityEvent(room, `${who} 操作过于频繁，已拒绝请求`)
-    }
-    sendError(ws, '操作过于频繁，请稍后再试')
-    return
-  }
-
   switch (message.type) {
     case 'chat':
       applyAction(ws, room, () => sendChat(room, state.token, message.text))
@@ -482,7 +529,12 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
 
 const handleClose = (ws: WebSocket) => {
   const state = connectionState.get(ws)
-  if (!state?.roomId) return
+  if (state) {
+    // 匿名连接使用随机 limitKey；连接结束后不再需要其限流窗口与日志节流记录
+    actionLimiter.reset(state.limitKey)
+    rateLoggedAt.delete(state.limitKey)
+  }
+  if (shuttingDown || !state?.roomId) return
   const room = rooms.get(state.roomId)
   if (!room) return
   if (state.spectating) markSpectatorConnected(room, state.token, false)
@@ -492,41 +544,48 @@ const handleClose = (ws: WebSocket) => {
 }
 
 const handleConnection = (ws: WebSocket) => {
-  connectionState.set(ws, { roomId: null, token: '', spectating: false })
+  connectionState.set(ws, { roomId: null, token: '', spectating: false, limitKey: randomUUID() })
   ws.on('message', (raw) => {
     const state = connectionState.get(ws)
     if (!state) return
-    let message: ClientMessage
-    try {
-      message = JSON.parse(raw.toString()) as ClientMessage
-    } catch {
-      sendError(ws, '消息格式错误')
+    const message = parseClientMessage(raw.toString())
+    if (!message) {
+      sendError(ws, '消息格式或字段错误')
       return
     }
     try {
       dispatch(ws, state, message)
-    } catch {
+    } catch (error) {
+      // 不记录原始消息、令牌、布局或聊天内容，避免敏感信息进入日志
+      const errorName = error instanceof Error ? error.name : 'UnknownError'
+      console.warn(
+        `[junqi] 消息处理失败：type=${message.type} room=${state.roomId ?? '-'} error=${errorName}`,
+      )
       sendError(ws, '服务端处理失败，请重试')
     }
   })
   ws.on('close', () => handleClose(ws))
-  ws.on('error', () => handleClose(ws))
+  ws.on('error', (error) => {
+    console.warn(`[junqi] WebSocket 连接异常：${error.message}`)
+    handleClose(ws)
+  })
 }
 
 export const attachJunqiServer = (httpServer: HttpServer | Http2SecureServer) => {
+  shuttingDown = false
   restorePersistedState()
   if (!wss) {
-    wss = new WebSocketServer({ noServer: true })
+    wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES })
     wss.on('connection', handleConnection)
   }
   const server = httpServer as unknown as HttpServer & { __junqiWsAttached?: boolean }
   if (server.__junqiWsAttached) return
   server.__junqiWsAttached = true
-  // Vite 重启开发服务器时先刷盘，再让新进程 / 新模块从 SQLite 恢复
-  server.on('close', () => persistence?.flush())
+  // Vite 关闭 / 重启时刷盘并释放 SQLite 句柄，供下次启动恢复，也便于测试清理临时目录
+  server.on('close', closePersistence)
   if (!shutdownHooked) {
     shutdownHooked = true
-    process.once('exit', () => persistence?.flush())
+    process.once('exit', closePersistence)
   }
   server.on('upgrade', (request, socket, head) => {
     let pathname = ''
@@ -536,8 +595,13 @@ export const attachJunqiServer = (httpServer: HttpServer | Http2SecureServer) =>
       pathname = request.url ?? ''
     }
     if (pathname !== '/ws') return
-    wss?.handleUpgrade(request, socket, head, (client) => {
-      wss?.emit('connection', client, request)
+    const socketServer = wss
+    if (shuttingDown || !socketServer) {
+      socket.destroy()
+      return
+    }
+    socketServer.handleUpgrade(request, socket, head, (client) => {
+      socketServer.emit('connection', client, request)
     })
   })
 }
