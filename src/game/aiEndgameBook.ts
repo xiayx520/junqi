@@ -1,7 +1,7 @@
 import { nodesById, railNodeIds, roadAdjacency } from './board.ts'
 import { isEndgame } from './aiEndgame.ts'
 import { distanceToFlag } from './aiEval.ts'
-import { estimateTarget, type TargetEstimate } from './aiTactics.ts'
+import { estimateTarget, isHighBombSuspicion, type TargetEstimate } from './aiTactics.ts'
 import type { BeliefModel } from './aiBelief.ts'
 import { teamOf } from './pieces.ts'
 import { resolveTuning, type AiTuning, type KnowledgeCategory, type KnowledgeRuleMeta } from './aiTuning.ts'
@@ -24,6 +24,7 @@ export interface EndgameKnowledgeContext {
   enemyNearOwnFlag: boolean
   targetIsEnemy: boolean
   estimate: TargetEstimate | null
+  belief: BeliefModel
 }
 
 export interface EndgameKnowledgeRule extends KnowledgeRuleMeta {
@@ -55,14 +56,23 @@ const ENDGAME_CATEGORY_CAPS: Record<KnowledgeCategory, number> = {
 export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   {
     id: 'engineerMineHunt',
-    description: '残局工兵优先拆除高概率地雷，尤其是军旗附近的地雷',
+    description: '残局工兵优先拆除高概率地雷，尤其是军旗附近的地雷；高疑似炸弹可主动引爆',
     category: 'conversion',
     phase: 'endgame',
     weight: 1,
-    bonus: ({ attacker, targetIsEnemy, estimate }) => {
+    bonus: ({ game, move, attacker, targetIsEnemy, estimate, belief }) => {
       if (attacker.type !== 'engineer' || !targetIsEnemy || !estimate) return 0
-      let value = estimate.mineProbability * 6
-      if (estimate.flagGuard) value += estimate.mineProbability * 4 + 1.5
+      const targetOwner = game.board[move.to]?.owner
+      const highBomb =
+        targetOwner !== undefined &&
+        isHighBombSuspicion(move, belief, targetOwner, estimate.bombProbability)
+      let value = estimate.mineProbability * 12
+      if (highBomb) {
+        value += estimate.bombProbability * 7
+      } else {
+        value -= estimate.bombProbability * 10
+      }
+      if (estimate.flagGuard) value += estimate.mineProbability * 8 + (estimate.mineProbability > 0.2 ? 1.5 : 0)
       return value
     },
   },
@@ -88,15 +98,15 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   },
   {
     id: 'engineerRailEndgame',
-    description: '残局工兵保持铁路机动，并可在行营中待机',
+    description: '残局工兵保持铁路机动，但只保留极小偏好避免无目的绕行',
     category: 'mobility',
     phase: 'endgame',
     weight: 1,
     bonus: ({ attacker, to, move }) => {
       if (attacker.type !== 'engineer') return 0
       let value = 0
-      if (railNodeIds.has(move.to)) value += 0.6
-      if (to?.kind === 'camp') value += 0.5
+      if (railNodeIds.has(move.to)) value += 0.15
+      if (to?.kind === 'camp') value += 0.15
       return value
     },
   },
@@ -111,8 +121,8 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
       const before = minDistance(enemyFlagNodes, move.from)
       const after = minDistance(enemyFlagNodes, move.to)
       if (!Number.isFinite(before) || !Number.isFinite(after)) return 0
-      const weight = attacker.type === 'engineer' ? 1 : 0.7
-      return clamp((before - after) * weight, -1.5, 2)
+      const weight = attacker.type === 'engineer' ? 1.2 : 1
+      return clamp((before - after) * weight, -1.5, 3)
     },
   },
   {
@@ -131,11 +141,12 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   },
   {
     id: 'flagGuardHold',
-    description: '残局主动占据己方军旗邻位进行保护',
+    description: '残局敌方真实威胁己方军旗时，主动占据军旗邻位进行保护',
     category: 'defense',
     phase: 'endgame',
     weight: 1,
-    bonus: ({ ownFlagNodes, move, attacker }) =>
+    bonus: ({ ownFlagNodes, move, attacker, enemyNearOwnFlag }) =>
+      enemyNearOwnFlag &&
       attacker.type !== 'flag' &&
       ownFlagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(move.to))
         ? 1
@@ -143,15 +154,15 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
   },
   {
     id: 'campMobility',
-    description: '残局优先利用行营安全格与铁路要道保持机动',
+    description: '残局优先利用行营安全格与铁路要道保持机动，工兵不占额外便宜',
     category: 'mobility',
     phase: 'endgame',
     weight: 1,
     bonus: ({ to, move, attacker }) => {
       let value = 0
-      if (to?.kind === 'camp') value += 0.7
-      if (to?.kind === 'center') value += 0.4
-      if (attacker.type === 'engineer' && railNodeIds.has(move.to)) value += 0.4
+      if (to?.kind === 'camp') value += attacker.type === 'engineer' ? 0.15 : 0.5
+      if (to?.kind === 'center') value += attacker.type === 'engineer' ? 0.1 : 0.3
+      if (attacker.type === 'engineer' && railNodeIds.has(move.to)) value += 0.1
       return value
     },
   },
@@ -273,6 +284,8 @@ export const endgameKnowledgeBonus = (
   if (ownFlagNodes.length > 0) {
     for (const [nodeId, piece] of Object.entries(game.board)) {
       if (!piece || teamOfOwner(piece.owner) === team) continue
+      // 可见的不可移动棋子（地雷 / 军旗）不构成实际威胁；暗子按潜在可移动处理
+      if (!hiddenNodes.has(nodeId) && (piece.type === 'mine' || piece.type === 'flag')) continue
       if (minDistance(ownFlagNodes, nodeId) <= 2) {
         enemyNearOwnFlag = true
         break
@@ -300,6 +313,7 @@ export const endgameKnowledgeBonus = (
     enemyNearOwnFlag,
     targetIsEnemy,
     estimate,
+    belief,
   }
 
   const tuning = resolveTuning(tuningOverrides)

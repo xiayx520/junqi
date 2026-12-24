@@ -2,7 +2,7 @@ import { getAllLegalMoves, getLegalMoves } from './moves.ts'
 import { eliminateSeat, resolveCombat, teamOfSeat } from './engine.ts'
 import { materialEval, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
-import { tacticalBonus } from './aiTactics.ts'
+import { offenseObjectiveBonus, tacticalBonus } from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
@@ -474,15 +474,16 @@ export const chooseMcts = (
       openingBonus(game, seat, move, tuning) +
       (endgame ? endgameKnowledgeBonus(game, seat, move, belief, tuning) : 0) +
       tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight +
+      offenseObjectiveBonus(game, seat, move, belief) +
       styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
-    // 避免同一枚棋子在原地反复折返，减少无意义的循环
+    // 避免同一枚棋子在原地反复折返，工兵无目的绕行惩罚更重
     if (
       game.record?.seat === seat &&
       game.lastMove &&
       move.from === game.lastMove.to &&
       move.to === game.lastMove.from
     ) {
-      prior -= 8
+      prior -= game.board[move.from]?.type === 'engineer' ? 20 : 8
     }
     return prior
   })

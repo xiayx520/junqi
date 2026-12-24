@@ -69,6 +69,24 @@ describe('残局知识库', () => {
     expect(bonus).toBeGreaterThan(0)
   })
 
+  it('残局工兵攻击高疑似炸弹时不再被拆雷规则劝退', () => {
+    const engineerNode = homeNodeId(1, 3, 0)
+    const bombNode = homeNodeId(1, 2, 0)
+    const game = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [engineerNode, 'engineer', 0],
+      [homeNodeId(1, 1, 3), 'mine', 0],
+      [homeNodeId(1, 0, 2), 'mine', 0],
+      [homeNodeId(1, 0, 4), 'mine', 0],
+      [homeNodeId(1, 0, 3), 'flag', 1],
+      [bombNode, 'bomb', 1],
+    ])
+    const belief = buildBelief(game, 0, 'dark')
+    expect(
+      endgameKnowledgeBonus(game, 0, { from: engineerNode, to: bombNode }, belief),
+    ).toBeGreaterThan(0)
+  })
+
   it('只剩最后一名工兵且敌方有地雷时，避免无谓离开铁路或行营', () => {
     const engineerNode = findOwnNormalNode(0, (id) => railNodeIds.has(id))
     const to = findOwnNormalNode(
@@ -84,10 +102,27 @@ describe('残局知识库', () => {
     expect(bonus).toBeLessThan(0)
   })
 
-  it('残局棋子守住己方军旗邻位获得护旗加分', () => {
+  it('残局敌方真实威胁己方军旗时，棋子守住军旗邻位获得护旗加分', () => {
+    const flagNode = homeNodeId(0, 0, 1)
+    const guardNode = homeNodeId(0, 0, 0)
+    const engineerNode = homeNodeId(0, 3, 1)
+    const enemyThreatNode = homeNodeId(0, 0, 2)
+    expect(roadAdjacency[flagNode]).toContain(guardNode)
+    expect(roadAdjacency[flagNode]).toContain(enemyThreatNode)
+    const game = stateWith([
+      [flagNode, 'flag', 0],
+      [engineerNode, 'engineer', 0],
+      [enemyThreatNode, 'platoonCommander', 1],
+    ])
+    const belief = buildBelief(game, 0, 'open')
+    expect(
+      endgameKnowledgeBonus(game, 0, { from: engineerNode, to: guardNode }, belief),
+    ).toBeGreaterThan(0)
+  })
+
+  it('残局没有真实敌方威胁时不触发守旗加分', () => {
     const flagNode = homeNodeId(0, 0, 1)
     const guardNode = roadAdjacency[flagNode]?.[0]
-    expect(guardNode).toBeTruthy()
     const engineerNode = findOwnNormalNode(
       0,
       (id) => id !== flagNode && id !== guardNode,
@@ -99,6 +134,6 @@ describe('残局知识库', () => {
     const belief = buildBelief(game, 0, 'open')
     expect(
       endgameKnowledgeBonus(game, 0, { from: engineerNode, to: guardNode as string }, belief),
-    ).toBeGreaterThan(0)
+    ).toBe(0)
   })
 })

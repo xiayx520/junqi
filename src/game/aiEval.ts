@@ -1,8 +1,8 @@
 import { hqNodeIds, nodesById, railIncidence, railNodeIds, roadAdjacency } from './board.ts'
 import { resolveCombat } from './engine.ts'
-import { roadNeighbors } from './moves.ts'
+import { getLegalMoves, roadNeighbors } from './moves.ts'
 import { teamOf } from './pieces.ts'
-import type { Board, Move, PieceType, Seat, Team } from './types.ts'
+import type { Board, GameState, Move, PieceType, Seat, Team } from './types.ts'
 
 // 棋子静态价值：军旗不计入子力，胜负由夺旗单独判定
 export const PIECE_VALUE: Record<PieceType, number> = {
@@ -22,11 +22,17 @@ export const PIECE_VALUE: Record<PieceType, number> = {
 
 // 司令阵亡会让军旗亮出，除子力损失外还有额外的战略代价
 const COMMANDER_DEATH_VALUE = 24
-const FLAG_PRESSURE_RANGE = 3
-const FLAG_PRESSURE_WEIGHT = 2.5
-// 敌方棋子已到军旗邻位、下一步可直接夺旗时的额外警示惩罚
-const IMMEDIATE_FLAG_THREAT = 90
-const IMMEDIATE_FLAG_ATTACK = 50
+// 进攻 / 防守压力梯度：覆盖更远的距离，给搜索明确的推进方向
+const ATTACK_PRESSURE_RANGE = 5
+const ATTACK_PRESSURE_WEIGHT = 1.0
+const DEFENSE_PRESSURE_RANGE = 4
+const DEFENSE_PRESSURE_WEIGHT = 1.25
+// 真实一步 / 两步夺旗威胁的奖惩远高于普通压力，但不再惩罚不可移动的邻旗棋子
+const IMMEDIATE_FLAG_ATTACK = 55
+const IMMEDIATE_FLAG_THREAT = 105
+const TWO_STEP_FLAG_ATTACK = 12
+const TWO_STEP_FLAG_THREAT = 22
+const ATTACK_COORDINATION_BONUS = 10
 
 // 预先计算从每个大本营到全盘的近似最短距离，用于军旗压力和夺旗路径评估
 const flagDistances = new Map<string, Map<string, number>>()
@@ -51,7 +57,31 @@ for (const start of hqNodeIds) {
 export const distanceToFlag = (flagNode: string, nodeId: string): number =>
   flagDistances.get(flagNode)?.get(nodeId) ?? Number.POSITIVE_INFINITY
 
-// 静态局面评估：队伍子力 + 行营控制 + 司令存活 + 军旗守卫
+const NO_ELIMINATED: Record<Seat, boolean> = { 0: false, 1: false, 2: false, 3: false }
+
+// 一步夺旗只在棋子真实位于大本营公路邻位且可移动时成立
+const canCaptureFlagNext = (board: Board, nodeId: string, flagNode: string): boolean => {
+  if (!roadAdjacency[flagNode]?.includes(nodeId)) return false
+  const piece = board[nodeId]
+  if (!piece || piece.type === 'flag' || piece.type === 'mine') return false
+  if (nodesById[nodeId]?.kind === 'hq') return false
+  return true
+}
+
+// 两步威胁：从静态距离 2 的位置实际能走到军旗或其邻位，排除被阻挡的路线
+const canReachFlagInTwo = (
+  movesState: GameState,
+  nodeId: string,
+  flagNode: string,
+): boolean => {
+  const moves = getLegalMoves(movesState, nodeId)
+  for (const move of moves) {
+    if (move.to === flagNode || roadAdjacency[flagNode]?.includes(move.to)) return true
+  }
+  return false
+}
+
+// 静态局面评估：队伍子力 + 行营控制 + 司令存活 + 军旗攻防目标
 export const materialEval = (board: Board, seat: Seat, teams?: Record<Seat, Team>): number => {
   const team = teams?.[seat] ?? teamOf(seat)
   const teamOfOwner = (owner: Seat) => teams?.[owner] ?? teamOf(owner)
@@ -96,7 +126,8 @@ export const materialEval = (board: Board, seat: Seat, teams?: Record<Seat, Team
     if (piece.type === 'flag') {
       if (ownerTeam === team) ownFlags.push(nodeId)
       else enemyFlags.push(nodeId)
-    } else if (piece.type !== 'mine') {
+    } else if (piece.type !== 'mine' && node?.kind !== 'hq') {
+      // 大本营里的棋子无法再移动，不算机动兵力
       if (ownerTeam === team) ownMovers.push(nodeId)
       else enemyMovers.push(nodeId)
     }
@@ -115,32 +146,59 @@ export const materialEval = (board: Board, seat: Seat, teams?: Record<Seat, Team
   // 司令阵亡是重大损失，敌方司令阵亡是重大收获；同时军旗会亮出
   if (!commanderAlive[team]) score -= COMMANDER_DEATH_VALUE
   if (!commanderAlive[enemyTeam]) score += COMMANDER_DEATH_VALUE
-  // 军旗守卫：敌军逼近己方军旗扣分，己方棋子拱卫军旗加分
-  for (const flagNode of ownFlags) {
-    for (const neighbor of roadNeighbors(flagNode)) {
-      const guard = board[neighbor]
-      if (!guard) continue
-      if (teamOfOwner(guard.owner) !== team) score -= 40
-      else if (guard.type !== 'flag') score += 2.5
+
+  const movesState = { board, teams, eliminated: NO_ELIMINATED } as GameState
+
+  // 己方进攻：向敌方军旗持续推进、形成多人协同、制造真实夺旗威胁
+  for (const flagNode of enemyFlags) {
+    let nearAttackers = 0
+    for (const nodeId of ownMovers) {
+      const distance = distanceToFlag(flagNode, nodeId)
+      if (!Number.isFinite(distance)) continue
+      if (distance <= ATTACK_PRESSURE_RANGE) {
+        score += (ATTACK_PRESSURE_RANGE + 1 - distance) * ATTACK_PRESSURE_WEIGHT
+      }
+      if (distance <= 3) nearAttackers += 1
+      if (distance === 2 && canReachFlagInTwo(movesState, nodeId, flagNode)) {
+        score += TWO_STEP_FLAG_ATTACK
+      }
     }
+    let adjacentAttackers = 0
+    for (const neighbor of roadNeighbors(flagNode)) {
+      const piece = board[neighbor]
+      if (!piece || teamOfOwner(piece.owner) !== team) continue
+      if (canCaptureFlagNext(board, neighbor, flagNode)) adjacentAttackers += 1
+    }
+    score += Math.min(2, adjacentAttackers) * IMMEDIATE_FLAG_ATTACK
+    if (nearAttackers >= 2) score += ATTACK_COORDINATION_BONUS
+    if (nearAttackers >= 3) score += ATTACK_COORDINATION_BONUS * 0.6
   }
-  // 军旗压力：敌方离己方军旗越近越危险；己方离敌方军旗越近越有夺旗机会
+
+  // 己方防守：只对真实可移动的敌子施压，邻旗不可动棋子不再触发固定重罚
   for (const flagNode of ownFlags) {
     for (const nodeId of enemyMovers) {
       const distance = distanceToFlag(flagNode, nodeId)
-      if (distance <= FLAG_PRESSURE_RANGE) {
-        score -= (FLAG_PRESSURE_RANGE + 1 - distance) * FLAG_PRESSURE_WEIGHT
-        if (distance === 1) score -= IMMEDIATE_FLAG_THREAT
+      if (!Number.isFinite(distance)) continue
+      if (distance <= DEFENSE_PRESSURE_RANGE) {
+        score -= (DEFENSE_PRESSURE_RANGE + 1 - distance) * DEFENSE_PRESSURE_WEIGHT
+      }
+      if (distance === 2 && canReachFlagInTwo(movesState, nodeId, flagNode)) {
+        score -= TWO_STEP_FLAG_THREAT
       }
     }
-  }
-  for (const flagNode of enemyFlags) {
-    for (const nodeId of ownMovers) {
-      const distance = distanceToFlag(flagNode, nodeId)
-      if (distance <= FLAG_PRESSURE_RANGE) {
-        score += (FLAG_PRESSURE_RANGE + 1 - distance) * FLAG_PRESSURE_WEIGHT
-        if (distance === 1) score += 4 + IMMEDIATE_FLAG_ATTACK
+    let adjacentThreats = 0
+    for (const neighbor of roadNeighbors(flagNode)) {
+      const guard = board[neighbor]
+      if (!guard) continue
+      if (teamOfOwner(guard.owner) !== team) {
+        if (canCaptureFlagNext(board, neighbor, flagNode)) adjacentThreats += 1
+      } else if (guard.type !== 'flag') {
+        score += 3
       }
+    }
+    if (adjacentThreats > 0) {
+      score -= IMMEDIATE_FLAG_THREAT
+      if (adjacentThreats > 1) score -= 45
     }
   }
   return score

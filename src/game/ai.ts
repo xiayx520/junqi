@@ -7,7 +7,7 @@ import { chooseMcts } from './aiSearch.ts'
 import { chooseEndgameSearch, shouldUseEndgameSearch } from './aiEndgameSearch.ts'
 import { materialEval, PIECE_VALUE, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
-import { tacticalBonus } from './aiTactics.ts'
+import { offenseObjectiveBonus, tacticalBonus } from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { analyzeOpponentStyles, styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { endgameEval, isEndgame } from './aiEndgame.ts'
@@ -231,18 +231,18 @@ const heuristicScores = (
       }
     }
 
-    // 避免同一枚棋子在原地反复折返
+    // 避免同一枚棋子在原地反复折返，工兵无目的绕行惩罚更重
+    const movingPiece = (samples[0] ?? game.board)[move.from]
     if (
       game.record?.seat === seat &&
       game.lastMove &&
       move.from === game.lastMove.to &&
       move.to === game.lastMove.from
     ) {
-      score -= 15
+      score -= movingPiece?.type === 'engineer' ? 22 : 15
     }
     if (nodesById[move.to]?.kind === 'camp') score += 3
     if (nodesById[move.to]?.kind === 'center') score += 0.6
-    const movingPiece = (samples[0] ?? game.board)[move.from]
     if (railNodeIds.has(move.to)) {
       score +=
         movingPiece?.type === 'engineer' ? 1.5 : movingPiece?.type === 'commander' ? 0.8 : 0.4
@@ -256,6 +256,8 @@ const heuristicScores = (
     }
     // 工兵排雷、炸弹换大棋的战术偏好
     score += tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight
+    // 全程进攻目标：向敌方军旗候选 / 已亮军旗推进，避免中盘只在家调动
+    score += offenseObjectiveBonus(game, seat, move, belief)
     // 对手风格倾向：爱进攻则回防，偏稳则前出探路
     score += styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
     // 近似着法之间保留少量随机性，避免每局完全相同的走法
