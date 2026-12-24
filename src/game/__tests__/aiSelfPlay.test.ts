@@ -32,6 +32,9 @@ describe('离线自对弈调参', () => {
     expect(first.moves).toBeLessThanOrEqual(8)
     expect(first.truncated).toBe(first.winner === null)
     expect(first.teamMaterial).toHaveLength(2)
+    expect(first.teamMetrics).toHaveLength(2)
+    expect(first.teamMetrics[0].flagWin).toBeGreaterThanOrEqual(0)
+    expect(first.teamMetrics[1].engineerMoves).toBeGreaterThanOrEqual(0)
     expect(first.activation.randomMoves).toBe(first.moves)
     expect(first.activation.openingBookMoves).toBe(0)
   })
@@ -56,6 +59,9 @@ describe('离线自对弈调参', () => {
       expect(item.wins + item.losses + item.draws).toBe(1)
       expect(item.score).toBeGreaterThanOrEqual(0)
       expect(item.score).toBeLessThanOrEqual(1)
+      expect(item.attackMetrics).toBeDefined()
+      expect(item.attackMetrics?.flagWins).toBeGreaterThanOrEqual(0)
+      expect(item.attackMetrics?.engineerAttacks).toBeGreaterThanOrEqual(0)
     }
   })
 

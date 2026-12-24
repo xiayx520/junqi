@@ -1,5 +1,6 @@
 import { chooseAiMove } from './ai.ts'
-import type { LayoutPriorMode } from './aiBelief.ts'
+import { buildBelief, type LayoutPriorMode } from './aiBelief.ts'
+import { estimateTarget } from './aiTactics.ts'
 import { AI_LAYOUT_SEATS, createAiGameLayouts } from './aiLayout.ts'
 import { OPENING_PLIES } from './aiBook.ts'
 import { isEndgame } from './aiEndgame.ts'
@@ -69,6 +70,32 @@ export interface SelfPlayGameOptions {
   tuningForSeat?: (seat: Seat) => Partial<AiTuning> | undefined
 }
 
+export interface TeamPlayMetrics {
+  flagWin: number
+  flagWinMoves: number
+  engineerMoves: number
+  engineerAttacks: number
+  engineerAttacksOnMine: number
+  engineerAttacksSuspectedMine: number
+  engineerAttacksSuspectedMineHits: number
+  engineerAttacksOnBomb: number
+  engineerAttacksSuspectedBomb: number
+  engineerAttacksSuspectedBombWrong: number
+}
+
+const emptyTeamPlayMetrics = (): TeamPlayMetrics => ({
+  flagWin: 0,
+  flagWinMoves: 0,
+  engineerMoves: 0,
+  engineerAttacks: 0,
+  engineerAttacksOnMine: 0,
+  engineerAttacksSuspectedMine: 0,
+  engineerAttacksSuspectedMineHits: 0,
+  engineerAttacksOnBomb: 0,
+  engineerAttacksSuspectedBomb: 0,
+  engineerAttacksSuspectedBombWrong: 0,
+})
+
 export interface SelfPlayGameResult {
   seed: number
   winner: Team | 'draw' | null
@@ -77,6 +104,8 @@ export interface SelfPlayGameResult {
   durationMs: number
   // 终局双方子力（军旗不计分），用于截断时按子力优势折算结果
   teamMaterial: [number, number]
+  // 分队伍统计进攻夺旗与工兵行为，供离线调参报告使用
+  teamMetrics: [TeamPlayMetrics, TeamPlayMetrics]
   activation: ActivationStats
 }
 
@@ -99,6 +128,11 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
   const start = now()
   const fixedIterations = options.fixedIterations
   const activation = emptyActivation()
+  const teamMetrics: [TeamPlayMetrics, TeamPlayMetrics] = [
+    emptyTeamPlayMetrics(),
+    emptyTeamPlayMetrics(),
+  ]
+  let lastRecord: MoveRecord | null = null
 
   while (game.winner === null && game.moveCount < maxMoves) {
     const rawTuning = options.tuningForSeat
@@ -140,9 +174,46 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
       tuning,
     })
     if (!move) break
+    // 工兵行为统计：只在实际走子前读取当前可见局面与信念，不改变 AI 决策
+    const movingPiece = game.board[move.from]
+    if (movingPiece?.type === 'engineer') {
+      const movingTeam = game.teams?.[movingPiece.owner] ?? teamOf(movingPiece.owner)
+      const stats = teamMetrics[movingTeam]
+      stats.engineerMoves += 1
+      const targetPiece = game.board[move.to]
+      if (targetPiece) {
+        stats.engineerAttacks += 1
+        if (targetPiece.type === 'mine') stats.engineerAttacksOnMine += 1
+        if (targetPiece.type === 'bomb') stats.engineerAttacksOnBomb += 1
+        const belief = buildBelief(game, movingPiece.owner, visibility, [], records, {
+          layoutPrior: options.layoutPrior ?? 'ai',
+          layoutPriorSeats: options.layoutPriorSeats ?? AI_LAYOUT_SEATS,
+        })
+        const estimate = estimateTarget(game, move, belief)
+        if (estimate && estimate.mineProbability >= 0.3) {
+          stats.engineerAttacksSuspectedMine += 1
+          if (targetPiece.type === 'mine') stats.engineerAttacksSuspectedMineHits += 1
+        }
+        if (estimate && estimate.bombProbability >= 0.3) {
+          stats.engineerAttacksSuspectedBomb += 1
+          if (targetPiece.type !== 'bomb') stats.engineerAttacksSuspectedBombWrong += 1
+        }
+      }
+    }
     const result = applyMove(game, move)
     records.push(result.record)
+    lastRecord = result.record
     game = result.state
+  }
+
+  if ((game.winner === 0 || game.winner === 1) && lastRecord) {
+    const flagCapture =
+      lastRecord.outcome === 'flagCaptured' ||
+      (lastRecord.outcome === 'bothDie' && lastRecord.capturedType === 'flag')
+    if (flagCapture) {
+      teamMetrics[game.winner].flagWin = 1
+      teamMetrics[game.winner].flagWinMoves = game.moveCount
+    }
   }
 
   const teamMaterial: [number, number] = [0, 0]
@@ -159,6 +230,7 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
     moves: game.moveCount,
     durationMs: now() - start,
     teamMaterial,
+    teamMetrics,
     activation,
   }
 }
@@ -186,6 +258,24 @@ export interface CandidateEvaluationContext {
   baselineOutcomes?: number[]
 }
 
+export interface SelfPlayAttackMetrics {
+  flagWins: number
+  flagWinRate: number
+  avgFlagWinMoves: number
+  engineerMoves: number
+  engineerAttacks: number
+  engineerAttacksOnMine: number
+  engineerAttacksSuspectedMine: number
+  engineerAttacksSuspectedMineHits: number
+  engineerAttacksOnBomb: number
+  engineerAttacksSuspectedBomb: number
+  engineerAttacksSuspectedBombWrong: number
+  // 工兵全部攻击中排雷占比
+  engineerMineRate: number
+  // 高疑似地雷攻击中实际命中地雷的比例
+  engineerSuspectedMineHitRate: number
+}
+
 export interface OfflineCandidateResult {
   id: string
   tuning: AiTuning
@@ -205,6 +295,8 @@ export interface OfflineCandidateResult {
   activation?: ActivationStats
   truncatedRate?: number
   avgMaterialDiff?: number
+  // 进攻与工兵行为指标（按候选方队伍统计）
+  attackMetrics?: SelfPlayAttackMetrics
   avgMoves: number
   avgDurationMs: number
 }
@@ -352,10 +444,18 @@ export const DEFAULT_TUNING_CANDIDATES: OfflineTuningCandidate[] = [
   { id: 'knowledge-balanced', tuning: { openingWeight: 1.15, endgameKnowledgeWeight: 1.2 } },
   { id: 'tactical-strong', tuning: { tacticalWeight: 1.25 } },
   { id: 'style-light', tuning: { styleWeight: 0.75 } },
+  { id: 'camp-strong', tuning: { campValueWeight: 1.35 } },
+  { id: 'flag-defense-strong', tuning: { flagDefenseWeight: 1.3 } },
+  { id: 'attack-strong', tuning: { attackObjectiveWeight: 1.35 } },
+  { id: 'position-strong', tuning: { positionWeight: 1.3 } },
+  { id: 'root-eval-mid', tuning: { rootEvalPriorWeight: 0.45 } },
   {
     id: 'search-deep-endgame',
     tuning: { endgameSearchMaxPieces: 16, quiescenceEndgameDepth: 8 },
   },
+  { id: 'mcts-wide', tuning: { mctsWorlds: 12, mctsEndgameWorlds: 16 } },
+  { id: 'mcts-deep', tuning: { mctsDepth: 7, mctsEndgameDepth: 9 } },
+  { id: 'mcts-explore', tuning: { mctsC: 100 } },
 ]
 
 const DEFAULT_TEAM: Record<Seat, Team> = { 0: 0, 1: 1, 2: 0, 3: 1 }
@@ -370,6 +470,7 @@ interface SeriesResult {
   totalDurationMs: number
   materialDiffSum: number
   activation: ActivationStats
+  teamMetrics: TeamPlayMetrics
 }
 
 const simulateSeries = (
@@ -391,6 +492,7 @@ const simulateSeries = (
   let totalMoves = 0
   let totalDurationMs = 0
   let materialDiffSum = 0
+  const teamMetrics = emptyTeamPlayMetrics()
 
   for (let index = 0; index < games; index += 1) {
     const candidateTeam: Team = index % 2 === 0 ? 0 : 1
@@ -407,6 +509,17 @@ const simulateSeries = (
     const otherTeam: Team = candidateTeam === 0 ? 1 : 0
     const materialDiff = result.teamMaterial[candidateTeam] - result.teamMaterial[otherTeam]
     materialDiffSum += materialDiff
+    const gameMetrics = result.teamMetrics[candidateTeam]
+    teamMetrics.flagWin += gameMetrics.flagWin
+    teamMetrics.flagWinMoves += gameMetrics.flagWinMoves
+    teamMetrics.engineerMoves += gameMetrics.engineerMoves
+    teamMetrics.engineerAttacks += gameMetrics.engineerAttacks
+    teamMetrics.engineerAttacksOnMine += gameMetrics.engineerAttacksOnMine
+    teamMetrics.engineerAttacksSuspectedMine += gameMetrics.engineerAttacksSuspectedMine
+    teamMetrics.engineerAttacksSuspectedMineHits += gameMetrics.engineerAttacksSuspectedMineHits
+    teamMetrics.engineerAttacksOnBomb += gameMetrics.engineerAttacksOnBomb
+    teamMetrics.engineerAttacksSuspectedBomb += gameMetrics.engineerAttacksSuspectedBomb
+    teamMetrics.engineerAttacksSuspectedBombWrong += gameMetrics.engineerAttacksSuspectedBombWrong
     addActivation(activation, result.activation)
 
     let outcome = 0.5
@@ -439,6 +552,7 @@ const simulateSeries = (
     totalDurationMs,
     materialDiffSum,
     activation,
+    teamMetrics,
   }
 }
 
@@ -491,6 +605,31 @@ const buildCandidateResult = (
     activation: series.activation,
     truncatedRate: games > 0 ? series.truncated / games : 0,
     avgMaterialDiff: games > 0 ? series.materialDiffSum / games : 0,
+    attackMetrics: {
+      flagWins: series.teamMetrics.flagWin,
+      flagWinRate: games > 0 ? series.teamMetrics.flagWin / games : 0,
+      avgFlagWinMoves:
+        series.teamMetrics.flagWin > 0
+          ? series.teamMetrics.flagWinMoves / series.teamMetrics.flagWin
+          : 0,
+      engineerMoves: series.teamMetrics.engineerMoves,
+      engineerAttacks: series.teamMetrics.engineerAttacks,
+      engineerAttacksOnMine: series.teamMetrics.engineerAttacksOnMine,
+      engineerAttacksSuspectedMine: series.teamMetrics.engineerAttacksSuspectedMine,
+      engineerAttacksSuspectedMineHits: series.teamMetrics.engineerAttacksSuspectedMineHits,
+      engineerAttacksOnBomb: series.teamMetrics.engineerAttacksOnBomb,
+      engineerAttacksSuspectedBomb: series.teamMetrics.engineerAttacksSuspectedBomb,
+      engineerAttacksSuspectedBombWrong: series.teamMetrics.engineerAttacksSuspectedBombWrong,
+      engineerMineRate:
+        series.teamMetrics.engineerAttacks > 0
+          ? series.teamMetrics.engineerAttacksOnMine / series.teamMetrics.engineerAttacks
+          : 0,
+      engineerSuspectedMineHitRate:
+        series.teamMetrics.engineerAttacksSuspectedMine > 0
+          ? series.teamMetrics.engineerAttacksSuspectedMineHits /
+            series.teamMetrics.engineerAttacksSuspectedMine
+          : 0,
+    },
     avgMoves: games > 0 ? series.totalMoves / games : 0,
     avgDurationMs: games > 0 ? series.totalDurationMs / games : 0,
   }
