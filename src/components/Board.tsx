@@ -456,12 +456,19 @@ export function Board() {
     else if (stage === 'play') state.selectBoardNode(nodeId)
   }
 
+  const publicOnly =
+    onlineMode &&
+    state.mySeat === null &&
+    stage === 'play' &&
+    replayIndex === null &&
+    displayGame?.winner == null
   const isPieceFaceUp = (piece: Piece) =>
     stage === 'setup'
       ? viewerSeat !== null && piece.owner === viewerSeat
       : canSeePiece(piece, viewerSeat, settings.visibility, revealedFlags, {
           eliminated: displayGame?.eliminated,
           teams: displayGame?.teams,
+          publicOnly,
         })
 
   // 暗棋中右键（桌面）或长按（移动端）任意翻面棋子，打开本地标记面板

@@ -38,6 +38,27 @@ const removeOwnerPieces = (state: GameState, owner: Seat) => {
   }
 }
 
+const eliminateFastPlayer = (state: GameState, seat: Seat) => {
+  if (state.eliminated[seat]) return
+  state.eliminated = { ...state.eliminated, [seat]: true }
+  removeOwnerPieces(state, seat)
+  const team = teamOfSeat(state, seat)
+  if (teamEliminated(state, team)) state.winner = team === 0 ? 1 : 0
+}
+
+// 与正式引擎 settleTurn 保持一致：跳过出局者，并连续处理无棋可走的玩家。
+const settleFastTurn = (state: GameState) => {
+  if (state.winner !== null) return
+  let guard = 0
+  while (guard < 8) {
+    guard += 1
+    state.turn = nextAliveTurn(state.turn, state.eliminated)
+    if (getAllLegalMoves(state, state.turn).length > 0) return
+    eliminateFastPlayer(state, state.turn)
+    if (state.winner !== null) return
+  }
+}
+
 // 轻量走子：不生成战报与完整时间线，供 MCTS / 残局搜索快速推演
 export const applyFast = (state: GameState, move: Move): GameState => {
   const board = { ...state.board }
@@ -98,7 +119,7 @@ export const applyFast = (state: GameState, move: Move): GameState => {
   }
 
   if (next.winner === null && next.noCaptureMoves >= 70) next.winner = 'draw'
-  next.turn = nextAliveTurn(state.turn, next.eliminated)
+  if (next.winner === null) settleFastTurn(next)
   return next
 }
 

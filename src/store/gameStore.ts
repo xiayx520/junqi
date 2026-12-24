@@ -54,6 +54,7 @@ import {
   getToken,
   leaveRoom as leaveNetRoom,
   rememberRoom,
+  reconnect as reconnectNet,
   restoreSession,
   send as sendNet,
   setNetHandlers,
@@ -196,6 +197,7 @@ interface JunqiStore {
   onlineJoin: (roomId: string) => void
   onlineSpectate: (roomId: string) => void
   refreshRooms: () => void
+  onlineReconnect: () => void
   sendChat: (text: string) => void
   onlineLeave: () => void
   onlineRename: (name: string) => void
@@ -1779,6 +1781,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       version: RULES_VERSION,
       spectate: true,
     })
+  },
+
+  onlineReconnect: () => {
+    set({ onlineConn: 'connecting', onlineError: null })
+    reconnectNet()
   },
 
   refreshRooms: () => {

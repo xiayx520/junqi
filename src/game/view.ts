@@ -5,6 +5,8 @@ import type { MoveRecord, Piece, Seat, Team, VisibilityMode } from './types'
 export interface VisibilityContext {
   eliminated?: Record<Seat, boolean>
   teams?: Record<Seat, Team>
+  // 联机旁观进行中：viewer=null 也不代表全知，仅保留公开信息；结算复盘时不设置
+  publicOnly?: boolean
 }
 
 const teammatesOf = (seat: Seat, teams?: Record<Seat, Team>): Seat[] => {
@@ -27,7 +29,9 @@ export const visibleSeats = (
   visibility: VisibilityMode,
   context?: VisibilityContext,
 ): Set<Seat> | null => {
-  if (viewer === null || visibility === 'open') return null
+  if (visibility === 'open') return null
+  if (context?.publicOnly) return new Set<Seat>()
+  if (viewer === null) return null
   const seats = new Set<Seat>([viewer])
   if (visibility === 'partner') {
     for (const partner of partnerSeatsOf(viewer, context?.teams)) seats.add(partner)

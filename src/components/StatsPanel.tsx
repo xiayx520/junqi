@@ -26,6 +26,12 @@ export function StatsPanel() {
             ? state.mySeat
             : (state.game?.turn ?? null)
   const names = state.profiles.map((item) => item.name)
+  const publicOnly =
+    state.settings.mode === 'online' &&
+    state.mySeat === null &&
+    state.stage === 'play' &&
+    state.replayIndex === null &&
+    state.game?.winner == null
   // 复盘时间线里超时、投降等非走子状态可能沿用上一步的 record，按步号去重后再展示
   const seenRecords = new Set<number>()
   const records = state.timeline
@@ -150,6 +156,7 @@ export function StatsPanel() {
                   {describeRecord(entry.record, viewer, state.settings.visibility, names, {
                     eliminated: state.game?.eliminated,
                     teams: state.game?.teams,
+                    publicOnly,
                   })}
                 </div>
               ) : (
@@ -175,6 +182,7 @@ export function StatsPanel() {
                 {describeRecord(record, viewer, state.settings.visibility, names, {
                   eliminated: state.game?.eliminated,
                   teams: state.game?.teams,
+                  publicOnly,
                 })}
               </div>
             ))}

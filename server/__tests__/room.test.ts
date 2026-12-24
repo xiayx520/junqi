@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { createGame } from '../../src/game/engine'
+import { applyMove, createGame } from '../../src/game/engine'
 import { HIDDEN_PIECE_TYPE, maskGameFor, maskLayoutFor } from '../../src/game/mask'
 import { getAllLegalMoves } from '../../src/game/moves'
 import { createRandomLayouts } from '../../src/game/setup'
-import type { Seat } from '../../src/game/types'
+import type { Seat, VisibilityMode } from '../../src/game/types'
 import {
   DISCONNECT_TURN_MS,
+  applyTakeoverMove,
   buildSnapshot,
   cancelLayout,
   createRoom,
   joinRoom,
   joinSpectator,
+  isTakeoverResultCurrent,
   leaveRoom,
   markConnected,
   markReconnected,
@@ -29,7 +31,6 @@ import {
   roomMove,
   roomPass,
   roomSurrender,
-  runTakeoverMove,
   seatOfToken,
   sendChat,
   setReplayStatus,
@@ -44,8 +45,8 @@ import {
 const TOKENS = ['t0', 't1', 't2', 't3']
 const NAMES = ['甲', '乙', '丙', '丁']
 
-const createReadyRoom = () => {
-  const room = createRoom('TEST', TOKENS[0], NAMES[0], 'dark')
+const createReadyRoom = (visibility: VisibilityMode = 'dark') => {
+  const room = createRoom('TEST', TOKENS[0], NAMES[0], visibility)
   for (let seat = 1; seat < 4; seat += 1) {
     expect(joinRoom(room, TOKENS[seat], NAMES[seat]).ok).toBe(true)
   }
@@ -57,6 +58,25 @@ const createReadyRoom = () => {
   expect(room.status).toBe('play')
   expect(room.game).not.toBeNull()
   return room
+}
+
+// 用真实行动构造回放可验证的中残局，避免直接修改 moveCount / turn 造成状态漂移。
+const playLegalMoves = (room: ReturnType<typeof createReadyRoom>, target: number) => {
+  while ((room.game?.moveCount ?? target) < target && room.status === 'play') {
+    const game = room.game!
+    const seat = game.turn
+    const moves = getAllLegalMoves(game, seat)
+    const safe = moves.filter(
+      (move) => applyMove(game, { from: move.from, to: move.to, path: [] }).state.winner === null,
+    )
+    const nonCaptures = safe.filter((move) => game.board[move.to] === null)
+    const move = (nonCaptures.length > 0 ? nonCaptures : safe)[0]
+    expect(move, `无法在不提前终局的情况下走到第 ${target} 步`).toBeTruthy()
+    const token = room.seats[seat]?.token
+    expect(token).toBeTruthy()
+    expect(roomMove(room, token!, move.from, move.to)).toBeNull()
+  }
+  expect(room.game?.moveCount).toBe(target)
 }
 
 describe('联机信息裁剪', () => {
@@ -413,7 +433,7 @@ describe('联机房间状态机', () => {
     expect(buildSnapshot(room, 0).duel).toBe(true)
 
     // 甲投降后乙获胜；空位不计分
-    room.game!.moveCount = 20
+    playLegalMoves(room, 20)
     expect(roomSurrender(room, TOKENS[0])).toBeNull()
     expect(room.status).toBe('end')
     expect(room.game?.winner).toBe(1)
@@ -517,8 +537,9 @@ describe('联机房间状态机', () => {
 })
 
 describe('联机旁观与聊天', () => {
-  it('对局中仍可旁观，旁观者不占座位且能看到完整棋盘', () => {
+  it('对局中仍可旁观，旁观者不占座位且只能看到公开信息', () => {
     const room = createReadyRoom()
+    room.game!.revealedFlags[1] = true
     // 四家坐满且已经开局，普通加入会被拒绝
     expect(joinRoom(room, 'spec', '观棋').ok).toBe(false)
     expect(joinSpectator(room, 'spec', '观棋').ok).toBe(true)
@@ -531,9 +552,40 @@ describe('联机旁观与聊天', () => {
     expect(snapshot.game).not.toBeNull()
     for (const [nodeId, piece] of Object.entries(room.game!.board)) {
       if (!piece) continue
-      // 四暗房间的旁观者依然收到真实棋种，避免旁观时全是暗子
-      expect(snapshot.game!.board[nodeId]?.type).toBe(piece.type)
+      const expected = piece.type === 'flag' && piece.owner === 1 ? 'flag' : HIDDEN_PIECE_TYPE
+      expect(snapshot.game!.board[nodeId]?.type).toBe(expected)
     }
+    for (const seat of [0, 1, 2, 3] as const) {
+      expect(Object.values(snapshot.layouts[seat])).toContain(HIDDEN_PIECE_TYPE)
+      expect(Object.values(snapshot.layouts[seat]).every((type) => type === HIDDEN_PIECE_TYPE)).toBe(true)
+    }
+  })
+
+  it('双明旁观者同样不获得座位明牌，全明旁观保持完整棋盘', () => {
+    const partner = createReadyRoom('partner')
+    const partnerSnapshot = buildSnapshot(partner, null)
+    for (const piece of Object.values(partnerSnapshot.game!.board)) {
+      if (piece) expect(piece.type).toBe(HIDDEN_PIECE_TYPE)
+    }
+
+    const open = createReadyRoom('open')
+    const openSnapshot = buildSnapshot(open, null)
+    for (const [nodeId, piece] of Object.entries(open.game!.board)) {
+      if (piece) expect(openSnapshot.game!.board[nodeId]?.type).toBe(piece.type)
+    }
+  })
+
+  it('结算后旁观者恢复完整棋盘、阵型与回放', () => {
+    const room = createReadyRoom()
+    room.status = 'end'
+    room.game!.winner = 1
+    room.timeline = [room.game!]
+    const snapshot = buildSnapshot(room, null)
+    for (const [nodeId, piece] of Object.entries(room.game!.board)) {
+      if (piece) expect(snapshot.game!.board[nodeId]?.type).toBe(piece.type)
+    }
+    expect(snapshot.layouts).toEqual(room.layouts)
+    expect(snapshot.timeline).toEqual(room.timeline)
   })
 
   it('旁观令牌支持掉线重连，离开后从旁观列表移除', () => {
@@ -610,8 +662,10 @@ describe('主动退出房间', () => {
 
   it('四人局中逃跑者队友已出局时判对方胜', () => {
     const room = createReadyRoom()
-    // 座位 1 已出局，座位 3 是其队友；座位 3 逃跑
-    room.game!.eliminated[1] = true
+    // 通过真实投降让座位 1 出局，再由其队友座位 3 逃跑。
+    playLegalMoves(room, 20)
+    expect(roomPass(room, TOKENS[0], 'skip')).toBeNull()
+    expect(roomSurrender(room, TOKENS[1])).toBeNull()
     leaveRoom(room, TOKENS[3])
     expect(room.status).toBe('end')
     expect(room.game?.winner).toBe(0)
@@ -639,8 +693,8 @@ describe('主动退出房间', () => {
     expect(submitLayout(room, TOKENS[1], layouts[2])).toBeNull()
     expect(room.duel).toBe(true)
 
-    room.game!.moveCount = 50
-    room.game!.turn = 2
+    playLegalMoves(room, 50)
+    expect(roomPass(room, TOKENS[0], 'skip')).toBeNull()
     room.seats[0]!.score = 60
     room.seats[2]!.score = 10
     // 低分对手投降，高分胜方本应 +2，但触发高分保护
@@ -792,10 +846,29 @@ describe('断线托管与安全校验', () => {
     expect(setTakeover(room, TOKENS[2], 0, true)).toBeNull()
     expect(room.takeover[0]).toBe(true)
     const before = room.game!.moveCount
-    expect(runTakeoverMove(room, 60)).toBe(true)
+    const move = getAllLegalMoves(room.game!, 0)[0]!
+    expect(applyTakeoverMove(room, move)).toBe(true)
     expect(room.game!.moveCount).toBeGreaterThan(before)
     markReconnected(room, 0)
     expect(room.takeover[0]).toBe(false)
+  })
+
+  it('局面、操作序号或代管状态变化后拒绝过期 Worker 结果', () => {
+    const room = createReadyRoom()
+    const game = room.game!
+    const gameVersion = room.actionLog.length
+    markConnected(room, TOKENS[0], false)
+    expect(setTakeover(room, TOKENS[2], 0, true)).toBeNull()
+    expect(isTakeoverResultCurrent(room, game, 0, gameVersion)).toBe(true)
+
+    room.game = { ...game, moveCount: game.moveCount + 1 }
+    expect(isTakeoverResultCurrent(room, game, 0, gameVersion)).toBe(false)
+    room.game = game
+    room.actionLog.push({ kind: 'pass', seat: 1 })
+    expect(isTakeoverResultCurrent(room, game, 0, gameVersion)).toBe(false)
+    room.actionLog.pop()
+    markReconnected(room, 0)
+    expect(isTakeoverResultCurrent(room, game, 0, gameVersion)).toBe(false)
   })
 
   it('双人局由敌方决定是否开启 AI 代管', () => {
@@ -843,5 +916,41 @@ describe('断线托管与安全校验', () => {
     const tamperedType = piece.type === 'bomb' ? 'companyCommander' : 'bomb'
     room.game!.board[ownNode as string] = { ...piece, type: tamperedType }
     expect(verifyRoomReplay(room)).not.toBeNull()
+  })
+
+  it('回放校验拒绝错误行动方和非法着法', () => {
+    const wrongTurn = createReadyRoom()
+    const otherMove = getAllLegalMoves(wrongTurn.game!, 1)[0]
+    wrongTurn.actionLog.push({
+      kind: 'move',
+      seat: 1,
+      from: otherMove.from,
+      to: otherMove.to,
+    })
+    expect(verifyRoomReplay(wrongTurn)).toContain('行动方')
+
+    const illegal = createReadyRoom()
+    const move = getAllLegalMoves(illegal.game!, 0)[0]
+    illegal.actionLog.push({ kind: 'move', seat: 0, from: move.from, to: 'not-a-node' })
+    expect(verifyRoomReplay(illegal)).toContain('非法着法')
+  })
+
+  it('回放校验覆盖步数、无吃子计数、回合、亮旗、出局与胜负', () => {
+    const cases: Array<(room: ReturnType<typeof createReadyRoom>) => void> = [
+      (room) => { room.game!.moveCount += 1 },
+      (room) => { room.game!.noCaptureMoves += 1 },
+      (room) => { room.game!.turn = ((room.game!.turn + 1) % 4) as Seat },
+      (room) => { room.game!.revealedFlags[0] = !room.game!.revealedFlags[0] },
+      (room) => { room.game!.eliminated[3] = !room.game!.eliminated[3] },
+      (room) => { room.game!.winner = 'draw' },
+    ]
+    for (const tamper of cases) {
+      const room = createReadyRoom()
+      const move = getAllLegalMoves(room.game!, 0)[0]
+      expect(roomMove(room, TOKENS[0], move.from, move.to)).toBeNull()
+      expect(verifyRoomReplay(room)).toBeNull()
+      tamper(room)
+      expect(verifyRoomReplay(room)).not.toBeNull()
+    }
   })
 })

@@ -26,7 +26,33 @@ let queue: ClientMessage[] = []
 let reconnectTimer: number | undefined
 let retryCount = 0
 let shouldReconnect = false
+let awaitingSnapshot = false
 let currentRoom: { roomId: string; name: string; spectate: boolean } | null = null
+
+// 恢复房间后只补发不依赖旧回合的消息；走子、布阵、投票等以最新快照为准重新操作
+const RESUMABLE_AFTER_RECONNECT = new Set<ClientMessage['type']>(['chat', 'rooms', 'rename'])
+const ACTION_ID_TYPES = new Set<ClientMessage['type']>([
+  'swap-request',
+  'swap-response',
+  'layout',
+  'cancel-layout',
+  'move',
+  'pass',
+  'surrender',
+  'draw',
+  'draw-vote',
+  'takeover',
+  'restart',
+])
+
+const withActionId = (message: ClientMessage): ClientMessage => {
+  if (message.actionId || !ACTION_ID_TYPES.has(message.type)) return message
+  const actionId =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return { ...message, actionId }
+}
 
 const setStatus = (next: NetStatus) => {
   if (status === next) return
@@ -83,11 +109,14 @@ export const setOnlineName = (name: string) => {
   }
 }
 
-const flush = () => {
-  if (!socket || socket.readyState !== WebSocket.OPEN) return
+const flush = (afterReconnect = false) => {
+  if (awaitingSnapshot || !socket || socket.readyState !== WebSocket.OPEN) return
   const pending = queue
   queue = []
-  for (const message of pending) socket.send(JSON.stringify(message))
+  for (const message of pending) {
+    if (afterReconnect && !RESUMABLE_AFTER_RECONNECT.has(message.type)) continue
+    socket.send(JSON.stringify(message))
+  }
 }
 
 const scheduleReconnect = () => {
@@ -96,7 +125,8 @@ const scheduleReconnect = () => {
     setStatus('closed')
     return
   }
-  const delay = Math.min(1000 * (retryCount + 1), 5000)
+  const baseDelay = Math.min(1000 * 2 ** retryCount, 10_000)
+  const delay = Math.round(baseDelay * (0.75 + Math.random() * 0.5))
   reconnectTimer = window.setTimeout(() => {
     reconnectTimer = undefined
     retryCount += 1
@@ -114,13 +144,24 @@ const handleMessage = (raw: string) => {
   }
   if (message.type === 'snapshot') {
     handlers?.onSnapshot(message)
+    if (awaitingSnapshot) {
+      awaitingSnapshot = false
+      flush(true)
+    }
     return
   }
   if (message.type === 'room-list') {
     handlers?.onRoomList(message.rooms)
     return
   }
-  if (message.type === 'error') handlers?.onError(message.message)
+  if (message.type === 'error') {
+    // 恢复入房期间只会先收到 join 的结果；失败后不能继续发送旧房间队列
+    if (awaitingSnapshot) {
+      awaitingSnapshot = false
+      queue = []
+    }
+    handlers?.onError(message.message)
+  }
 }
 
 export const connect = () => {
@@ -137,8 +178,8 @@ export const connect = () => {
   next.onopen = () => {
     retryCount = 0
     setStatus('open')
-    flush()
     if (currentRoom) {
+      awaitingSnapshot = true
       next.send(
         JSON.stringify({
           type: 'join',
@@ -149,25 +190,46 @@ export const connect = () => {
           spectate: currentRoom.spectate,
         } satisfies ClientMessage),
       )
+    } else {
+      awaitingSnapshot = false
+      flush()
     }
   }
   next.onmessage = (event) => handleMessage(String(event.data))
   next.onclose = () => {
     if (socket !== next) return
     socket = null
+    awaitingSnapshot = false
     setStatus('closed')
     scheduleReconnect()
   }
   next.onerror = () => {
     if (socket !== next) return
     socket = null
+    awaitingSnapshot = false
+    next.close()
     setStatus('closed')
     scheduleReconnect()
   }
 }
 
+export const reconnect = () => {
+  if (typeof window === 'undefined') return
+  shouldReconnect = true
+  retryCount = 0
+  if (reconnectTimer !== undefined) {
+    window.clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+  }
+  const previous = socket
+  socket = null
+  awaitingSnapshot = false
+  previous?.close()
+  connect()
+}
+
 export const send = (message: ClientMessage) => {
-  queue.push(message)
+  queue.push(withActionId(message))
   connect()
   flush()
 }
@@ -203,6 +265,7 @@ export const leaveRoom = (notifyServer = true) => {
     socket.send(JSON.stringify({ type: 'leave' } satisfies ClientMessage))
   }
   queue = []
+  awaitingSnapshot = false
   currentRoom = null
   try {
     localStorage.removeItem(ROOM_KEY)

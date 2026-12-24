@@ -38,11 +38,13 @@ for (let index = 0; index < nodeIds.length * 4 * PIECE_COUNT; index += 1) {
 const turnKeys = [0, 1, 2, 3].map(() => randomKey(keyRng))
 const eliminatedKeys = [0, 1, 2, 3].map(() => randomKey(keyRng))
 const winnerKeys = [0, 1, 2, 3].map(() => randomKey(keyRng))
+// 无吃子计数会影响 70 步判和；0..69 及终局阈值 70 必须进入局面键。
+const noCaptureKeys = Array.from({ length: 71 }, () => randomKey(keyRng))
 
 /**
- * 局面 Zobrist 哈希：棋子（位置 + 棋种 + 归属）、行动方、出局座位与胜负。
+ * 局面 Zobrist 哈希：棋子、行动方、出局座位、胜负与无吃子计数。
  * 返回 53 位安全整数，碰撞概率远低于 32 位哈希。
- * 步数、战报等不影响推演结果的字段不参与哈希，便于置换表命中。
+ * 总步数、战报等不影响后续规则结果的字段不参与哈希，便于置换表命中。
  */
 export const hashGameState = (state: GameState): number => {
   let hi = 0
@@ -72,6 +74,9 @@ export const hashGameState = (state: GameState): number => {
   const winner = winnerKeys[winnerIndex]
   hi ^= winner.hi
   lo ^= winner.lo
+  const noCapture = noCaptureKeys[Math.max(0, Math.min(70, Math.trunc(state.noCaptureMoves)))]
+  hi ^= noCapture.hi
+  lo ^= noCapture.lo
   return (hi & 0x1fffff) * 4294967296 + lo
 }
 

@@ -70,6 +70,36 @@ export const maskGameFor = (
   return next
 }
 
+// 对局进行中的旁观者不代表任何座位，只能看到公开落点、公开军旗与脱敏战报。
+export const maskGameForPublic = (
+  game: GameState,
+  visibility: VisibilityMode,
+): GameState => {
+  const next = structuredClone(game)
+  if (visibility === 'open') return next
+
+  for (const [nodeId, piece] of Object.entries(next.board)) {
+    if (!piece) continue
+    if (piece.type === 'flag' && game.revealedFlags[piece.owner]) continue
+    next.board[nodeId] = { ...piece, type: HIDDEN_PIECE_TYPE }
+  }
+
+  if (next.record) {
+    const capturedType =
+      next.record.capturedType === 'flag' &&
+      next.record.capturedOwner !== null &&
+      game.revealedFlags[next.record.capturedOwner]
+        ? 'flag'
+        : null
+    next.record = {
+      ...next.record,
+      pieceType: HIDDEN_PIECE_TYPE,
+      capturedType,
+    }
+  }
+  return next
+}
+
 // 布阵阶段统一使用翻面占位，避免其他玩家根据已提交的阵型调整自己的布局
 export const maskLayoutPieces = (layout: Layout): Layout => {
   const masked: Layout = {}

@@ -1,8 +1,14 @@
 import { createReadStream, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { dirname, extname, resolve, sep } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { attachJunqiServer } from './roomServer.ts'
+
+// 部署环境应用目录通常只读且不持久：未显式配置数据目录时写入系统临时目录
+if (!process.env.JUNQI_DATA_DIR?.trim()) {
+  process.env.JUNQI_DATA_DIR = join(tmpdir(), 'junqi-data')
+}
 
 // 生产入口：同时提供 Vite 构建产物静态文件与 /ws 联机网关，监听 PORT（默认 8000）
 const MIME_TYPES: Record<string, string> = {

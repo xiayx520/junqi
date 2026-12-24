@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { homeNodeId } from '../board'
 import { PIECE_DEFS } from '../pieces'
 import type { MoveRecord, Seat } from '../types'
-import { describeRecord } from '../view'
+import { canSeePiece, describeRecord } from '../view'
 
 const names = ['甲', '乙', '丙', '丁']
 
@@ -85,6 +85,27 @@ describe('战报暗棋信息隔离', () => {
       names,
     )
     expect(text).toContain('行棋，吃掉一子')
+    expect(text).not.toContain(PIECE_DEFS.commander.name)
+  })
+
+  it('进行中的公开旁观隐藏棋子与战报棋种，结算全知逻辑不受影响', () => {
+    const flags = { 0: false, 1: true, 2: false, 3: false }
+    const commander = { id: 'p1', type: 'commander' as const, owner: 1 as Seat }
+    expect(canSeePiece(commander, null, 'dark', flags, { publicOnly: true })).toBe(false)
+    expect(
+      canSeePiece({ ...commander, type: 'flag' }, null, 'dark', flags, { publicOnly: true }),
+    ).toBe(true)
+    expect(canSeePiece(commander, null, 'open', flags, { publicOnly: true })).toBe(true)
+    expect(canSeePiece(commander, null, 'dark', flags)).toBe(true)
+
+    const text = describeRecord(
+      record({ seat: 1, pieceType: 'commander' }),
+      null,
+      'dark',
+      names,
+      { publicOnly: true },
+    )
+    expect(text).toBe('乙 行棋，吃掉一子')
     expect(text).not.toContain(PIECE_DEFS.commander.name)
   })
 })
