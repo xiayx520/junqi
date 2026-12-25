@@ -2,7 +2,7 @@ import { nodesById, railNodeIds, roadAdjacency } from './board.ts'
 import { distanceToFlag, PIECE_VALUE } from './aiEval.ts'
 import { teamOf } from './pieces.ts'
 import type { BeliefModel } from './aiBelief.ts'
-import type { BoardNode, GameState, Move, PieceType, Seat } from './types.ts'
+import type { BoardNode, GameState, Move, MoveRecord, PieceType, Seat } from './types.ts'
 
 export interface TargetEstimate {
   value: number
@@ -324,7 +324,29 @@ export const tacticalBonus = (
   return 0
 }
 
-// 全程生效的进攻目标推进：向敌方军旗候选 / 已亮军旗靠近，建立邻位威胁
+// 中盘僵持加压：连续无吃子达到该步数后，逐步提高向敌方军旗推进的权重
+export const PROGRESS_PRESSURE_START = 12
+export const PROGRESS_PRESSURE_FULL = 36
+
+const advancesTowardEnemyFlag = (
+  game: GameState,
+  seat: Seat,
+  move: Move,
+  belief: BeliefModel,
+): boolean => {
+  const { flagNodes } = enemyFlagTargets(game, seat, belief)
+  return flagNodes.some((flagNode) => {
+    const before = distanceToFlag(flagNode, move.from)
+    const after = distanceToFlag(flagNode, move.to)
+    return Number.isFinite(before) && Number.isFinite(after) && after < before
+  })
+}
+
+/**
+ * 全程生效的进攻目标推进：向敌方军旗候选 / 已亮军旗靠近，建立邻位威胁。
+ * 连续无吃子达到 `PROGRESS_PRESSURE_START` 后，权重逐步提高到最多 2 倍，
+ * 避免中后盘长时间没有吃子时只做安全调动而与对手互相绕圈。
+ */
 export const offenseObjectiveBonus = (
   game: GameState,
   seat: Seat,
@@ -350,5 +372,73 @@ export const offenseObjectiveBonus = (
     else if (after === 2) value += 0.4
     best = Math.max(best, value)
   }
-  return clamp(best, 0, 4)
+  const stalled = Math.max(0, game.noCaptureMoves - PROGRESS_PRESSURE_START)
+  const pressure =
+    1 + Math.min(1, stalled / Math.max(1, PROGRESS_PRESSURE_FULL - PROGRESS_PRESSURE_START))
+  return clamp(best * pressure, 0, 6)
+}
+
+/**
+ * 走子历史防折返 / 防原地打转。
+ *
+ * 四国军棋是四家轮转，`game.record` 只保存全场最近一步（通常来自上一个座位），
+ * 不能用来判断「本座位上一步走了什么」，因此这里直接读取该座位的完整 `records`：
+ * - 只约束不吃子的空走，吃子 / 试探有敌子的着法不在此列；
+ * - 立即原路折返、回到该棋子最近几步到过的旧位会扣分；
+ * - 同一枚棋子连续多个己方回合空走且没有向敌方军旗靠近时，惩罚随连续步数递增；
+ * - 向敌方军旗候选推进的连续前进不视为绕圈，不额外惩罚。
+ */
+export const repetitionPenalty = (
+  game: GameState,
+  seat: Seat,
+  move: Move,
+  belief: BeliefModel,
+  records?: readonly MoveRecord[],
+): number => {
+  const attacker = game.board[move.from]
+  if (!attacker || attacker.owner !== seat) return 0
+  if (game.board[move.to]) return 0
+  const source: readonly MoveRecord[] =
+    records && records.length > 0 ? records : game.record ? [game.record] : []
+  const own = source
+    .filter((record) => record.seat === seat)
+    .slice()
+    .sort((a, b) => a.index - b.index)
+  if (own.length === 0) return 0
+
+  const pieceMoves = own.filter((record) => record.pieceId === attacker.id)
+  const isEngineer = attacker.type === 'engineer'
+  let penalty = 0
+
+  if (pieceMoves.length > 0) {
+    const lastPieceMove = pieceMoves[pieceMoves.length - 1]
+    if (move.from === lastPieceMove.to && move.to === lastPieceMove.from) {
+      // 立即原路折返
+      penalty += isEngineer ? 22 : 14
+    } else {
+      // 回到这枚棋子最近 4 步到过的旧位（排除当前所在位置与上一步落点）
+      const recentNodes = new Set<string>()
+      for (const record of pieceMoves.slice(-4)) {
+        recentNodes.add(record.from)
+        recentNodes.add(record.to)
+      }
+      recentNodes.delete(move.from)
+      recentNodes.delete(lastPieceMove.to)
+      if (recentNodes.has(move.to)) penalty += isEngineer ? 10 : 6
+    }
+  }
+
+  // 同一枚棋子连续多个己方回合空走；若正在向敌方军旗靠近则视为正常推进
+  let consecutiveQuiet = 0
+  for (let index = own.length - 1; index >= 0; index -= 1) {
+    const record = own[index]
+    if (record.pieceId !== attacker.id) break
+    if (record.capturedType !== null || record.outcome !== 'move') break
+    consecutiveQuiet += 1
+  }
+  if (consecutiveQuiet >= 1 && !advancesTowardEnemyFlag(game, seat, move, belief)) {
+    penalty += Math.min(3, consecutiveQuiet) * (isEngineer ? 5 : 3)
+  }
+
+  return penalty === 0 ? 0 : -penalty
 }

@@ -1,7 +1,7 @@
 import { homeNodeId, nodesById, railNodeIds, roadAdjacency } from './board.ts'
 import { isEndgame } from './aiEndgame.ts'
 import { resolveTuning, type AiTuning, type KnowledgeCategory, type KnowledgeRuleMeta } from './aiTuning.ts'
-import type { BoardNode, GameState, Move, Piece, Seat } from './types.ts'
+import type { BoardNode, GameState, Move, MoveRecord, Piece, Seat } from './types.ts'
 
 // 开局库作用范围：总步数前 24 步（约每家 6 步）
 export const OPENING_PLIES = 24
@@ -26,6 +26,8 @@ export interface OpeningContext {
   moveDelta: number
   // 己方大子列分布：负值偏左翼，正值偏右翼，接近 0 偏中路
   wingBias: number
+  // 本座位上一步是否也是移动这枚棋子（轮转制需要读本座位历史，不能只看全场 record）
+  repeatedPiece: boolean
 }
 
 export interface OpeningRule extends KnowledgeRuleMeta {
@@ -147,8 +149,8 @@ export const OPENING_RULES: OpeningRule[] = [
     category: 'tempo',
     phase: 'opening',
     weight: 1,
-    bonus: ({ game, attacker }) =>
-      game.record?.pieceId === attacker.id ? (attacker.type === 'engineer' ? -1.4 : -0.6) : 0,
+    bonus: ({ repeatedPiece, attacker }) =>
+      repeatedPiece ? (attacker.type === 'engineer' ? -1.4 : -0.6) : 0,
   },
   {
     id: 'bigPieceRhythm',
@@ -255,11 +257,23 @@ export const buildOpeningContext = (
   game: GameState,
   seat: Seat,
   move: Move,
+  records?: readonly MoveRecord[],
 ): OpeningContext | null => {
   const attacker = game.board[move.from]
   const from = nodesById[move.from]
   const to = nodesById[move.to]
   if (!attacker || attacker.owner !== seat || !from || !to) return null
+  let lastOwnPieceId: string | null = null
+  if (records && records.length > 0) {
+    let latestIndex = -1
+    for (const record of records) {
+      if (record.seat !== seat || record.index < latestIndex) continue
+      latestIndex = record.index
+      lastOwnPieceId = record.pieceId
+    }
+  } else if (game.record?.seat === seat) {
+    lastOwnPieceId = game.record.pieceId
+  }
   const flagNodes = Object.entries(game.board)
     .filter(([, piece]) => piece?.owner === seat && piece.type === 'flag')
     .map(([nodeId]) => nodeId)
@@ -289,6 +303,7 @@ export const buildOpeningContext = (
     staysNearFlag: flagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(move.to)),
     moveDelta: forwardDelta(from.r, to.r),
     wingBias,
+    repeatedPiece: lastOwnPieceId === attacker.id,
   }
 }
 
@@ -302,13 +317,14 @@ export const openingBonus = (
   seat: Seat,
   move: Move,
   tuningOverrides?: Partial<AiTuning>,
+  records?: readonly MoveRecord[],
 ): number => {
   if (game.moveCount >= OPENING_PLIES) return 0
   // 残局不参与开局偏好
   if (isEndgame(game)) return 0
   // 吃子交给战术评估处理，开局库不干预
   if (game.board[move.to]) return 0
-  const context = buildOpeningContext(game, seat, move)
+  const context = buildOpeningContext(game, seat, move, records)
   if (!context) return 0
 
   const tuning = resolveTuning(tuningOverrides)

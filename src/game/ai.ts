@@ -2,12 +2,12 @@ import { nodesById, railNodeIds } from './board.ts'
 import { findMovePath, getAllLegalMoves } from './moves.ts'
 import { teamOf } from './pieces.ts'
 import { resolveCombat } from './engine.ts'
-import { buildBelief, createBeliefSampler, type BeliefModel, type LayoutPriorMode } from './aiBelief.ts'
+import { buildBelief, collectHistoryRecords, createBeliefSampler, type BeliefModel, type LayoutPriorMode } from './aiBelief.ts'
 import { chooseMcts } from './aiSearch.ts'
 import { chooseEndgameSearch, shouldUseEndgameSearch } from './aiEndgameSearch.ts'
 import { materialEval, PIECE_VALUE, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
-import { offenseObjectiveBonus, tacticalBonus } from './aiTactics.ts'
+import { offenseObjectiveBonus, repetitionPenalty, tacticalBonus } from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { analyzeOpponentStyles, styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { endgameEval, isEndgame } from './aiEndgame.ts'
@@ -213,6 +213,7 @@ const heuristicScores = (
   belief: BeliefModel,
   style: StyleModel | undefined,
   tuning: AiTuning,
+  records?: readonly MoveRecord[],
 ): number[] => {
   const endgame = isEndgame(game)
   return moves.map((move) => {
@@ -242,16 +243,9 @@ const heuristicScores = (
       }
     }
 
-    // 避免同一枚棋子在原地反复折返，工兵无目的绕行惩罚更重
+    // 使用本座位完整走子历史避免同子来回折返与无进展绕圈
     const movingPiece = (samples[0] ?? game.board)[move.from]
-    if (
-      game.record?.seat === seat &&
-      game.lastMove &&
-      move.from === game.lastMove.to &&
-      move.to === game.lastMove.from
-    ) {
-      score -= movingPiece?.type === 'engineer' ? 22 : 15
-    }
+    score += repetitionPenalty(game, seat, move, belief, records)
     if (nodesById[move.to]?.kind === 'camp') score += 3
     if (nodesById[move.to]?.kind === 'center') score += 0.6
     if (railNodeIds.has(move.to)) {
@@ -260,7 +254,7 @@ const heuristicScores = (
     }
     score += coordinationAdjust(move, samples[0] ?? game.board, coordination)
     // 规则型开局库只对非吃子着法提供小幅偏好，不覆盖战术评估
-    score += openingBonus(game, seat, move, tuning)
+    score += openingBonus(game, seat, move, tuning, records)
     // 残局知识库：拆雷、抢旗、护旗与机动偏好
     if (endgame) {
       score += endgameKnowledgeBonus(game, seat, move, belief, tuning)
@@ -340,6 +334,7 @@ const chooseShallow = (
   belief: BeliefModel,
   style: StyleModel | undefined,
   tuning: AiTuning,
+  records?: readonly MoveRecord[],
 ): Move => {
   const endgame = isEndgame(game)
   const base = heuristicScores(
@@ -352,6 +347,7 @@ const chooseShallow = (
     belief,
     style,
     tuning,
+    records,
   )
   refineThreatScores(game, seat, moves, base, samples, tuning)
   const topLimit = endgame ? tuning.endgameShallowTopMoves : SHALLOW_TOP_MOVES
@@ -431,12 +427,14 @@ export const chooseAiMove = (
     return moves[Math.floor(rng() * moves.length)] ?? moves[0]
   }
 
+  // 合并完整战报与本座位走子历史：信念、防折返与推进判断共用同一份按步数去重的记录
+  const records = collectHistoryRecords(game, options.history ?? [], options.records ?? [])
   const belief: BeliefModel = buildBelief(
     game,
     seat,
     visibility,
-    options.history ?? [],
-    options.records,
+    [],
+    records,
     { layoutPrior: options.layoutPrior, layoutPriorSeats: options.layoutPriorSeats },
   )
   const endgame = isEndgame(game)
@@ -451,7 +449,7 @@ export const chooseAiMove = (
       difficulty === 'heuristic'
         ? Math.min(options.timeBudgetMs ?? 800, 400)
         : (options.timeBudgetMs ?? 800)
-    const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget, sampler, tuning)
+    const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget, sampler, tuning, records)
     if (endgameMove) return endgameMove
   }
   if (difficulty === 'mcts') {
@@ -465,6 +463,7 @@ export const chooseAiMove = (
       sampler,
       style,
       tuning,
+      records,
     )
   }
 
@@ -483,7 +482,7 @@ export const chooseAiMove = (
   const coordination = buildCoordination(game, seat, samples)
 
   if (difficulty === 'search') {
-    return chooseShallow(game, seat, moves, samples, rng, coordination, belief, style, tuning)
+    return chooseShallow(game, seat, moves, samples, rng, coordination, belief, style, tuning, records)
   }
   const scores = heuristicScores(
     game,
@@ -495,6 +494,7 @@ export const chooseAiMove = (
     belief,
     style,
     tuning,
+    records,
   )
   refineThreatScores(game, seat, moves, scores, samples, tuning)
   return chooseBest(moves, scores, rng)

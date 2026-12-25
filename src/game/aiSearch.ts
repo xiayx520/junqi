@@ -2,14 +2,14 @@ import { getAllLegalMoves, getLegalMoves } from './moves.ts'
 import { eliminateSeat, resolveCombat, teamOfSeat } from './engine.ts'
 import { materialEval, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
-import { offenseObjectiveBonus, tacticalBonus } from './aiTactics.ts'
+import { offenseObjectiveBonus, repetitionPenalty, tacticalBonus } from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
 import { endgameKnowledgeBonus } from './aiEndgameBook.ts'
 import { DEFAULT_AI_TUNING, resolveTuning, type AiTuning } from './aiTuning.ts'
 import { TranspositionTable, hashGameState } from './aiTransposition.ts'
-import type { Board, GameState, Move, Seat, Team } from './types.ts'
+import type { Board, GameState, Move, MoveRecord, Seat, Team } from './types.ts'
 import type { BeliefModel } from './aiBelief.ts'
 import { sampleBoardFromBelief, sampleDistinctBoards } from './aiBelief.ts'
 
@@ -423,6 +423,7 @@ export const rootPriorScores = (
   boards: Board[],
   tuning: AiTuning,
   style?: StyleModel,
+  records?: readonly MoveRecord[],
 ): number[] => {
   const endgame = isEndgame(game)
   const evalBoards = boards.slice(0, endgame ? 3 : 2)
@@ -449,20 +450,12 @@ export const rootPriorScores = (
       prior += (deltaTotal / evalStates.length) * tuning.rootEvalPriorWeight
     }
     prior +=
-      openingBonus(game, seat, move, tuning) +
+      openingBonus(game, seat, move, tuning, records) +
       (endgame ? endgameKnowledgeBonus(game, seat, move, belief, tuning) : 0) +
       tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight +
       offenseObjectiveBonus(game, seat, move, belief) * tuning.attackObjectiveWeight +
-      styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
-    // 避免同一枚棋子在原地反复折返，工兵无目的绕行惩罚更重
-    if (
-      game.record?.seat === seat &&
-      game.lastMove &&
-      move.from === game.lastMove.to &&
-      move.to === game.lastMove.from
-    ) {
-      prior -= game.board[move.from]?.type === 'engineer' ? 20 : 8
-    }
+      styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight +
+      repetitionPenalty(game, seat, move, belief, records)
     return prior
   })
 }
@@ -738,6 +731,7 @@ export const chooseMcts = (
   sampleBoard?: () => Board,
   style?: StyleModel,
   tuningOverrides?: Partial<AiTuning>,
+  records?: readonly MoveRecord[],
 ): Move | null => {
   const moves = getAllLegalMoves(game, seat)
   if (moves.length === 0) return null
@@ -747,7 +741,7 @@ export const chooseMcts = (
   const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
   // 启发式先验：快速评估 + 抽样局面评估增量 + 开局 / 残局知识库、战术、进攻目标与风格偏好
   const priorBoards = sampleDistinctBoards(drawBoard, endgame ? 10 : 6, belief)
-  const priors = rootPriorScores(game, seat, moves, belief, priorBoards, tuning, style)
+  const priors = rootPriorScores(game, seat, moves, belief, priorBoards, tuning, style, records)
   // 完整威胁图修正根节点先验：前 12 候选跨 2～3 个抽样局面平均，控制成本
   refineRootThreats(game, seat, moves, priors, priorBoards, tuning)
   const minPrior = Math.min(...priors)

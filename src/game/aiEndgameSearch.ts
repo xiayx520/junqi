@@ -6,7 +6,7 @@ import { getAllLegalMoves } from './moves.ts'
 import { quickMoveScore } from './aiEval.ts'
 import { TranspositionTable, hashGameState } from './aiTransposition.ts'
 import { resolveTuning, type AiTuning } from './aiTuning.ts'
-import type { Board, GameState, Move, Seat } from './types.ts'
+import type { Board, GameState, Move, MoveRecord, Seat } from './types.ts'
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 const FLAG_CAPTURE_BONUS = 5000
@@ -194,6 +194,7 @@ export const chooseEndgameSearch = (
   timeBudgetMs: number,
   sampleBoard?: () => Board,
   tuningOverrides?: Partial<AiTuning>,
+  records?: readonly MoveRecord[],
 ): Move | null => {
   const rootMoves = getAllLegalMoves(game, seat)
   if (rootMoves.length === 0) return null
@@ -208,7 +209,7 @@ export const chooseEndgameSearch = (
   const tables = samples.map(() => new TranspositionTable(20_000))
   const quiescenceTables = samples.map(() => new TranspositionTable(20_000))
   // 根着法排序使用与 MCTS 一致的改进先验：快速评分 + 取样评估增量 + 知识/战术/进攻目标，并做威胁修正
-  const rootPriors = rootPriorScores(game, seat, rootMoves, belief, samples, tuning)
+  const rootPriors = rootPriorScores(game, seat, rootMoves, belief, samples, tuning, undefined, records)
   refineRootThreats(game, seat, rootMoves, rootPriors, samples, tuning)
   const priorByKey = new Map<string, number>()
   rootMoves.forEach((move, index) => {
