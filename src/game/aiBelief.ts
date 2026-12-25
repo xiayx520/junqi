@@ -41,6 +41,9 @@ export interface HiddenSeatBelief {
   allowed: Map<string, PieceType[]>
   // 走子行为似然权重：在 allowed 基础上调整抽样概率，而不是直接排除
   weights: Map<string, TypeCounts>
+  // 全局约束后的棋种边际概率：每个落点各棋种概率和为 1，
+  // 同一座位各落点的某棋种概率之和等于该棋种剩余期望数量。
+  probabilities: Map<string, TypeCounts>
   flagNodes: string[]
 }
 
@@ -264,6 +267,86 @@ const normalizeCounts = (caps: TypeCounts, targetTotal: number): TypeCounts => {
     caps[largest] = Math.max(0, (caps[largest] ?? 0) - residual)
   }
   return caps
+}
+
+// 在“每个落点只能放一枚棋子 + 各棋种剩余数量固定”的联合约束下，
+// 用矩阵缩放求各落点的棋种边际概率。
+// 逐点独立归一化会把“5 个后排格里有 3 颗雷”误算成每个格都约 90% 是雷，
+// 实际每格只有在 3/5 的全局约束下才接近 60%。
+const computeMarginalProbabilities = (
+  nodeIds: readonly string[],
+  allowed: Map<string, PieceType[]>,
+  counts: TypeCounts,
+  weights: Map<string, TypeCounts>,
+): Map<string, TypeCounts> => {
+  const result = new Map<string, TypeCounts>()
+  if (nodeIds.length === 0) return result
+  const types = PIECE_ORDER.filter((type) => (counts[type] ?? 0) > 1e-9)
+  if (types.length === 0) {
+    const uniform: TypeCounts = { flag: 1 }
+    nodeIds.forEach((nodeId) => result.set(nodeId, { ...uniform }))
+    return result
+  }
+  const matrix = new Map<string, TypeCounts>()
+  for (const nodeId of nodeIds) {
+    const allowedTypes = (allowed.get(nodeId) ?? []).filter(
+      (type) => (counts[type] ?? 0) > 1e-9,
+    )
+    const pool = allowedTypes.length > 0 ? allowedTypes : types
+    const row: TypeCounts = {}
+    const weight = weights.get(nodeId)
+    for (const type of pool) {
+      row[type] = Math.max(1e-6, weight?.[type] ?? 1)
+    }
+    matrix.set(nodeId, row)
+  }
+
+  const normalizeRow = (row: TypeCounts) => {
+    let sum = 0
+    for (const type of PIECE_ORDER) sum += row[type] ?? 0
+    if (sum <= 0) return
+    for (const type of PIECE_ORDER) {
+      if ((row[type] ?? 0) > 0) row[type] = (row[type] as number) / sum
+    }
+  }
+
+  for (let iteration = 0; iteration < 80; iteration += 1) {
+    for (const nodeId of nodeIds) normalizeRow(matrix.get(nodeId) as TypeCounts)
+    const columnSums: TypeCounts = {}
+    for (const nodeId of nodeIds) {
+      const row = matrix.get(nodeId) as TypeCounts
+      for (const type of PIECE_ORDER) {
+        const value = row[type] ?? 0
+        if (value > 0) columnSums[type] = (columnSums[type] ?? 0) + value
+      }
+    }
+    let maxDelta = 0
+    for (const type of types) {
+      const target = counts[type] ?? 0
+      const current = columnSums[type] ?? 0
+      if (current <= 1e-12) continue
+      const scale = target / current
+      maxDelta = Math.max(maxDelta, Math.abs(current - target))
+      for (const nodeId of nodeIds) {
+        const row = matrix.get(nodeId) as TypeCounts
+        const value = row[type]
+        if (value && value > 0) row[type] = value * scale
+      }
+    }
+    if (maxDelta < 1e-4) break
+  }
+
+  for (const nodeId of nodeIds) {
+    const row = matrix.get(nodeId) as TypeCounts
+    normalizeRow(row)
+    const cleaned: TypeCounts = {}
+    for (const type of PIECE_ORDER) {
+      const value = row[type] ?? 0
+      if (value > 1e-6) cleaned[type] = value
+    }
+    result.set(nodeId, cleaned)
+  }
+  return result
 }
 
 /**
@@ -578,11 +661,13 @@ export const buildBelief = (
     const finalFlagNodes = flagNodes.filter((nodeId) =>
       (allowed.get(nodeId) ?? []).includes('flag'),
     )
+    const probabilities = computeMarginalProbabilities(nodeIds, allowed, counts, weights)
     seats.set(owner, {
       nodes: nodeIds,
       counts,
       allowed,
       weights,
+      probabilities,
       flagNodes: finalFlagNodes,
     })
   })

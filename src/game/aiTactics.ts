@@ -4,7 +4,7 @@ import { isEndgame } from './aiEndgame.ts'
 import type { AiTuning } from './aiTuning.ts'
 import { teamOf } from './pieces.ts'
 import type { BeliefModel } from './aiBelief.ts'
-import type { BoardNode, GameState, Move, MoveRecord, PieceType, Seat } from './types.ts'
+import type { GameState, Move, MoveRecord, PieceType, Seat } from './types.ts'
 
 export interface TargetEstimate {
   value: number
@@ -16,8 +16,6 @@ export interface TargetEstimate {
 }
 
 const BIG_TYPES = new Set<PieceType>(['commander', 'armyCommander', 'divisionCommander'])
-// AI 阵型里工兵集中出现的己方落点（行-列）
-const ENGINEER_HOME_COORDS = new Set(['5-1', '5-3', '2-2', '3-1', '3-3', '4-2'])
 // 暗子炸弹概率达到该阈值时，视为高疑似炸弹目标
 export const HIGH_BOMB_PROBABILITY = 0.3
 // 暗子大子概率达到该阈值时，视为高疑似大子目标
@@ -74,46 +72,6 @@ export const shouldAttackHighBomb = (
   return canHideInCampNextTurn(game, move.to)
 }
 
-const positionPrior = (
-  type: PieceType,
-  nodeId: string,
-  owner: Seat,
-  flagGuard: boolean,
-): number => {
-  const node = nodesById[nodeId] as BoardNode | undefined
-  if (!node) return 1
-  const home = node.seat === owner
-  switch (type) {
-    case 'flag':
-      return home && node.kind === 'hq' ? 1.6 : 0.1
-    case 'mine': {
-      if (!home) return 0.04
-      const base = node.r === 1 ? 2.2 : node.r === 0 ? 0.55 : 0.1
-      return flagGuard ? base * 1.5 : base
-    }
-    case 'bomb': {
-      if (!home) return 0.8
-      if (node.r >= 2 && node.r <= 4) return 1.35
-      if (node.r <= 1) return 0.9
-      return 0.25
-    }
-    case 'engineer': {
-      if (!home) return 1
-      if (ENGINEER_HOME_COORDS.has(`${node.r}-${node.c}`)) return 1.8
-      return railNodeIds.has(nodeId) ? 1.2 : 1
-    }
-    case 'commander':
-    case 'armyCommander':
-    case 'divisionCommander':
-      if (!home) return 1.1
-      if (node.r >= 3 && node.r <= 5) return 1.55
-      if (node.r <= 1) return 0.4
-      return 1
-    default:
-      return 1
-  }
-}
-
 const teamOfOwnerOf = (game: GameState, owner: Seat): 0 | 1 =>
   game.teams?.[owner] ?? teamOf(owner)
 
@@ -157,9 +115,40 @@ const estimateTargetNode = (
   }
   const seatBelief = belief.seats.get(target.owner)
   if (seatBelief?.allowed.has(targetNodeId)) {
-    // 暗子只使用信念允许的棋种、剩余数量与位置先验，不读取真实棋种
-    const flagNodes = [...new Set([...seatBelief.flagNodes, ...visibleFlags])]
-    const flagGuard = flagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(targetNodeId))
+    // 暗子只使用信念给出的全局约束后验概率，不读取真实棋种
+    const visibleFlagNodes = [...new Set([...seatBelief.flagNodes, ...visibleFlags])]
+    const flagGuard = visibleFlagNodes.some((nodeId) =>
+      roadAdjacency[nodeId]?.includes(targetNodeId),
+    )
+    const posterior = seatBelief.probabilities.get(targetNodeId)
+    if (posterior) {
+      let expectedValue = 0
+      let mineProbability = 0
+      let bombProbability = 0
+      let bigProbability = 0
+      let total = 0
+      for (const [type, probability] of Object.entries(posterior) as Array<
+        [PieceType, number]
+      >) {
+        if (probability <= 0) continue
+        total += probability
+        expectedValue += PIECE_VALUE[type] * probability
+        if (type === 'mine') mineProbability += probability
+        if (type === 'bomb') bombProbability += probability
+        if (BIG_TYPES.has(type)) bigProbability += probability
+      }
+      if (total > 0) {
+        return {
+          value: expectedValue / total,
+          mineProbability: mineProbability / total,
+          bombProbability: bombProbability / total,
+          bigProbability: bigProbability / total,
+          known: false,
+          flagGuard,
+        }
+      }
+    }
+    // 兼容没有 posterior 的模型构造（正常 buildBelief 均会生成）
     const allowed = seatBelief.allowed.get(targetNodeId) ?? []
     const types = allowed.length > 0 ? allowed : Object.keys(seatBelief.counts)
     const weights = seatBelief.weights.get(targetNodeId)
@@ -171,10 +160,7 @@ const estimateTargetNode = (
     for (const type of types as PieceType[]) {
       const count = seatBelief.counts[type] ?? 0
       if (count <= 0) continue
-      const weight =
-        count *
-        (weights?.[type] ?? 1) *
-        positionPrior(type, targetNodeId, target.owner, flagGuard)
+      const weight = count * (weights?.[type] ?? 1)
       weighted += PIECE_VALUE[type] * weight
       totalWeight += weight
       if (type === 'mine') mineWeight += weight

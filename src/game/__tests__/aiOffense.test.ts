@@ -10,9 +10,16 @@ import type { GameState, Layout, PieceType, Seat, VisibilityMode } from '../type
 
 const emptyLayouts = (): Record<Seat, Layout> => ({ 0: {}, 1: {}, 2: {}, 3: {} })
 
-const stateWith = (entries: Array<[string, PieceType, Seat]>): GameState => {
+const stateWith = (entries: Array<[string, PieceType, Seat]>, fillEnemyRow5 = false): GameState => {
   const layouts = emptyLayouts()
   for (const [nodeId, type, seat] of entries) layouts[seat][nodeId] = type
+  if (fillEnemyRow5) {
+    for (let col = 0; col < 5; col += 1) {
+      const nodeId = homeNodeId(1, 5, col)
+      if (layouts[0][nodeId] || layouts[1][nodeId]) continue
+      layouts[1][nodeId] = 'platoonCommander'
+    }
+  }
   return createGame(layouts)
 }
 
@@ -83,13 +90,16 @@ describe('进攻目标与工兵行为专项', () => {
     const mineLikeNode = homeNodeId(1, 1, 1)
     const bombLikeNode = homeNodeId(1, 2, 0)
     const hiddenFlagNode = homeNodeId(1, 0, 1)
-    const game = stateWith([
-      [homeNodeId(0, 0, 1), 'flag', 0],
-      [engineerNode, 'engineer', 0],
-      [hiddenFlagNode, 'flag', 1],
-      [mineLikeNode, 'mine', 1],
-      [bombLikeNode, 'bomb', 1],
-    ])
+    const game = stateWith(
+      [
+        [homeNodeId(0, 0, 1), 'flag', 0],
+        [engineerNode, 'engineer', 0],
+        [hiddenFlagNode, 'flag', 1],
+        [mineLikeNode, 'mine', 1],
+        [bombLikeNode, 'bomb', 1],
+      ],
+      true,
+    )
     const belief = buildBelief(game, 0, 'dark')
     const mineMove = { from: engineerNode, to: mineLikeNode }
     const bombMove = { from: engineerNode, to: bombLikeNode }

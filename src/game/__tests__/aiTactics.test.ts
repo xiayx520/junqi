@@ -10,9 +10,16 @@ import type { GameState, Layout, MoveRecord, PieceType, Seat } from '../types'
 
 const emptyLayouts = (): Record<Seat, Layout> => ({ 0: {}, 1: {}, 2: {}, 3: {} })
 
-const stateWith = (entries: Array<[string, PieceType, Seat]>): GameState => {
+const stateWith = (entries: Array<[string, PieceType, Seat]>, fillEnemyRow5 = false): GameState => {
   const layouts = emptyLayouts()
   for (const [nodeId, type, seat] of entries) layouts[seat][nodeId] = type
+  if (fillEnemyRow5) {
+    for (let col = 0; col < 5; col += 1) {
+      const nodeId = homeNodeId(1, 5, col)
+      if (layouts[0][nodeId] || layouts[1][nodeId]) continue
+      layouts[1][nodeId] = 'platoonCommander'
+    }
+  }
   return createGame(layouts)
 }
 
@@ -104,11 +111,14 @@ describe('工兵排雷与炸弹换子战术', () => {
   })
 
   it('暗棋下工兵仍会估算后排暗子的地雷概率', () => {
-    const game = stateWith([
-      [homeNodeId(1, 2, 3), 'engineer', 0],
-      [homeNodeId(1, 2, 4), 'engineer', 0],
-      [homeNodeId(1, 1, 3), 'mine', 1],
-    ])
+    const game = stateWith(
+      [
+        [homeNodeId(1, 2, 3), 'engineer', 0],
+        [homeNodeId(1, 2, 4), 'engineer', 0],
+        [homeNodeId(1, 1, 3), 'mine', 1],
+      ],
+      true,
+    )
     const belief = buildBelief(game, 0, 'dark')
     const move = { from: homeNodeId(1, 2, 3), to: homeNodeId(1, 1, 3) }
     const estimate = estimateTarget(game, move, belief)

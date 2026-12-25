@@ -83,6 +83,58 @@ describe('暗子布局先验与战报推断（第三批）', () => {
     expect(ratio(aiSeat)).toBeGreaterThan(ratio(generalSeat) * 5)
   })
 
+  it('全局边际概率满足单格归一与同座位棋种数量约束，后排地雷不再被高估为必然', () => {
+    const { game } = fullHiddenGame(42)
+    const belief = buildBelief(game, 0, 'dark', [], undefined, { layoutPrior: 'ai' })
+    const seatBelief = belief.seats.get(1)
+    expect(seatBelief).toBeDefined()
+    if (!seatBelief) return
+
+    let totalProbabilitySum = 0
+    for (const nodeId of seatBelief.nodes) {
+      const probs = seatBelief.probabilities.get(nodeId)
+      expect(probs).toBeDefined()
+      if (!probs) continue
+      let sum = 0
+      for (const type of PIECE_ORDER) sum += probs[type] ?? 0
+      expect(sum).toBeCloseTo(1, 4)
+      totalProbabilitySum += sum
+    }
+    expect(totalProbabilitySum).toBeCloseTo(seatBelief.nodes.length, 3)
+
+    // 各棋种边际概率之和＝该棋种剩余期望数量（全局约束）
+    for (const type of PIECE_ORDER) {
+      let columnSum = 0
+      for (const nodeId of seatBelief.nodes) {
+        columnSum += seatBelief.probabilities.get(nodeId)?.[type] ?? 0
+      }
+      expect(columnSum).toBeCloseTo(seatBelief.counts[type] ?? 0, 2)
+    }
+
+    // 地雷只可能在后排，3 枚地雷分摊到 5 个后排格，单格概率应明显低于旧版独立归一化的 ~0.9
+    const row1Nodes = seatBelief.nodes.filter((nodeId) => nodesById[nodeId].r === 1)
+    expect(row1Nodes.length).toBeGreaterThanOrEqual(3)
+    let mineSum = 0
+    for (const nodeId of row1Nodes) {
+      const mineProb = seatBelief.probabilities.get(nodeId)?.mine ?? 0
+      expect(mineProb).toBeGreaterThan(0.2)
+      expect(mineProb).toBeLessThan(0.85)
+      mineSum += mineProb
+    }
+    // 低权重后排大本营仍保留极小概率，但绝大多数地雷概率集中在倒数第二排
+    expect(mineSum).toBeGreaterThan((seatBelief.counts.mine ?? 0) * 0.9)
+    expect(mineSum).toBeLessThanOrEqual((seatBelief.counts.mine ?? 0) + 0.01)
+
+    // 两枚炸弹的边际概率也受总量约束，不会在多格同时接近必然
+    let bombSum = 0
+    for (const nodeId of seatBelief.nodes) {
+      const bombProb = seatBelief.probabilities.get(nodeId)?.bomb ?? 0
+      expect(bombProb).toBeLessThan(0.75)
+      bombSum += bombProb
+    }
+    expect(bombSum).toBeCloseTo(seatBelief.counts.bomb ?? 0, 2)
+  })
+
   it('强布局先验只作用于规则化 AI 阵型的座位，不套用到真人随机座位', () => {
     const layouts = emptyLayouts()
     layouts[0] = createRandomLayout(0, mulberry32(9))

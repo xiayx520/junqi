@@ -23,9 +23,16 @@ import type { GameState, Layout, Move, PieceType, Seat, VisibilityMode } from '.
 
 const emptyLayouts = (): Record<Seat, Layout> => ({ 0: {}, 1: {}, 2: {}, 3: {} })
 
-const stateWith = (entries: Array<[string, PieceType, Seat]>): GameState => {
+const stateWith = (entries: Array<[string, PieceType, Seat]>, fillEnemyRow5 = false): GameState => {
   const layouts = emptyLayouts()
   for (const [nodeId, type, seat] of entries) layouts[seat][nodeId] = type
+  if (fillEnemyRow5) {
+    for (let col = 0; col < 5; col += 1) {
+      const nodeId = homeNodeId(1, 5, col)
+      if (layouts[0][nodeId] || layouts[1][nodeId]) continue
+      layouts[1][nodeId] = 'platoonCommander'
+    }
+  }
   return createGame(layouts)
 }
 
@@ -95,12 +102,15 @@ describe('工兵职责化与高疑似炸弹处理', () => {
   it('工兵按信念锁定暗棋地雷目标，并向分到的目标推进', () => {
     const engineerNode = homeNodeId(0, 3, 0)
     const mineNode = homeNodeId(1, 1, 1)
-    const game = stateWith([
-      [homeNodeId(0, 0, 1), 'flag', 0],
-      [engineerNode, 'engineer', 0],
-      [homeNodeId(1, 0, 1), 'flag', 1],
-      [mineNode, 'mine', 1],
-    ])
+    const game = stateWith(
+      [
+        [homeNodeId(0, 0, 1), 'flag', 0],
+        [engineerNode, 'engineer', 0],
+        [homeNodeId(1, 0, 1), 'flag', 1],
+        [mineNode, 'mine', 1],
+      ],
+      true,
+    )
     const belief = darkAiBelief(game)
     const engineer = game.board[engineerNode]!
     expect(enemyMinesRemaining(game, 0, belief)).toBeGreaterThan(0)
@@ -124,14 +134,17 @@ describe('工兵职责化与高疑似炸弹处理', () => {
     const engineerB = homeNodeId(0, 3, 4)
     const mineA = homeNodeId(1, 1, 1)
     const mineB = homeNodeId(1, 1, 3)
-    const game = stateWith([
-      [homeNodeId(0, 0, 1), 'flag', 0],
-      [engineerA, 'engineer', 0],
-      [engineerB, 'engineer', 0],
-      [homeNodeId(1, 0, 1), 'flag', 1],
-      [mineA, 'mine', 1],
-      [mineB, 'mine', 1],
-    ])
+    const game = stateWith(
+      [
+        [homeNodeId(0, 0, 1), 'flag', 0],
+        [engineerA, 'engineer', 0],
+        [engineerB, 'engineer', 0],
+        [homeNodeId(1, 0, 1), 'flag', 1],
+        [mineA, 'mine', 1],
+        [mineB, 'mine', 1],
+      ],
+      true,
+    )
     const belief = darkAiBelief(game)
     const assignment = assignEngineerTargets(game, 0, belief)
     expect(assignment.size).toBe(2)
@@ -223,12 +236,15 @@ describe('工兵职责化与高疑似炸弹处理', () => {
   it('残局工兵机动只在朝分配目标推进时生效', () => {
     const engineerNode = homeNodeId(0, 3, 0)
     const mineNode = homeNodeId(1, 1, 2)
-    const game = stateWith([
-      [homeNodeId(0, 0, 1), 'flag', 0],
-      [engineerNode, 'engineer', 0],
-      [homeNodeId(1, 0, 1), 'flag', 1],
-      [mineNode, 'mine', 1],
-    ])
+    const game = stateWith(
+      [
+        [homeNodeId(0, 0, 1), 'flag', 0],
+        [engineerNode, 'engineer', 0],
+        [homeNodeId(1, 0, 1), 'flag', 1],
+        [mineNode, 'mine', 1],
+      ],
+      true,
+    )
     const belief = darkAiBelief(game)
     const moves = engineerMoves(game, engineerNode)
     const towardRail = moves.find(
@@ -252,12 +268,15 @@ describe('工兵职责化与高疑似炸弹处理', () => {
     const engineerNode = homeNodeId(0, 3, 0)
     const targetNode = homeNodeId(1, 1, 1)
     const entry = (type: PieceType): GameState =>
-      stateWith([
-        [homeNodeId(0, 0, 1), 'flag', 0],
-        [engineerNode, 'engineer', 0],
-        [homeNodeId(1, 0, 1), 'flag', 1],
-        [targetNode, type, 1],
-      ])
+      stateWith(
+        [
+          [homeNodeId(0, 0, 1), 'flag', 0],
+          [engineerNode, 'engineer', 0],
+          [homeNodeId(1, 0, 1), 'flag', 1],
+          [targetNode, type, 1],
+        ],
+        true,
+      )
     const asMine = entry('mine')
     const asBomb = entry('bomb')
     const beliefMine = darkAiBelief(asMine)
