@@ -2,7 +2,13 @@ import { getAllLegalMoves, getLegalMoves } from './moves.ts'
 import { eliminateSeat, resolveCombat, teamOfSeat } from './engine.ts'
 import { materialEval, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
-import { offenseObjectiveBonus, repetitionPenalty, tacticalBonus } from './aiTactics.ts'
+import {
+  enemyFlagTargets,
+  flagConversionBonus,
+  offenseObjectiveBonus,
+  repetitionPenalty,
+  tacticalBonus,
+} from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { ENDGAME, endgameEval, isEndgame } from './aiEndgame.ts'
@@ -454,6 +460,7 @@ export const rootPriorScores = (
       (endgame ? endgameKnowledgeBonus(game, seat, move, belief, tuning) : 0) +
       tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight +
       offenseObjectiveBonus(game, seat, move, belief, records) * tuning.attackObjectiveWeight +
+      flagConversionBonus(game, seat, move, belief, tuning) +
       styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight +
       repetitionPenalty(game, seat, move, belief, records)
     return prior
@@ -749,10 +756,46 @@ export const chooseMcts = (
   const sum = priors.reduce((acc, value) => acc + value + offset, 0) || 1
   const priorNorm = priors.map((value) => ((value + offset) / sum) * moves.length)
 
-  // 根节点只保留先验靠前的固定候选，所有粒子世界共享同一组根着法与统计
+  // 根节点只保留先验靠前的固定候选，所有粒子世界共享同一组根着法与统计。
+  // 夺旗收束单独兜底：任何抽样世界中可立即夺旗的着法、以及最接近军旗候选的若干收束着法，
+  // 不能被普通先验截断在根候选之外。
+  const conversionBonuses = moves.map((move) =>
+    flagConversionBonus(game, seat, move, belief, tuning),
+  )
+  const flagNodeSet = new Set(enemyFlagTargets(game, seat, belief).flagNodes)
+  const forcedCapture = moves.map(
+    (move) =>
+      flagNodeSet.has(move.to) &&
+      priorBoards.some((board) => simulateBoardForEval(board, move).flagCaptured),
+  )
+  const conversionKeys = new Set(
+    moves
+      .map((move, index) => ({ key: moveKey(move), bonus: conversionBonuses[index] ?? 0 }))
+      .filter((item) => item.bonus > 0)
+      .sort((a, b) => b.bonus - a.bonus || a.key.localeCompare(b.key))
+      .slice(0, 4)
+      .map((item) => item.key),
+  )
   const rankedRoot = moves
-    .map((move, index) => ({ move, prior: priorNorm[index] ?? 0 }))
-    .sort((a, b) => b.prior - a.prior || moveKey(a.move).localeCompare(moveKey(b.move)))
+    .map((move, index) => {
+      const key = moveKey(move)
+      const forced = forcedCapture[index] ?? false
+      const conversion = conversionKeys.has(key)
+      const basePrior = priorNorm[index] ?? 0
+      return {
+        move,
+        forced,
+        conversion,
+        prior: forced ? 5000 + basePrior : conversion ? basePrior + 1.5 : basePrior,
+      }
+    })
+    .sort(
+      (a, b) =>
+        Number(b.forced) - Number(a.forced) ||
+        Number(b.conversion) - Number(a.conversion) ||
+        b.prior - a.prior ||
+        moveKey(a.move).localeCompare(moveKey(b.move)),
+    )
     .slice(0, Math.min(PUCT_ROOT_BRANCH, moves.length))
   const rootPriorsNormalized = normalizePriors(rankedRoot.map((item) => item.prior))
   const rootTeam = teamOfSeat(game, seat)

@@ -1,4 +1,4 @@
-import { chooseAiMove } from './ai.ts'
+import { chooseAiMove, type AiMoveTrace } from './ai.ts'
 import { buildBelief, type LayoutPriorMode } from './aiBelief.ts'
 import { estimateTarget } from './aiTactics.ts'
 import { AI_LAYOUT_SEATS, createAiGameLayouts } from './aiLayout.ts'
@@ -27,6 +27,7 @@ export interface ActivationStats {
   openingBookMoves: number
   endgameBookMoves: number
   endgameSearchMoves: number
+  flagConversionMoves: number
   heuristicMoves: number
   shallowMoves: number
   mctsMoves: number
@@ -37,6 +38,7 @@ export const emptyActivation = (): ActivationStats => ({
   openingBookMoves: 0,
   endgameBookMoves: 0,
   endgameSearchMoves: 0,
+  flagConversionMoves: 0,
   heuristicMoves: 0,
   shallowMoves: 0,
   mctsMoves: 0,
@@ -47,6 +49,7 @@ const addActivation = (target: ActivationStats, source: ActivationStats): void =
   target.openingBookMoves += source.openingBookMoves
   target.endgameBookMoves += source.endgameBookMoves
   target.endgameSearchMoves += source.endgameSearchMoves
+  target.flagConversionMoves += source.flagConversionMoves
   target.heuristicMoves += source.heuristicMoves
   target.shallowMoves += source.shallowMoves
   target.mctsMoves += source.mctsMoves
@@ -163,6 +166,7 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
       else if (difficulty === 'mcts') activation.mctsMoves += 1
     }
 
+    const trace: AiMoveTrace = { flagConversionMoves: 0 }
     const move = chooseAiMove(game, game.turn, visibility, {
       difficulty,
       rng: moveRng,
@@ -175,7 +179,9 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
           ? Number.POSITIVE_INFINITY
           : options.timeBudgetMs ?? (fixedIterations !== undefined ? 3000 : 800),
       tuning,
+      trace,
     })
+    activation.flagConversionMoves += trace.flagConversionMoves
     if (!move) break
     // 工兵行为统计：只在实际走子前读取当前可见局面与信念，不改变 AI 决策
     const movingPiece = game.board[move.from]

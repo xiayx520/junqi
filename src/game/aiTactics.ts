@@ -1,5 +1,7 @@
 import { nodesById, railNodeIds, roadAdjacency } from './board.ts'
 import { distanceToFlag, PIECE_VALUE } from './aiEval.ts'
+import { isEndgame } from './aiEndgame.ts'
+import type { AiTuning } from './aiTuning.ts'
 import { teamOf } from './pieces.ts'
 import type { BeliefModel } from './aiBelief.ts'
 import type { BoardNode, GameState, Move, MoveRecord, PieceType, Seat } from './types.ts'
@@ -91,7 +93,7 @@ const teamOfOwnerOf = (game: GameState, owner: Seat): 0 | 1 =>
   game.teams?.[owner] ?? teamOf(owner)
 
 // 汇总敌方军旗目标：已亮 / 可见军旗取真实位置，未亮军旗只使用信念候选位置
-const enemyFlagTargets = (
+export const enemyFlagTargets = (
   game: GameState,
   seat: Seat,
   belief: BeliefModel,
@@ -437,6 +439,100 @@ export const offenseObjectiveBonus = (
   const pressure =
     1 + Math.min(1, stalled / Math.max(1, PROGRESS_PRESSURE_FULL - PROGRESS_PRESSURE_START))
   return clamp(best * pressure, 0, 6)
+}
+
+/**
+ * 夺旗收束偏好：把“向军旗靠近”细化为可直接执行的夺旗动作。
+ *
+ * - 已知 / 可见军旗：直接夺旗获得最高优先级；
+ * - 暗棋军旗候选位：攻击候选位、占住候选位邻点视为夺旗尝试；
+ * - 清除守旗暗子 / 两格内继续逼近获得次级收束加分；
+ * - 只在残局或连续无吃子僵持时放大，避免开局盲目冲 HQ；
+ * - 只使用公开棋盘、己方棋子与暗子信念，不读取暗子真实棋种。
+ */
+export const flagConversionBonus = (
+  game: GameState,
+  seat: Seat,
+  move: Move,
+  belief: BeliefModel,
+  tuning?: Partial<AiTuning>,
+): number => {
+  const attacker = game.board[move.from]
+  if (!attacker || attacker.owner !== seat) return 0
+  if (attacker.type === 'flag' || attacker.type === 'mine') return 0
+  const { hiddenNodes, flagNodes } = enemyFlagTargets(game, seat, belief)
+  if (flagNodes.length === 0) return 0
+  const team = teamOfOwnerOf(game, seat)
+  const target = game.board[move.to]
+  const targetIsEnemy = Boolean(target && teamOfOwnerOf(game, target.owner) !== team)
+
+  // 可见军旗可以直接判定；暗子棋种不读取，只按信念候选位处理
+  if (target && targetIsEnemy && !hiddenNodes.has(move.to) && target.type === 'flag') {
+    return 80
+  }
+
+  // 未亮军旗的夺旗收束只在残局或连续无吃子僵持后启用，避免开局/中盘盲目冲 HQ
+  const endgame = isEndgame(game, tuning)
+  const conversionMode = endgame || game.noCaptureMoves >= PROGRESS_PRESSURE_FULL
+  const visibleFlagNodes = flagNodes.filter(
+    (nodeId) =>
+      !hiddenNodes.has(nodeId) && game.board[nodeId]?.type === 'flag',
+  )
+  const activeFlagNodes = conversionMode ? flagNodes : visibleFlagNodes
+  if (activeFlagNodes.length === 0) return 0
+
+  let bonus = 0
+  if (target && targetIsEnemy && activeFlagNodes.includes(move.to)) {
+    const ownerCandidates = activeFlagNodes.filter(
+      (nodeId) => game.board[nodeId]?.owner === target.owner,
+    ).length
+    const flagProbability = 1 / Math.max(1, ownerCandidates)
+    const attackerFactor = attacker.type === 'engineer' ? 1.2 : 1
+    bonus += (5 + 6 * flagProbability) * attackerFactor
+  }
+
+  // 只有新进入军旗候选邻位或清理守旗子时才给邻位加分，避免在邻位来回换位骗分
+  let adjacencyBonus = 0
+  for (const flagNode of activeFlagNodes) {
+    if (!roadAdjacency[flagNode]?.includes(move.to)) continue
+    if (nodesById[move.to]?.kind === 'hq') continue
+    const before = distanceToFlag(flagNode, move.from)
+    const newlyAdjacent = !Number.isFinite(before) || before > 1
+    if (!newlyAdjacent && !targetIsEnemy) continue
+    const owner = game.board[flagNode]?.owner
+    const ownerCandidates = owner
+      ? activeFlagNodes.filter((nodeId) => game.board[nodeId]?.owner === owner).length
+      : activeFlagNodes.length
+    const flagProbability = 1 / Math.max(1, ownerCandidates)
+    let value = 3.5 + 4 * flagProbability
+    if (targetIsEnemy && !activeFlagNodes.includes(move.to)) {
+      const estimate = estimateTarget(game, move, belief)
+      if (estimate?.flagGuard) value += 2 + 2 * flagProbability
+    }
+    adjacencyBonus = Math.max(adjacencyBonus, value)
+  }
+  bonus += adjacencyBonus
+
+  // 两格内继续缩短距离作为次级收束，使靠近军旗候选的着法在未来能被验证搜索接上
+  if (bonus === 0) {
+    let advance = 0
+    for (const flagNode of activeFlagNodes) {
+      const before = distanceToFlag(flagNode, move.from)
+      const after = distanceToFlag(flagNode, move.to)
+      if (Number.isFinite(before) && Number.isFinite(after) && after < before && after <= 2) {
+        advance = Math.max(advance, 1.2)
+      }
+    }
+    bonus = advance
+  }
+  if (bonus <= 0) return 0
+
+  if (!conversionMode) return clamp(bonus, 0, 80)
+  const stalled = Math.max(0, game.noCaptureMoves - PROGRESS_PRESSURE_START)
+  const pressure =
+    1 + Math.min(0.5, (stalled / Math.max(1, PROGRESS_PRESSURE_FULL - PROGRESS_PRESSURE_START)) * 0.5)
+  const endgameBoost = endgame ? 1.25 : 1
+  return clamp(bonus * pressure * endgameBoost, 0, 80)
 }
 
 /**

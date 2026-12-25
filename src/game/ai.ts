@@ -4,10 +4,20 @@ import { teamOf } from './pieces.ts'
 import { resolveCombat } from './engine.ts'
 import { buildBelief, collectHistoryRecords, createBeliefSampler, type BeliefModel, type LayoutPriorMode } from './aiBelief.ts'
 import { chooseMcts } from './aiSearch.ts'
-import { chooseEndgameSearch, shouldUseEndgameSearch } from './aiEndgameSearch.ts'
+import {
+  chooseFlagConversionSearch,
+  chooseEndgameSearch,
+  shouldUseEndgameSearch,
+  shouldUseFlagConversionSearch,
+} from './aiEndgameSearch.ts'
 import { materialEval, PIECE_VALUE, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
-import { offenseObjectiveBonus, repetitionPenalty, tacticalBonus } from './aiTactics.ts'
+import {
+  flagConversionBonus,
+  offenseObjectiveBonus,
+  repetitionPenalty,
+  tacticalBonus,
+} from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { analyzeOpponentStyles, styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { endgameEval, isEndgame } from './aiEndgame.ts'
@@ -36,6 +46,10 @@ const SHALLOW_REPLIES = 4
 // 接近 70 步无吃子和棋时，根据领先/落后调整吃子倾向
 const DRAW_WARNING_MOVES = 55
 
+export interface AiMoveTrace {
+  flagConversionMoves: number
+}
+
 export interface AiMoveOptions {
   difficulty?: AiDifficulty
   rng?: () => number
@@ -49,11 +63,14 @@ export interface AiMoveOptions {
   layoutPriorSeats?: readonly Seat[]
   // 离线自对弈调参时覆盖知识库 / 战术权重；默认使用标准权重
   tuning?: Partial<AiTuning>
+  // 调用方传入可变对象时记录结构化搜索是否接管过当前着法
+  trace?: AiMoveTrace
 }
 
 type Rng = () => number
 
 const teamOfSeat = (game: GameState, seat: Seat) => game.teams?.[seat] ?? teamOf(seat)
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
 const opponentsOf = (game: GameState, seat: Seat): Seat[] =>
   ([0, 1, 2, 3] as Seat[]).filter(
@@ -263,6 +280,8 @@ const heuristicScores = (
     score += tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight
     // 全程进攻目标：向敌方军旗候选 / 已亮军旗推进，避免中盘只在家调动
     score += offenseObjectiveBonus(game, seat, move, belief, records) * tuning.attackObjectiveWeight
+    // 夺旗收束：直接夺旗、占军旗邻位、清理守旗子与压缩候选位的独立目标
+    score += flagConversionBonus(game, seat, move, belief, tuning)
     // 对手风格倾向：爱进攻则回防，偏稳则前出探路
     score += styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
     // 近似着法之间保留少量随机性，避免每局完全相同的走法
@@ -452,13 +471,36 @@ export const chooseAiMove = (
     const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget, sampler, tuning, records)
     if (endgameMove) return endgameMove
   }
+  let remainingBudget = options.timeBudgetMs ?? 800
+  // 残局夺旗验证：只接管明确的立即/两步强制夺旗，未验证成功仍交回原难度搜索
+  if (shouldUseFlagConversionSearch(game, seat, belief, tuning)) {
+    const startedAt = now()
+    const budgetBase = Number.isFinite(remainingBudget) ? Math.min(remainingBudget, 1600) : 1600
+    const conversionBudget = Math.min(120, Math.max(40, Math.floor(budgetBase * 0.08)))
+    const flagMove = chooseFlagConversionSearch(
+      game,
+      seat,
+      belief,
+      rng,
+      conversionBudget,
+      sampler,
+      tuning,
+    )
+    if (flagMove) {
+      if (options.trace) options.trace.flagConversionMoves += 1
+      return flagMove
+    }
+    if (Number.isFinite(remainingBudget)) {
+      remainingBudget = Math.max(120, remainingBudget - (now() - startedAt))
+    }
+  }
   if (difficulty === 'mcts') {
     return chooseMcts(
       game,
       seat,
       belief,
       rng,
-      options.timeBudgetMs ?? 800,
+      remainingBudget,
       tuning.mctsMaxIterations,
       sampler,
       style,
