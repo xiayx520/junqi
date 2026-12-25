@@ -1,6 +1,10 @@
 import { chooseAiMove, type AiMoveTrace } from './ai.ts'
 import { buildBelief, type LayoutPriorMode } from './aiBelief.ts'
-import { estimateTarget } from './aiTactics.ts'
+import {
+  engineerTargetApproachBonus,
+  estimateTarget,
+  offenseObjectiveBonus,
+} from './aiTactics.ts'
 import { AI_LAYOUT_SEATS, createAiGameLayouts } from './aiLayout.ts'
 import { OPENING_PLIES } from './aiBook.ts'
 import { isEndgame } from './aiEndgame.ts'
@@ -84,6 +88,9 @@ export interface TeamPlayMetrics {
   engineerAttacksOnBomb: number
   engineerAttacksSuspectedBomb: number
   engineerAttacksSuspectedBombWrong: number
+  engineerEmptyMoves: number
+  engineerGoalMoves: number
+  engineerIdleMoves: number
 }
 
 const emptyTeamPlayMetrics = (): TeamPlayMetrics => ({
@@ -97,6 +104,9 @@ const emptyTeamPlayMetrics = (): TeamPlayMetrics => ({
   engineerAttacksOnBomb: 0,
   engineerAttacksSuspectedBomb: 0,
   engineerAttacksSuspectedBombWrong: 0,
+  engineerEmptyMoves: 0,
+  engineerGoalMoves: 0,
+  engineerIdleMoves: 0,
 })
 
 export interface SelfPlayGameResult {
@@ -189,15 +199,15 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
       const movingTeam = game.teams?.[movingPiece.owner] ?? teamOf(movingPiece.owner)
       const stats = teamMetrics[movingTeam]
       stats.engineerMoves += 1
+      const belief = buildBelief(game, movingPiece.owner, visibility, [], records, {
+        layoutPrior: options.layoutPrior ?? 'ai',
+        layoutPriorSeats: options.layoutPriorSeats ?? AI_LAYOUT_SEATS,
+      })
       const targetPiece = game.board[move.to]
       if (targetPiece) {
         stats.engineerAttacks += 1
         if (targetPiece.type === 'mine') stats.engineerAttacksOnMine += 1
         if (targetPiece.type === 'bomb') stats.engineerAttacksOnBomb += 1
-        const belief = buildBelief(game, movingPiece.owner, visibility, [], records, {
-          layoutPrior: options.layoutPrior ?? 'ai',
-          layoutPriorSeats: options.layoutPriorSeats ?? AI_LAYOUT_SEATS,
-        })
         const estimate = estimateTarget(game, move, belief)
         if (estimate && estimate.mineProbability >= 0.3) {
           stats.engineerAttacksSuspectedMine += 1
@@ -206,6 +216,17 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
         if (estimate && estimate.bombProbability >= 0.3) {
           stats.engineerAttacksSuspectedBomb += 1
           if (targetPiece.type !== 'bomb') stats.engineerAttacksSuspectedBombWrong += 1
+        }
+      } else {
+        stats.engineerEmptyMoves += 1
+        const advancingTarget =
+          engineerTargetApproachBonus(game, movingPiece.owner, move, belief) > 0
+        const advancingFlag =
+          offenseObjectiveBonus(game, movingPiece.owner, move, belief, records) > 0
+        if (advancingTarget || advancingFlag) {
+          stats.engineerGoalMoves += 1
+        } else {
+          stats.engineerIdleMoves += 1
         }
       }
     }
@@ -279,6 +300,13 @@ export interface SelfPlayAttackMetrics {
   engineerAttacksOnBomb: number
   engineerAttacksSuspectedBomb: number
   engineerAttacksSuspectedBombWrong: number
+  engineerEmptyMoves: number
+  engineerGoalMoves: number
+  engineerIdleMoves: number
+  // 工兵全部走子中，没有朝分配目标推进的无吃子空走占比
+  engineerIdleRate: number
+  // 工兵全部走子中，朝分配目标推进的占比
+  engineerGoalRate: number
   // 工兵全部攻击中排雷占比
   engineerMineRate: number
   // 高疑似地雷攻击中实际命中地雷的比例
@@ -534,6 +562,9 @@ const simulateSeries = (
     teamMetrics.engineerAttacksOnBomb += gameMetrics.engineerAttacksOnBomb
     teamMetrics.engineerAttacksSuspectedBomb += gameMetrics.engineerAttacksSuspectedBomb
     teamMetrics.engineerAttacksSuspectedBombWrong += gameMetrics.engineerAttacksSuspectedBombWrong
+    teamMetrics.engineerEmptyMoves += gameMetrics.engineerEmptyMoves
+    teamMetrics.engineerGoalMoves += gameMetrics.engineerGoalMoves
+    teamMetrics.engineerIdleMoves += gameMetrics.engineerIdleMoves
     addActivation(activation, result.activation)
 
     let outcome = 0.5
@@ -634,6 +665,17 @@ const buildCandidateResult = (
       engineerAttacksOnBomb: series.teamMetrics.engineerAttacksOnBomb,
       engineerAttacksSuspectedBomb: series.teamMetrics.engineerAttacksSuspectedBomb,
       engineerAttacksSuspectedBombWrong: series.teamMetrics.engineerAttacksSuspectedBombWrong,
+      engineerEmptyMoves: series.teamMetrics.engineerEmptyMoves,
+      engineerGoalMoves: series.teamMetrics.engineerGoalMoves,
+      engineerIdleMoves: series.teamMetrics.engineerIdleMoves,
+      engineerIdleRate:
+        series.teamMetrics.engineerMoves > 0
+          ? series.teamMetrics.engineerIdleMoves / series.teamMetrics.engineerMoves
+          : 0,
+      engineerGoalRate:
+        series.teamMetrics.engineerMoves > 0
+          ? series.teamMetrics.engineerGoalMoves / series.teamMetrics.engineerMoves
+          : 0,
       engineerMineRate:
         series.teamMetrics.engineerAttacks > 0
           ? series.teamMetrics.engineerAttacksOnMine / series.teamMetrics.engineerAttacks

@@ -106,7 +106,6 @@ describe('进攻目标与工兵行为专项', () => {
       ),
     ).toBe(true)
     expect(tacticalBonus(game, 0, mineMove, belief)).toBeGreaterThan(0)
-    expect(tacticalBonus(game, 0, bombMove, belief)).toBeGreaterThan(0)
     expect(tacticalBonus(game, 0, mineMove, belief)).toBeGreaterThan(
       tacticalBonus(game, 0, bombMove, belief),
     )

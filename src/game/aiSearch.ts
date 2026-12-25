@@ -3,6 +3,7 @@ import { eliminateSeat, resolveCombat, teamOfSeat } from './engine.ts'
 import { materialEval, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
 import {
+  engineerTargetApproachBonus,
   enemyFlagTargets,
   flagConversionBonus,
   offenseObjectiveBonus,
@@ -776,27 +777,79 @@ export const chooseMcts = (
       .slice(0, 4)
       .map((item) => item.key),
   )
-  const rankedRoot = moves
-    .map((move, index) => {
+  // MCTS 根节点对工兵着法做职责收敛：每个工兵只保留当前评分最高的一手
+// （排雷 / 高疑似炸弹目标推进 / 已可夺旗），避免搜索树让工兵脱离职责四处试探。
+  const engineerMoveScores = moves.map((move) => {
+    const attacker = game.board[move.from]
+    if (!attacker || attacker.type !== 'engineer') return null
+    const flagBonus = flagConversionBonus(game, seat, move, belief, tuning)
+    if (game.board[move.to]) {
+      return tacticalBonus(game, seat, move, belief) + flagBonus
+    }
+    return (
+      engineerTargetApproachBonus(game, seat, move, belief) +
+      offenseObjectiveBonus(game, seat, move, belief) +
+      flagBonus
+    )
+  })
+  const bestEngineerMove = new Map<string, { key: string; score: number }>()
+  moves.forEach((move, index) => {
+    const score = engineerMoveScores[index]
+    if (score === null) return
+    const attacker = game.board[move.from]
+    if (!attacker) return
+    const key = moveKey(move)
+    const current = bestEngineerMove.get(attacker.id)
+    if (!current || score > current.score || (score === current.score && key < current.key)) {
+      bestEngineerMove.set(attacker.id, { key, score })
+    }
+  })
+  const restrictedEngineers = new Set<string>()
+  const engineerBestKeys = new Set<string>()
+  bestEngineerMove.forEach((best, pieceId) => {
+    if (best.score <= 0) return
+    restrictedEngineers.add(pieceId)
+    engineerBestKeys.add(best.key)
+  })
+  const engineerKeys = new Set(
+    moves
+      .map((move, index) => ({ key: moveKey(move), bonus: engineerMoveScores[index] ?? 0 }))
+      .filter((item) => item.bonus > 0)
+      .sort((a, b) => b.bonus - a.bonus || a.key.localeCompare(b.key))
+      .slice(0, 3)
+      .map((item) => item.key),
+  )
+  const allEntries = moves.map((move, index) => ({ move, index })).filter(({ move }) => {
+    const attacker = game.board[move.from]
+    if (!attacker || attacker.type !== 'engineer') return true
+    if (!restrictedEngineers.has(attacker.id)) return true
+    return engineerBestKeys.has(moveKey(move))
+  })
+  const candidateEntries = allEntries.length > 0 ? allEntries : moves.map((move, index) => ({ move, index }))
+  const rankedRoot = candidateEntries
+    .map(({ move, index }) => {
       const key = moveKey(move)
       const forced = forcedCapture[index] ?? false
       const conversion = conversionKeys.has(key)
+      const engineerObjective = engineerKeys.has(key)
       const basePrior = priorNorm[index] ?? 0
       return {
         move,
         forced,
         conversion,
-        prior: forced ? 5000 + basePrior : conversion ? basePrior + 1.5 : basePrior,
+        engineerObjective,
+        prior: forced ? 5000 + basePrior : conversion || engineerObjective ? basePrior + 1.5 : basePrior,
       }
     })
     .sort(
       (a, b) =>
         Number(b.forced) - Number(a.forced) ||
         Number(b.conversion) - Number(a.conversion) ||
+        Number(b.engineerObjective) - Number(a.engineerObjective) ||
         b.prior - a.prior ||
         moveKey(a.move).localeCompare(moveKey(b.move)),
     )
-    .slice(0, Math.min(PUCT_ROOT_BRANCH, moves.length))
+    .slice(0, Math.min(PUCT_ROOT_BRANCH, candidateEntries.length))
   const rootPriorsNormalized = normalizePriors(rankedRoot.map((item) => item.prior))
   const rootTeam = teamOfSeat(game, seat)
   const root = createPuctNode(0, null, 1)

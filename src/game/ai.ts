@@ -266,8 +266,10 @@ const heuristicScores = (
     if (nodesById[move.to]?.kind === 'camp') score += 3
     if (nodesById[move.to]?.kind === 'center') score += 0.6
     if (railNodeIds.has(move.to)) {
-      score +=
-        movingPiece?.type === 'engineer' ? 1.5 : movingPiece?.type === 'commander' ? 0.8 : 0.4
+      // 工兵上铁路不再无条件加分：只在朝分配的排雷 / 高疑似炸弹目标推进时
+      // 由 engineerTargetApproachBonus 给分，避免无目的铁路空走。
+      if (movingPiece?.type === 'commander') score += 0.8
+      else if (movingPiece?.type !== 'engineer') score += 0.4
     }
     score += coordinationAdjust(move, samples[0] ?? game.board, coordination)
     // 规则型开局库只对非吃子着法提供小幅偏好，不覆盖战术评估

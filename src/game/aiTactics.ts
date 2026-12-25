@@ -1,5 +1,5 @@
 import { nodesById, railNodeIds, roadAdjacency } from './board.ts'
-import { distanceToFlag, PIECE_VALUE } from './aiEval.ts'
+import { boardDistance, distanceToFlag, PIECE_VALUE } from './aiEval.ts'
 import { isEndgame } from './aiEndgame.ts'
 import type { AiTuning } from './aiTuning.ts'
 import { teamOf } from './pieces.ts'
@@ -25,29 +25,54 @@ export const HIGH_BIG_SUSPICION = 0.5
 // 只剩最后一颗炸弹时，只接近置信度更高的暗子大子目标
 const LAST_BOMB_BIG_SUSPICION = 0.65
 const BOMB_APPROACH_BONUS = 5.5
+// 没有行营躲避风险时，暗子必须达到较高置信度才值得用工兵主动引爆，
+// 避免把“典型炸弹位”的普通大子误当炸弹而损失工兵。
+const BOMB_CONFIDENCE_ATTACK = 0.6
 
 // 高疑似炸弹：除绝对概率外，也识别敌方后场未移动过的典型炸弹位
 // （当前暗子信念对后排静止暗子的炸弹概率约 0.1～0.12，但位置先验明确指向炸弹）
-export const isHighBombSuspicion = (
-  move: Move,
+const isHighBombSuspicionNode = (
+  nodeId: string,
   belief: BeliefModel,
   targetOwner: Seat,
   bombProbability: number,
 ): boolean => {
   if (bombProbability >= HIGH_BOMB_PROBABILITY) return true
   if (bombProbability < 0.1) return false
-  const node = nodesById[move.to]
+  const node = nodesById[nodeId]
   if (!node || node.seat !== targetOwner) return false
   if (node.r < 2 || node.r > 4) return false
-  const bombWeight = belief.seats.get(targetOwner)?.weights.get(move.to)?.bomb
+  const bombWeight = belief.seats.get(targetOwner)?.weights.get(nodeId)?.bomb
   return bombWeight === undefined || bombWeight >= 0.9
 }
+
+export const isHighBombSuspicion = (
+  move: Move,
+  belief: BeliefModel,
+  targetOwner: Seat,
+  bombProbability: number,
+): boolean =>
+  isHighBombSuspicionNode(move.to, belief, targetOwner, bombProbability)
 
 // 目标邻接空行营时，炸弹下一步可以躲入行营，需要尽快引爆
 const canHideInCampNextTurn = (game: GameState, targetNodeId: string): boolean =>
   (roadAdjacency[targetNodeId] ?? []).some(
     (nodeId) => nodesById[nodeId]?.kind === 'camp' && !game.board[nodeId],
   )
+
+// 工兵是否值得对暗子目标直接实施炸弹引爆：
+// 高置信度炸弹，或邻接空行营、可能下一手躲入行营的高疑似炸弹。
+export const shouldAttackHighBomb = (
+  game: GameState,
+  move: Move,
+  belief: BeliefModel,
+  targetOwner: Seat,
+  bombProbability: number,
+): boolean => {
+  if (!isHighBombSuspicion(move, belief, targetOwner, bombProbability)) return false
+  if (bombProbability >= BOMB_CONFIDENCE_ATTACK) return true
+  return canHideInCampNextTurn(game, move.to)
+}
 
 const positionPrior = (
   type: PieceType,
@@ -185,8 +210,214 @@ export const estimateTarget = (
   belief: BeliefModel,
 ): TargetEstimate | null => estimateTargetNode(game, move.to, belief)
 
+interface MineConfidence {
+  count: number
+  slots: number
+  concentration: number
+}
+
+// 计算某个敌方座位仍有地雷的合法暗格数与期望剩余地雷数，
+// 用于优先选择地雷候选格更少、置信度更高的敌方目标。
+const mineConfidenceForOwner = (
+  belief: BeliefModel,
+  owner: Seat,
+): MineConfidence => {
+  const seatBelief = belief.seats.get(owner)
+  if (!seatBelief) return { count: 0, slots: 0, concentration: 0 }
+  let slots = 0
+  for (const nodeId of belief.hidden.get(owner) ?? []) {
+    const node = nodesById[nodeId]
+    if (!node || node.kind === 'hq' || node.r > 1) continue
+    if (!(seatBelief.allowed.get(nodeId) ?? []).includes('mine')) continue
+    slots += 1
+  }
+  const count = seatBelief.counts.mine ?? 0
+  return {
+    count,
+    slots,
+    concentration: slots > 0 ? Math.min(1, count / slots) : 0,
+  }
+}
+
+export interface EngineerTarget {
+  nodeId: string
+  owner: Seat
+  kind: 'mine' | 'bomb'
+  priority: number
+}
+
+// 统计敌方仍可能存在的地雷：可见地雷 + 信念中暗子地雷期望
+export const enemyMinesRemaining = (
+  game: GameState,
+  seat: Seat,
+  belief: BeliefModel,
+): number => {
+  const team = teamOfOwnerOf(game, seat)
+  const hiddenNodes = new Set<string>()
+  belief.hidden.forEach((nodeIds) => nodeIds.forEach((nodeId) => hiddenNodes.add(nodeId)))
+  let count = 0
+  for (const [nodeId, piece] of Object.entries(game.board)) {
+    if (!piece || teamOfOwnerOf(game, piece.owner) === team) continue
+    if (!hiddenNodes.has(nodeId) && piece.type === 'mine') count += 1
+  }
+  belief.seats.forEach((seatBelief, owner) => {
+    if (teamOfOwnerOf(game, owner) === team) return
+    count += seatBelief.counts.mine ?? 0
+  })
+  return count
+}
+
+// 工兵目标优先级只来自公开棋盘与暗子信念，不读取暗子真实棋种
+const collectEngineerTargets = (
+  game: GameState,
+  seat: Seat,
+  belief: BeliefModel,
+): EngineerTarget[] => {
+  const team = teamOfOwnerOf(game, seat)
+  const targets: EngineerTarget[] = []
+  for (const [nodeId, piece] of Object.entries(game.board)) {
+    if (!piece || teamOfOwnerOf(game, piece.owner) === team) continue
+    const node = nodesById[nodeId]
+    if (!node || node.kind === 'hq') continue
+    const estimate = estimateTargetNode(game, nodeId, belief)
+    if (!estimate) continue
+    const campRisk = canHideInCampNextTurn(game, nodeId)
+    if (estimate.known) {
+      if (piece.type === 'mine') {
+        targets.push({
+          nodeId,
+          owner: piece.owner,
+          kind: 'mine',
+          priority: 100 + (estimate.flagGuard ? 20 : 0) + (node.r <= 1 ? 5 : 0),
+        })
+      } else if (piece.type === 'bomb') {
+        targets.push({
+          nodeId,
+          owner: piece.owner,
+          kind: 'bomb',
+          priority: 55 + (campRisk ? 15 : 0),
+        })
+      }
+      continue
+    }
+    const row = node.r
+    const mineProb = estimate.mineProbability
+    const bombProb = estimate.bombProbability
+    const mineConfidence = mineConfidenceForOwner(belief, piece.owner)
+    const mineScore =
+      mineProb >= 0.3
+        ? mineProb * 55 +
+          mineConfidence.concentration * 55 +
+          (mineProb >= 0.75 ? 5 : 0) +
+          (mineConfidence.slots <= 3 ? 4 : 0) +
+          (estimate.flagGuard ? 6 : 0) +
+          (row <= 1 ? 4 : 0)
+        : 0
+    const highBomb =
+      isHighBombSuspicionNode(nodeId, belief, piece.owner, bombProb) &&
+      (bombProb >= BOMB_CONFIDENCE_ATTACK || campRisk)
+    const bombScore = highBomb
+      ? 32 +
+        bombProb * 30 +
+        (campRisk ? 18 : 0) +
+        (bombProb >= HIGH_BOMB_PROBABILITY ? 8 : 0)
+      : 0
+    if (mineScore <= 0 && bombScore <= 0) continue
+    targets.push({
+      nodeId,
+      owner: piece.owner,
+      kind: mineScore >= bombScore ? 'mine' : 'bomb',
+      priority: Math.max(mineScore, bombScore),
+    })
+  }
+  return targets
+}
+
+/**
+ * 多工兵目标分配：按“目标优先级 - 距离惩罚”全局贪心匹配，
+ * 让同一方的多名工兵尽量分头处理不同地雷 / 高疑似炸弹，而不是扎堆追同一个目标。
+ */
+export const assignEngineerTargets = (
+  game: GameState,
+  seat: Seat,
+  belief: BeliefModel,
+): Map<string, EngineerTarget> => {
+  const assignment = new Map<string, EngineerTarget>()
+  const engineers: Array<{ id: string; nodeId: string }> = []
+  for (const [nodeId, piece] of Object.entries(game.board)) {
+    if (piece && piece.owner === seat && piece.type === 'engineer') {
+      engineers.push({ id: piece.id, nodeId })
+    }
+  }
+  if (engineers.length === 0) return assignment
+  const targets = collectEngineerTargets(game, seat, belief)
+  if (targets.length === 0) return assignment
+
+  const pairs: Array<{
+    engineer: { id: string; nodeId: string }
+    target: EngineerTarget
+    score: number
+  }> = []
+  for (const engineer of engineers) {
+    for (const target of targets) {
+      const distance = boardDistance(engineer.nodeId, target.nodeId)
+      if (!Number.isFinite(distance)) continue
+      pairs.push({
+        engineer,
+        target,
+        score: target.priority - distance * 1.25,
+      })
+    }
+  }
+  pairs.sort(
+    (a, b) =>
+      b.score - a.score ||
+      a.engineer.id.localeCompare(b.engineer.id) ||
+      a.target.nodeId.localeCompare(b.target.nodeId),
+  )
+  const usedEngineers = new Set<string>()
+  const usedTargets = new Set<string>()
+  for (const pair of pairs) {
+    if (usedEngineers.has(pair.engineer.id) || usedTargets.has(pair.target.nodeId)) continue
+    usedEngineers.add(pair.engineer.id)
+    usedTargets.add(pair.target.nodeId)
+    assignment.set(pair.engineer.id, pair.target)
+  }
+  return assignment
+}
+
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, value))
+
+/**
+ * 工兵向自己分到的排雷 / 高疑似炸弹目标靠近的无吃子推进奖励。
+ * 只使用公开位置、己方工兵与信念目标，不读取暗子真实棋种。
+ */
+export const engineerTargetApproachBonus = (
+  game: GameState,
+  seat: Seat,
+  move: Move,
+  belief: BeliefModel,
+): number => {
+  const attacker = game.board[move.from]
+  if (!attacker || attacker.owner !== seat || attacker.type !== 'engineer') return 0
+  if (game.board[move.to]) return 0
+  const target = assignEngineerTargets(game, seat, belief).get(attacker.id)
+  if (!target) return 0
+  const before = boardDistance(move.from, target.nodeId)
+  const after = boardDistance(move.to, target.nodeId)
+  if (!Number.isFinite(before) || !Number.isFinite(after) || after >= before) return 0
+  const step = Math.min(2, before - after)
+  const value = Math.min(3.4, 1 + target.priority * 0.022) * step
+  return after === 1 ? value + 1.2 : value
+}
+
+export const engineerMoveAdvancesTarget = (
+  game: GameState,
+  seat: Seat,
+  move: Move,
+  belief: BeliefModel,
+): boolean => engineerTargetApproachBonus(game, seat, move, belief) > 0
 
 /**
  * 工兵排雷、避雷与炸弹交换的战术偏好：
@@ -212,20 +443,18 @@ export const tacticalBonus = (
   belief.hidden.forEach((nodeIds) => nodeIds.forEach((nodeId) => hiddenNodes.add(nodeId)))
   let ownEngineers = 0
   let ownBombs = 0
-  let enemyMines = 0
   Object.entries(game.board).forEach(([nodeId, piece]) => {
     if (!piece) return
     const own = teamOfOwner(piece.owner) === team
-    if (own && piece.type === 'engineer') ownEngineers += 1
-    if (own && piece.type === 'bomb') ownBombs += 1
-    if (!own && !hiddenNodes.has(nodeId) && piece.type === 'mine') enemyMines += 1
+    if (!own || hiddenNodes.has(nodeId)) return
+    if (piece.type === 'engineer') ownEngineers += 1
+    if (piece.type === 'bomb') ownBombs += 1
   })
-  belief.seats.forEach((seatBelief, owner) => {
-    if (teamOfOwner(owner) !== team) enemyMines += seatBelief.counts.mine ?? 0
-  })
+  const enemyMines = enemyMinesRemaining(game, seat, belief)
   if (!target) {
     if (attacker.type === 'engineer') {
       const node = nodesById[move.to]
+      const approach = engineerTargetApproachBonus(game, seat, move, belief)
       const { flagNodes } = enemyFlagTargets(game, seat, belief)
       const nearGoal = flagNodes.some(
         (flagNode) =>
@@ -236,8 +465,8 @@ export const tacticalBonus = (
         node !== undefined &&
         (node.kind === 'center' ||
           (node.seat !== null && teamOfOwner(node.seat) !== team))
-      if (enemySide && !railNodeIds.has(move.to) && !nearGoal) return -3
-      return 0
+      if (enemySide && !railNodeIds.has(move.to) && !nearGoal && approach <= 0) return -3
+      return approach
     }
     // 炸弹提前移动到高疑似大棋附近，为下一回合换子做准备。
     // 四暗下敌方强子通常不可见，这里只依据信念模型推断，不读取真实棋种。
@@ -282,30 +511,42 @@ export const tacticalBonus = (
     }
     const mineProbability = estimate.mineProbability
     const bombProbability = estimate.bombProbability
-    let bonus = mineProbability * 46
     const row = nodesById[move.to]?.r
-    if (row !== undefined && row <= 1) bonus += mineProbability * 4
-    if (estimate.flagGuard) bonus += mineProbability * 18 + (mineProbability > 0.2 ? 3 : 0)
-    const lastEngineerNeeded = ownEngineers <= 1 && enemyMines > 0
-    // 工兵换炸弹本身赚子：按交换价值计入，而不是把疑似炸弹当纯风险重罚
-    bonus +=
-      bombProbability *
-      (PIECE_VALUE.bomb - PIECE_VALUE.engineer) *
-      (lastEngineerNeeded ? 0.6 : 1)
-    // 高疑似炸弹：主动引爆，避免其躲进行营后无法攻击
-    const highBombSuspicion = isHighBombSuspicion(move, belief, target.owner, bombProbability)
-    if (highBombSuspicion) {
-      bonus += 10 + bombProbability * 25
-      if (campHideRisk) bonus += 8
-    } else {
-      bonus -= bombProbability * 18
+    const mineEligible = mineProbability >= 0.3 && (row === undefined || row <= 1)
+    const highBombSuspicion = shouldAttackHighBomb(
+      game,
+      move,
+      belief,
+      target.owner,
+      bombProbability,
+    )
+    const mineConfidence = mineConfidenceForOwner(belief, target.owner)
+    let bonus = 0
+    if (mineEligible) {
+      bonus +=
+        mineProbability * 46 +
+        mineConfidence.concentration * 24 +
+        (mineConfidence.slots <= 3 ? 6 : 0)
+      if (mineProbability >= 0.75) bonus += 6
+      if (row !== undefined && row <= 1) bonus += 4
+      if (estimate.flagGuard) bonus += 4 + mineProbability * 4
     }
-    bonus -= estimate.bigProbability * 22
+    // 高疑似炸弹：主动引爆，避免其躲进行营后无法攻击
+    if (highBombSuspicion) {
+      bonus += 14 + bombProbability * 24
+      if (campHideRisk) bonus += 12
+      if (bombProbability >= HIGH_BOMB_PROBABILITY) bonus += 4
+    } else {
+      bonus -= bombProbability * 22
+    }
+    bonus -= estimate.bigProbability * 24
     const otherProbability = Math.max(0, 1 - mineProbability - bombProbability)
-    bonus -= otherProbability * 6
-    if (mineProbability < 0.12) bonus -= 4
+    bonus -= otherProbability * 7
+    // 既不像地雷也不像高疑似炸弹时，工兵不主动用排雷职责换普通子
+    if (!mineEligible && !highBombSuspicion) bonus -= 14
     // 只剩一名工兵且敌方还有地雷时，不轻易拿最后工兵赌低概率目标；
     // 但高疑似炸弹仍可主动引爆，避免炸弹进营或威胁大子
+    const lastEngineerNeeded = ownEngineers <= 1 && enemyMines > 0
     if (
       lastEngineerNeeded &&
       mineProbability < 0.35 &&
@@ -313,6 +554,7 @@ export const tacticalBonus = (
     ) {
       bonus -= 12
     }
+    if (lastEngineerNeeded && highBombSuspicion && !mineEligible) bonus -= 6
     return clamp(bonus, -38, 52)
   }
 
@@ -409,6 +651,8 @@ export const offenseObjectiveBonus = (
   const attacker = game.board[move.from]
   if (!attacker || attacker.owner !== seat) return 0
   if (attacker.type === 'flag' || attacker.type === 'mine') return 0
+  // 地雷未清时，工兵不靠纯距离向军旗推进，优先执行排雷 / 高疑似炸弹目标
+  if (attacker.type === 'engineer' && enemyMinesRemaining(game, seat, belief) > 0) return 0
   const { flagNodes } = enemyFlagTargets(game, seat, belief)
   if (flagNodes.length === 0) return 0
   const weight = attacker.type === 'engineer' ? 1.05 : 0.95
@@ -469,6 +713,10 @@ export const flagConversionBonus = (
   // 可见军旗可以直接判定；暗子棋种不读取，只按信念候选位处理
   if (target && targetIsEnemy && !hiddenNodes.has(move.to) && target.type === 'flag') {
     return 80
+  }
+  // 敌方地雷未清时，工兵不参与纯距离向候选军旗推进 / 排查，先完成排雷职责
+  if (attacker.type === 'engineer' && enemyMinesRemaining(game, seat, belief) > 0) {
+    return 0
   }
 
   // 未亮军旗的夺旗收束只在残局或连续无吃子僵持后启用，避免开局/中盘盲目冲 HQ
@@ -593,8 +841,13 @@ export const repetitionPenalty = (
     if (record.capturedType !== null || record.outcome !== 'move') break
     consecutiveQuiet += 1
   }
-  if (consecutiveQuiet >= 1 && !advancesTowardEnemyFlag(game, seat, move, belief)) {
-    penalty += Math.min(3, consecutiveQuiet) * (isEngineer ? 5 : 3)
+  if (consecutiveQuiet >= 1) {
+    const advancingFlag = advancesTowardEnemyFlag(game, seat, move, belief)
+    const advancingEngineerTarget =
+      isEngineer && engineerTargetApproachBonus(game, seat, move, belief) > 0
+    if (!advancingFlag && !advancingEngineerTarget) {
+      penalty += Math.min(3, consecutiveQuiet) * (isEngineer ? 5 : 3)
+    }
   }
 
   return penalty === 0 ? 0 : -penalty

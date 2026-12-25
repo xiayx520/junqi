@@ -1,7 +1,12 @@
 import { nodesById, railNodeIds, roadAdjacency } from './board.ts'
 import { isEndgame } from './aiEndgame.ts'
 import { distanceToFlag } from './aiEval.ts'
-import { estimateTarget, isHighBombSuspicion, type TargetEstimate } from './aiTactics.ts'
+import {
+  engineerTargetApproachBonus,
+  estimateTarget,
+  shouldAttackHighBomb,
+  type TargetEstimate,
+} from './aiTactics.ts'
 import type { BeliefModel } from './aiBelief.ts'
 import { teamOf } from './pieces.ts'
 import { resolveTuning, type AiTuning, type KnowledgeCategory, type KnowledgeRuleMeta } from './aiTuning.ts'
@@ -65,7 +70,7 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
       const targetOwner = game.board[move.to]?.owner
       const highBomb =
         targetOwner !== undefined &&
-        isHighBombSuspicion(move, belief, targetOwner, estimate.bombProbability)
+        shouldAttackHighBomb(game, move, belief, targetOwner, estimate.bombProbability)
       let value = estimate.mineProbability * 12
       if (highBomb) {
         value += estimate.bombProbability * 7
@@ -82,7 +87,7 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
     category: 'defense',
     phase: 'endgame',
     weight: 1,
-    bonus: ({ attacker, ownEngineers, enemyMinesRemaining, targetIsEnemy, to, move }) => {
+    bonus: ({ game, seat, attacker, belief, ownEngineers, enemyMinesRemaining, targetIsEnemy, to, move }) => {
       if (
         attacker.type !== 'engineer' ||
         ownEngineers > 1 ||
@@ -92,6 +97,8 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
       ) {
         return 0
       }
+      // 朝所分配的排雷 / 高疑似炸弹目标推进时，允许离开铁路或行营
+      if (engineerTargetApproachBonus(game, seat, move, belief) > 0) return 0
       if (to.kind === 'camp' || railNodeIds.has(move.to)) return 0
       return -1.2
     },
@@ -102,8 +109,10 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
     category: 'mobility',
     phase: 'endgame',
     weight: 1,
-    bonus: ({ attacker, to, move }) => {
+    bonus: ({ game, seat, attacker, belief, to, move }) => {
       if (attacker.type !== 'engineer') return 0
+      // 工兵机动只在朝分配的排雷 / 高疑似炸弹目标推进时生效，避免无目的绕行
+      if (engineerTargetApproachBonus(game, seat, move, belief) <= 0) return 0
       let value = 0
       if (railNodeIds.has(move.to)) value += 0.15
       if (to?.kind === 'camp') value += 0.15
@@ -116,8 +125,9 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
     category: 'attack',
     phase: 'endgame',
     weight: 1,
-    bonus: ({ enemyFlagNodes, attacker, from, to, move }) => {
+    bonus: ({ enemyFlagNodes, enemyMinesRemaining, attacker, from, to, move }) => {
       if (enemyFlagNodes.length === 0 || !from || !to) return 0
+      if (attacker.type === 'engineer' && enemyMinesRemaining > 0) return 0
       const before = minDistance(enemyFlagNodes, move.from)
       const after = minDistance(enemyFlagNodes, move.to)
       if (!Number.isFinite(before) || !Number.isFinite(after)) return 0
@@ -158,7 +168,13 @@ export const ENDGAME_KNOWLEDGE_RULES: EndgameKnowledgeRule[] = [
     category: 'mobility',
     phase: 'endgame',
     weight: 1,
-    bonus: ({ to, move, attacker }) => {
+    bonus: ({ game, seat, belief, to, move, attacker }) => {
+      if (
+        attacker.type === 'engineer' &&
+        engineerTargetApproachBonus(game, seat, move, belief) <= 0
+      ) {
+        return 0
+      }
       let value = 0
       if (to?.kind === 'camp') value += attacker.type === 'engineer' ? 0.15 : 0.5
       if (to?.kind === 'center') value += attacker.type === 'engineer' ? 0.1 : 0.3
