@@ -179,9 +179,8 @@ describe('走子历史防折返与中盘推进', () => {
   it('启发式 / 浅层搜索 / MCTS 都会延续同一主攻子的推进路线', () => {
     const actorNode = homeNodeId(0, 4, 2)
     const game = stateWith([
-      [homeNodeId(0, 0, 1), 'flag', 0],
       [actorNode, 'regimentCommander', 0],
-      [homeNodeId(0, 3, 0), 'companyCommander', 0],
+      [homeNodeId(0, 0, 1), 'flag', 0],
       [homeNodeId(1, 0, 1), 'flag', 1],
       [homeNodeId(2, 0, 1), 'flag', 2],
       [homeNodeId(3, 0, 1), 'flag', 3],

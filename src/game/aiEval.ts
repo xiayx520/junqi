@@ -34,9 +34,10 @@ const IMMEDIATE_FLAG_THREAT = 105
 const TWO_STEP_FLAG_ATTACK = 12
 const TWO_STEP_FLAG_THREAT = 22
 const ATTACK_COORDINATION_BONUS = 10
-// 行营位置价值：基础值 + 棋子价值比例，越大的棋子占营越有价值
-const CAMP_BASE_VALUE = 2.4
-const CAMP_VALUE_SCALE = 0.045
+// 行营基础位置价值：只表示安全格的小幅收益，不再按棋子价值放大；
+// 大子长期占营会损失进攻节奏，给予轻微机会成本避免进营后不再出动。
+const CAMP_BASE_VALUE = 0.8
+const BIG_CAMP_PENALTY = -3.5
 const ENGINEER_MINE_DISTANCE_RANGE = 8
 const ENGINEER_MINE_REACH_WEIGHT = 0.55
 const BACK_ROW_MOVER_THRESHOLD = 2
@@ -168,10 +169,8 @@ export const materialEval = (
     owned[ownerTeam].push({ nodeId, piece })
     const node = nodesById[nodeId]
     if (node?.kind === 'camp') {
-      score +=
-        sign *
-        (CAMP_BASE_VALUE + PIECE_VALUE[piece.type] * CAMP_VALUE_SCALE) *
-        campValueWeight
+      const campValue = isBigType(piece.type) ? BIG_CAMP_PENALTY : CAMP_BASE_VALUE
+      score += sign * campValue * campValueWeight
     }
     if (node?.kind === 'center') score += sign * 0.8
     if (railNodeIds.has(nodeId)) {
@@ -398,7 +397,6 @@ export const quickMoveScore = (board: Board, move: Move, rng: () => number): num
   const nodeKind = nodesById[move.to]?.kind
   if (!defender) {
     let score = 0
-    if (nodeKind === 'camp') score += 3
     if (nodeKind === 'center') score += 0.4
     return score + rng() * 0.6
   }

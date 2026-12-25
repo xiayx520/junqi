@@ -263,7 +263,6 @@ const heuristicScores = (
     // 使用本座位完整走子历史避免同子来回折返与无进展绕圈
     const movingPiece = (samples[0] ?? game.board)[move.from]
     score += repetitionPenalty(game, seat, move, belief, records)
-    if (nodesById[move.to]?.kind === 'camp') score += 3
     if (nodesById[move.to]?.kind === 'center') score += 0.6
     if (railNodeIds.has(move.to)) {
       // 工兵上铁路不再无条件加分：只在朝分配的排雷 / 高疑似炸弹目标推进时
@@ -279,7 +278,7 @@ const heuristicScores = (
       score += endgameKnowledgeBonus(game, seat, move, belief, tuning)
     }
     // 工兵排雷、炸弹换大棋的战术偏好
-    score += tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight
+    score += tacticalBonus(game, seat, move, belief, records) * tuning.tacticalWeight
     // 全程进攻目标：向敌方军旗候选 / 已亮军旗推进，避免中盘只在家调动
     score += offenseObjectiveBonus(game, seat, move, belief, records) * tuning.attackObjectiveWeight
     // 夺旗收束：直接夺旗、占军旗邻位、清理守旗子与压缩候选位的独立目标

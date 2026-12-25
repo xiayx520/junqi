@@ -1,4 +1,4 @@
-import { nodesById, railNodeIds, roadAdjacency } from './board.ts'
+import { nodesById, railIncidence, railNodeIds, roadAdjacency } from './board.ts'
 import { boardDistance, distanceToFlag, PIECE_VALUE } from './aiEval.ts'
 import { isEndgame } from './aiEndgame.ts'
 import type { AiTuning } from './aiTuning.ts'
@@ -232,6 +232,63 @@ export interface EngineerTarget {
   priority: number
 }
 
+// 工兵寻路邻接：道路单步 + 铁路相邻段，规划路线时绕开当前有棋子的节点。
+const transitNeighbors = new Map<string, string[]>()
+for (const nodeId of Object.keys(nodesById)) {
+  const neighbors = new Set<string>()
+  for (const neighbor of roadAdjacency[nodeId] ?? []) neighbors.add(neighbor)
+  for (const incidence of railIncidence[nodeId] ?? []) neighbors.add(incidence.to)
+  transitNeighbors.set(nodeId, [...neighbors])
+}
+
+// 规划工兵接近目标路线时，空格代价为 1，有棋子的节点代价更高而不是硬阻挡：
+// 这样既能绕开堵路棋子，也能在满盘阶段保留“往目标方向走”的梯度。
+const OCCUPIED_ROUTE_COST = 6
+const routeCostCache = new WeakMap<object, Map<string, Map<string, number>>>()
+
+const routeCostMap = (game: GameState, targetNodeId: string): Map<string, number> => {
+  let byTarget = routeCostCache.get(game.board)
+  if (!byTarget) {
+    byTarget = new Map()
+    routeCostCache.set(game.board, byTarget)
+  }
+  const cached = byTarget.get(targetNodeId)
+  if (cached) return cached
+  const distances = new Map<string, number>([[targetNodeId, 0]])
+  const visited = new Set<string>()
+  while (visited.size < transitNeighbors.size) {
+    let current: string | null = null
+    let best = Number.POSITIVE_INFINITY
+    distances.forEach((distance, nodeId) => {
+      if (visited.has(nodeId) || distance >= best) return
+      best = distance
+      current = nodeId
+    })
+    if (current === null) break
+    const nodeId: string = current
+    visited.add(nodeId)
+    const stepCost =
+      nodeId === targetNodeId ? 1 : game.board[nodeId] ? OCCUPIED_ROUTE_COST : 1
+    const candidate = best + stepCost
+    for (const neighbor of transitNeighbors.get(nodeId) ?? []) {
+      if (visited.has(neighbor)) continue
+      const existing = distances.get(neighbor)
+      if (existing === undefined || candidate < existing) {
+        distances.set(neighbor, candidate)
+      }
+    }
+  }
+  byTarget.set(targetNodeId, distances)
+  return distances
+}
+
+// 当前工兵到目标的规划路线代价（包含需要绕开或等待挪开的拦路棋子代价）
+const engineerRouteDistance = (
+  game: GameState,
+  fromNodeId: string,
+  targetNodeId: string,
+): number => routeCostMap(game, targetNodeId).get(fromNodeId) ?? Number.POSITIVE_INFINITY
+
 // 统计敌方仍可能存在的地雷：可见地雷 + 信念中暗子地雷期望
 export const enemyMinesRemaining = (
   game: GameState,
@@ -346,7 +403,7 @@ export const assignEngineerTargets = (
   }> = []
   for (const engineer of engineers) {
     for (const target of targets) {
-      const distance = boardDistance(engineer.nodeId, target.nodeId)
+      const distance = engineerRouteDistance(game, engineer.nodeId, target.nodeId)
       if (!Number.isFinite(distance)) continue
       pairs.push({
         engineer,
@@ -390,12 +447,26 @@ export const engineerTargetApproachBonus = (
   if (game.board[move.to]) return 0
   const target = assignEngineerTargets(game, seat, belief).get(attacker.id)
   if (!target) return 0
-  const before = boardDistance(move.from, target.nodeId)
-  const after = boardDistance(move.to, target.nodeId)
-  if (!Number.isFinite(before) || !Number.isFinite(after) || after >= before) return 0
-  const step = Math.min(2, before - after)
-  const value = Math.min(3.4, 1 + target.priority * 0.022) * step
-  return after === 1 ? value + 1.2 : value
+  const routeCosts = routeCostMap(game, target.nodeId)
+  const before = routeCosts.get(move.from)
+  const after = routeCosts.get(move.to)
+  if (before !== undefined && after !== undefined && after < before) {
+    const step = Math.min(2, before - after)
+    const value = Math.min(3.4, 1 + target.priority * 0.022) * step
+    return after === 1 ? value + 1.2 : value
+  }
+  // 堵路导致绕行代价暂时持平：若静态距离确实更近，仍视为朝目标靠近，
+  // 避免工兵在拥堵路口无意义横向空走。
+  const staticBefore = boardDistance(move.from, target.nodeId)
+  const staticAfter = boardDistance(move.to, target.nodeId)
+  if (Number.isFinite(staticBefore) && staticAfter < staticBefore) {
+    return Math.min(1.5, 0.75 * Math.min(2, staticBefore - staticAfter))
+  }
+  // 工兵被困在行营时先给出营方向的小额引导，避免因为绕路代价暂未下降而一直蹲营。
+  const fromNode = nodesById[move.from]
+  const toNode = nodesById[move.to]
+  if (fromNode?.kind === 'camp' && toNode?.kind !== 'camp') return 0.8
+  return 0
 }
 
 export const engineerMoveAdvancesTarget = (
@@ -419,6 +490,7 @@ export const tacticalBonus = (
   seat: Seat,
   move: Move,
   belief: BeliefModel,
+  records?: readonly MoveRecord[],
 ): number => {
   const attacker = game.board[move.from]
   if (!attacker || attacker.owner !== seat) return 0
@@ -438,6 +510,25 @@ export const tacticalBonus = (
   })
   const enemyMines = enemyMinesRemaining(game, seat, belief)
   if (!target) {
+    if (BIG_TYPES.has(attacker.type)) {
+      const fromNode = nodesById[move.from]
+      const toNode = nodesById[move.to]
+      if (fromNode?.kind === 'camp' && toNode?.kind !== 'camp' && records) {
+        const own = records
+          .filter((record) => record.seat === seat)
+          .slice()
+          .sort((a, b) => a.index - b.index)
+        let lastPieceMove: MoveRecord | undefined
+        for (const record of own) {
+          if (record.pieceId === attacker.id) lastPieceMove = record
+        }
+        if (lastPieceMove && lastPieceMove.to === move.from) {
+          const dwell = own.filter((record) => record.index > lastPieceMove!.index).length
+          // 大子已在行营连续停留多个己方回合：逐回合提高出营优先级，避免长期蹲营不出。
+          if (dwell >= 3) return Math.min(6, (dwell - 2) * 1.2)
+        }
+      }
+    }
     if (attacker.type === 'engineer') {
       const node = nodesById[move.to]
       const approach = engineerTargetApproachBonus(game, seat, move, belief)
@@ -451,8 +542,11 @@ export const tacticalBonus = (
         node !== undefined &&
         (node.kind === 'center' ||
           (node.seat !== null && teamOfOwner(node.seat) !== team))
-      if (enemySide && !railNodeIds.has(move.to) && !nearGoal && approach <= 0) return -3
-      return approach
+      if (approach > 0) return approach
+      let penalty = enemySide && !railNodeIds.has(move.to) && !nearGoal ? -3 : 0
+      // 已有排雷 / 炸弹目标却不朝目标推进，按空走扣分，让其他有进展的棋子优先行动。
+      if (assignEngineerTargets(game, seat, belief).has(attacker.id)) penalty -= 2.5
+      return penalty
     }
     // 炸弹提前移动到高疑似大棋附近，为下一回合换子做准备。
     // 四暗下敌方强子通常不可见，这里只依据信念模型推断，不读取真实棋种。

@@ -459,7 +459,7 @@ export const rootPriorScores = (
     prior +=
       openingBonus(game, seat, move, tuning, records) +
       (endgame ? endgameKnowledgeBonus(game, seat, move, belief, tuning) : 0) +
-      tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight +
+      tacticalBonus(game, seat, move, belief, records) * tuning.tacticalWeight +
       offenseObjectiveBonus(game, seat, move, belief, records) * tuning.attackObjectiveWeight +
       flagConversionBonus(game, seat, move, belief, tuning) +
       styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight +

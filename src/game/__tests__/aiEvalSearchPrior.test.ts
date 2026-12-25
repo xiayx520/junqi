@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { boardDistance, flagGuardValue, materialEval } from '../aiEval'
+import { boardDistance, flagGuardValue, materialEval, quickMoveScore } from '../aiEval'
+import { tacticalBonus } from '../aiTactics'
 import { endgameEval } from '../aiEndgame'
 import { buildBelief } from '../aiBelief'
 import { refineRootThreats, rootPriorScores } from '../aiSearch'
@@ -25,7 +26,7 @@ const positionOnlyTuning = {
 }
 
 describe('第四批：深化评估与搜索先验', () => {
-  it('行营价值按棋子价值加权', () => {
+  it('大子占行营不再按棋子价值加分且有停留机会成本', () => {
     const campNode = homeNodeId(0, 2, 1)
     const normalNode = homeNodeId(0, 2, 2)
     const tuning = resolveTuning({
@@ -35,10 +36,77 @@ describe('第四批：深化评估与搜索先验', () => {
     })
     const evalAt = (type: PieceType, nodeId: string) =>
       materialEval(stateWith([[nodeId, type, 0]]).board, 0, undefined, tuning)
-    const commanderGain = evalAt('commander', campNode) - evalAt('commander', normalNode)
-    const platoonGain =
-      evalAt('platoonCommander', campNode) - evalAt('platoonCommander', normalNode)
-    expect(commanderGain - platoonGain).toBeCloseTo((90 - 9) * 0.045, 3)
+    const gain = (type: PieceType) => evalAt(type, campNode) - evalAt(type, normalNode)
+    const commanderGain = gain('commander')
+    const platoonGain = gain('platoonCommander')
+    // 大子占营收益为负且不再随棋子价值放大；普通棋子保留固定的小幅行营价值
+    expect(commanderGain).toBeLessThan(0)
+    expect(platoonGain).toBeGreaterThan(0)
+    expect(gain('armyCommander')).toBeCloseTo(commanderGain, 5)
+    expect(gain('divisionCommander')).toBeCloseTo(commanderGain, 5)
+    expect(platoonGain - commanderGain).toBeGreaterThan(2.5)
+  })
+
+  it('快速评估不再无条件奖励进入行营', () => {
+    const fromNode = homeNodeId(0, 3, 2)
+    const campNode = homeNodeId(0, 2, 1)
+    const normalNode = homeNodeId(0, 3, 3)
+    const game = stateWith([[fromNode, 'commander', 0]])
+    const fixedRng = () => 0
+    expect(quickMoveScore(game.board, { from: fromNode, to: campNode }, fixedRng)).toBe(0)
+    expect(quickMoveScore(game.board, { from: fromNode, to: normalNode }, fixedRng)).toBe(0)
+  })
+
+  it('大子连续滞留行营后给合法出营着法递增引导', () => {
+    const campNode = homeNodeId(0, 2, 1)
+    const entryFrom = homeNodeId(0, 3, 1)
+    const game = stateWith([[campNode, 'divisionCommander', 0]])
+    const piece = game.board[campNode]
+    expect(piece).not.toBeNull()
+    const move = getAllLegalMoves(game, 0).find(
+      (candidate) =>
+        candidate.from === campNode &&
+        homeNodeId(0, 0, 0) !== candidate.to &&
+        boardDistance(campNode, candidate.to) === 1,
+    )
+    expect(move).toBeDefined()
+    const belief = buildBelief(game, 0, 'open')
+    const record = (
+      index: number,
+      pieceId: string,
+      from: string,
+      to: string,
+    ) => ({
+      index,
+      seat: 0 as Seat,
+      from,
+      to,
+      pieceType: 'divisionCommander' as PieceType,
+      pieceId,
+      capturedType: null,
+      capturedOwner: null,
+      outcome: 'move' as const,
+      commanderDown: false,
+    })
+    const entry = record(1, piece!.id, entryFrom, campNode)
+    expect(tacticalBonus(game, 0, move!, belief, [entry])).toBe(0)
+    // 入营后又经过 3 个己方回合仍未动身：出营引导开始生效
+    const threeTurns = [
+      entry,
+      record(2, 'other-1', homeNodeId(0, 4, 0), homeNodeId(0, 4, 1)),
+      record(3, 'other-2', homeNodeId(0, 4, 0), homeNodeId(0, 4, 1)),
+      record(4, 'other-3', homeNodeId(0, 4, 0), homeNodeId(0, 4, 1)),
+    ]
+    const laterTurns = [
+      ...threeTurns,
+      record(5, 'other-4', homeNodeId(0, 4, 0), homeNodeId(0, 4, 1)),
+      record(6, 'other-5', homeNodeId(0, 4, 0), homeNodeId(0, 4, 1)),
+      record(7, 'other-6', homeNodeId(0, 4, 0), homeNodeId(0, 4, 1)),
+    ]
+    const earlyBonus = tacticalBonus(game, 0, move!, belief, threeTurns)
+    const lateBonus = tacticalBonus(game, 0, move!, belief, laterTurns)
+    expect(earlyBonus).toBeGreaterThan(0)
+    expect(lateBonus).toBeGreaterThan(earlyBonus)
   })
 
   it('守旗棋子按类型与敌方剩余工兵动态估值', () => {
