@@ -20,7 +20,9 @@ export interface AiTuning {
   rootEvalPriorWeight: number
   // 根节点先验中的威胁图修正权重
   rootThreatWeight: number
-  // 极小残局精确搜索的棋子上限
+  // 残局知识触发的可移动棋子上限（不计军旗与地雷）
+  endgameKnowledgeMaxMovablePieces: number
+  // 极小残局精确搜索的棋子上限（按棋盘总棋子数独立判断）
   endgameSearchMaxPieces: number
   // 残局启发式 / 浅层搜索采样与候选数量
   endgameHeuristicSamples: number
@@ -50,6 +52,7 @@ export const DEFAULT_AI_TUNING: AiTuning = {
   positionWeight: 1,
   rootEvalPriorWeight: 0.3,
   rootThreatWeight: 1,
+  endgameKnowledgeMaxMovablePieces: 20,
   endgameSearchMaxPieces: 14,
   endgameHeuristicSamples: 12,
   endgameShallowSamples: 8,

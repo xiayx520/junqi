@@ -4,8 +4,30 @@ import { DEFAULT_AI_TUNING, type AiTuning } from './aiTuning.ts'
 import { teamOf } from './pieces.ts'
 import type { Board, GameState, Seat, Team } from './types.ts'
 
-// 剩余棋子数量低于该值时进入残局模式
-export const ENDGAME_TOTAL_PIECES = 18
+export const countPieces = (board: Board): number => {
+  let total = 0
+  Object.values(board).forEach((piece) => {
+    if (piece) total += 1
+  })
+  return total
+}
+
+// 可移动棋子数：军旗与地雷不能移动，不参与残局知识触发，避免四家各留 1 旗 + 3 雷时窗口被压到极窄
+export const countMovablePieces = (board: Board): number => {
+  let total = 0
+  Object.values(board).forEach((piece) => {
+    if (piece && piece.type !== 'flag' && piece.type !== 'mine') total += 1
+  })
+  return total
+}
+
+// 残局知识 / 残局阶段按可移动棋子数触发；极小残局精确搜索的触发在 aiEndgameSearch.ts 中独立判断
+export const isEndgame = (
+  game: GameState,
+  tuning?: Partial<AiTuning>,
+): boolean =>
+  countMovablePieces(game.board) <=
+  (tuning?.endgameKnowledgeMaxMovablePieces ?? DEFAULT_AI_TUNING.endgameKnowledgeMaxMovablePieces)
 
 // 残局模式使用更强但更耗时的搜索参数；计算在 Web Worker 中执行
 export const ENDGAME = {
@@ -17,17 +39,6 @@ export const ENDGAME = {
   mctsRolloutDepth: 32,
   mctsMaxIterations: 6000,
 } as const
-
-export const countPieces = (board: Board): number => {
-  let total = 0
-  Object.values(board).forEach((piece) => {
-    if (piece) total += 1
-  })
-  return total
-}
-
-export const isEndgame = (game: GameState): boolean =>
-  countPieces(game.board) <= ENDGAME_TOTAL_PIECES
 
 // 残局评估：在子力基础上强化工兵拆雷、残局防守与守旗棋子动态价值
 export const endgameEval = (

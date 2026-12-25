@@ -162,7 +162,7 @@ const evaluateForSeat = (
   seat: Seat,
   tuning?: Partial<AiTuning>,
 ): number =>
-  isEndgame(state)
+  isEndgame(state, tuning)
     ? endgameEval(state.board, seat, state.teams, tuning)
     : materialEval(state.board, seat, state.teams, tuning)
 
@@ -194,7 +194,7 @@ export const quiescence = (
   const terminal = terminalScore(state, seat)
   if (terminal !== null) return terminal
 
-  const endgame = isEndgame(state)
+  const endgame = isEndgame(state, options.tuning)
   const remaining = options.depth ?? (endgame ? QUIESCENCE_ENDGAME_DEPTH : QUIESCENCE_DEPTH)
   const deadline = options.deadline ?? Number.POSITIVE_INFINITY
   const table = options.table
@@ -425,7 +425,7 @@ export const rootPriorScores = (
   style?: StyleModel,
   records?: readonly MoveRecord[],
 ): number[] => {
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   const evalBoards = boards.slice(0, endgame ? 3 : 2)
   const evalStates: GameState[] = evalBoards.map((board) => ({ ...game, board }))
   const baseEvals = evalStates.map((state) => evaluateForSeat(state, seat, tuning))
@@ -470,7 +470,7 @@ export const refineRootThreats = (
   tuning: AiTuning,
   topLimit = ROOT_THREAT_TOP_MOVES,
 ): void => {
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   const threatBoards = boards.slice(0, endgame ? 3 : 2)
   if (threatBoards.length === 0 || tuning.rootThreatWeight === 0) return
   const indices = moves
@@ -699,7 +699,7 @@ export const runPuctSimulation = (
     terminal !== null
       ? terminal
       : quiescence(state, seat, -Infinity, Infinity, {
-          depth: isEndgame(state) ? quiescenceEndgameDepth : quiescenceDepth,
+          depth: isEndgame(state, tuning) ? quiescenceEndgameDepth : quiescenceDepth,
           deadline,
           table,
           tuning,
@@ -736,8 +736,8 @@ export const chooseMcts = (
   const moves = getAllLegalMoves(game, seat)
   if (moves.length === 0) return null
 
-  const endgame = isEndgame(game)
   const tuning = resolveTuning(tuningOverrides)
+  const endgame = isEndgame(game, tuning)
   const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
   // 启发式先验：快速评估 + 抽样局面评估增量 + 开局 / 残局知识库、战术、进攻目标与风格偏好
   const priorBoards = sampleDistinctBoards(drawBoard, endgame ? 10 : 6, belief)

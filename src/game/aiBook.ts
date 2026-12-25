@@ -321,7 +321,7 @@ export const openingBonus = (
 ): number => {
   if (game.moveCount >= OPENING_PLIES) return 0
   // 残局不参与开局偏好
-  if (isEndgame(game)) return 0
+  if (isEndgame(game, tuningOverrides)) return 0
   // 吃子交给战术评估处理，开局库不干预
   if (game.board[move.to]) return 0
   const context = buildOpeningContext(game, seat, move, records)

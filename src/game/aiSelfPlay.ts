@@ -145,16 +145,19 @@ export const playSelfPlayGame = (options: SelfPlayGameOptions): SelfPlayGameResu
         : seatTuning
 
     const pieceCount = Object.values(game.board).filter(Boolean).length
-    const endgameState = isEndgame(game)
+    const endgameState = isEndgame(game, seatTuning)
+    const endgameSearchState = pieceCount <= seatTuning.endgameSearchMaxPieces
     if (difficulty === 'random') {
       activation.randomMoves += 1
     } else {
-      if (endgameState && pieceCount <= seatTuning.endgameSearchMaxPieces) {
+      if (endgameSearchState) {
         activation.endgameSearchMoves += 1
       } else if (endgameState) {
         activation.endgameBookMoves += 1
       }
-      if (!endgameState && game.moveCount < OPENING_PLIES) activation.openingBookMoves += 1
+      if (!endgameState && !endgameSearchState && game.moveCount < OPENING_PLIES) {
+        activation.openingBookMoves += 1
+      }
       if (difficulty === 'heuristic') activation.heuristicMoves += 1
       else if (difficulty === 'search') activation.shallowMoves += 1
       else if (difficulty === 'mcts') activation.mctsMoves += 1
@@ -324,6 +327,7 @@ const FEATURE_ACTIVATION: Partial<
 > = {
   openingWeight: ['openingBookMoves'],
   endgameKnowledgeWeight: ['endgameBookMoves'],
+  endgameKnowledgeMaxMovablePieces: ['endgameBookMoves'],
   tacticalWeight: ['heuristicMoves', 'shallowMoves', 'mctsMoves'],
   styleWeight: ['heuristicMoves', 'shallowMoves', 'mctsMoves'],
   campValueWeight: ['heuristicMoves', 'shallowMoves', 'mctsMoves', 'endgameSearchMoves'],
@@ -441,6 +445,10 @@ export const DEFAULT_TUNING_CANDIDATES: OfflineTuningCandidate[] = [
   { id: 'opening-light', tuning: { openingWeight: 0.75 } },
   { id: 'endgame-strong', tuning: { endgameKnowledgeWeight: 1.4 } },
   { id: 'endgame-light', tuning: { endgameKnowledgeWeight: 0.65 } },
+  { id: 'endgame-mobile-10', tuning: { endgameKnowledgeMaxMovablePieces: 10 } },
+  { id: 'endgame-mobile-13', tuning: { endgameKnowledgeMaxMovablePieces: 13 } },
+  { id: 'endgame-mobile-16', tuning: { endgameKnowledgeMaxMovablePieces: 16 } },
+  { id: 'endgame-mobile-24', tuning: { endgameKnowledgeMaxMovablePieces: 24 } },
   { id: 'knowledge-balanced', tuning: { openingWeight: 1.15, endgameKnowledgeWeight: 1.2 } },
   { id: 'tactical-strong', tuning: { tacticalWeight: 1.25 } },
   { id: 'style-light', tuning: { styleWeight: 0.75 } },

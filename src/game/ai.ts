@@ -215,7 +215,7 @@ const heuristicScores = (
   tuning: AiTuning,
   records?: readonly MoveRecord[],
 ): number[] => {
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   return moves.map((move) => {
     let total = 0
     for (const sample of samples) {
@@ -285,7 +285,7 @@ const refineThreatScores = (
   tuning: AiTuning,
 ): void => {
   if (samples.length === 0) return
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   const topLimit = Math.min(
     endgame ? THREAT_ENDGAME_TOP_MOVES : THREAT_TOP_MOVES,
     moves.length,
@@ -336,7 +336,7 @@ const chooseShallow = (
   tuning: AiTuning,
   records?: readonly MoveRecord[],
 ): Move => {
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   const base = heuristicScores(
     game,
     seat,
@@ -437,7 +437,7 @@ export const chooseAiMove = (
     records,
     { layoutPrior: options.layoutPrior, layoutPriorSeats: options.layoutPriorSeats },
   )
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   // 粒子滤波采样器：本回合只生成一次粒子池，后续残局搜索 / MCTS / 启发式共用
   const sampler = createBeliefSampler(game, belief, rng, {
     poolSize: endgame ? 96 : 64,

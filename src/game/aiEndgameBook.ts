@@ -231,7 +231,7 @@ export const endgameKnowledgeBonus = (
   belief: BeliefModel,
   tuningOverrides?: Partial<AiTuning>,
 ): number => {
-  if (!isEndgame(game)) return 0
+  if (!isEndgame(game, tuningOverrides)) return 0
   const attacker = game.board[move.from]
   if (!attacker || attacker.owner !== seat) return 0
 

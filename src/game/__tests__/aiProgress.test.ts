@@ -303,4 +303,35 @@ describe('走子历史防折返与中盘推进', () => {
       expect(move?.from === candidate.from && move?.to === candidate.to).toBe(false)
     }
   })
+
+  it('站上空大本营的棋子不能再移动，其他棋子继续向另一军旗候选位推进已有加分', () => {
+    const stuckHq = homeNodeId(0, 0, 1)
+    const enemyFlag = homeNodeId(0, 0, 3)
+    const otherAttacker = homeNodeId(0, 2, 2)
+    const game = stateWith([
+      [enemyFlag, 'flag', 0],
+      [homeNodeId(0, 3, 4), 'platoonCommander', 0],
+      [stuckHq, 'companyCommander', 1],
+      [otherAttacker, 'regimentCommander', 1],
+      [homeNodeId(1, 0, 1), 'flag', 1],
+      [homeNodeId(2, 0, 1), 'flag', 2],
+      [homeNodeId(3, 0, 1), 'flag', 3],
+    ])
+    // 大本营中的棋子按规则不能移动；所谓“站上空 HQ 后换位”不可能由同一枚棋子完成
+    const allMoves = getAllLegalMoves(game, 1)
+    expect(allMoves.some((move) => move.from === stuckHq)).toBe(false)
+
+    const belief = buildBelief(game, 1, 'open')
+    const advances = allMoves
+      .filter((move) => move.from === otherAttacker)
+      .map((move) => ({
+        move,
+        bonus: offenseObjectiveBonus(game, 1, move, belief),
+        closer: distanceToFlag(enemyFlag, move.to) < distanceToFlag(enemyFlag, move.from),
+      }))
+      .filter((item) => item.closer)
+    expect(advances.length).toBeGreaterThan(0)
+    // 另一枚棋子已经能继续向剩下的军旗候选位推进并获得进攻加分
+    expect(Math.max(...advances.map((item) => item.bonus))).toBeGreaterThan(0)
+  })
 })
