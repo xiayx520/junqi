@@ -18,6 +18,11 @@ const BIG_TYPES = new Set<PieceType>(['commander', 'armyCommander', 'divisionCom
 const ENGINEER_HOME_COORDS = new Set(['5-1', '5-3', '2-2', '3-1', '3-3', '4-2'])
 // 暗子炸弹概率达到该阈值时，视为高疑似炸弹目标
 export const HIGH_BOMB_PROBABILITY = 0.3
+// 暗子大子概率达到该阈值时，视为高疑似大子目标
+export const HIGH_BIG_SUSPICION = 0.5
+// 只剩最后一颗炸弹时，只接近置信度更高的暗子大子目标
+const LAST_BOMB_BIG_SUSPICION = 0.65
+const BOMB_APPROACH_BONUS = 5.5
 
 // 高疑似炸弹：除绝对概率外，也识别敌方后场未移动过的典型炸弹位
 // （当前暗子信念对后排静止暗子的炸弹概率约 0.1～0.12，但位置先验明确指向炸弹）
@@ -107,13 +112,13 @@ const enemyFlagTargets = (
   return { hiddenNodes, flagNodes: [...flagNodes] }
 }
 
-// 估算暗子目标的期望价值与棋种概率；可见目标直接使用真实棋种
-export const estimateTarget = (
+// 估算指定落点目标的期望价值与棋种概率；可见目标直接使用真实棋种
+const estimateTargetNode = (
   game: GameState,
-  move: Move,
+  targetNodeId: string,
   belief: BeliefModel,
 ): TargetEstimate | null => {
-  const target = game.board[move.to]
+  const target = game.board[targetNodeId]
   if (!target) return null
   const hiddenNodes = new Set<string>()
   belief.hidden.forEach((nodeIds) => nodeIds.forEach((nodeId) => hiddenNodes.add(nodeId)))
@@ -124,13 +129,13 @@ export const estimateTarget = (
     if (piece.type === 'flag') visibleFlags.push(nodeId)
   }
   const seatBelief = belief.seats.get(target.owner)
-  if (seatBelief?.allowed.has(move.to)) {
+  if (seatBelief?.allowed.has(targetNodeId)) {
     // 暗子只使用信念允许的棋种、剩余数量与位置先验，不读取真实棋种
     const flagNodes = [...new Set([...seatBelief.flagNodes, ...visibleFlags])]
-    const flagGuard = flagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(move.to))
-    const allowed = seatBelief.allowed.get(move.to) ?? []
+    const flagGuard = flagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(targetNodeId))
+    const allowed = seatBelief.allowed.get(targetNodeId) ?? []
     const types = allowed.length > 0 ? allowed : Object.keys(seatBelief.counts)
-    const weights = seatBelief.weights.get(move.to)
+    const weights = seatBelief.weights.get(targetNodeId)
     let weighted = 0
     let totalWeight = 0
     let mineWeight = 0
@@ -142,7 +147,7 @@ export const estimateTarget = (
       const weight =
         count *
         (weights?.[type] ?? 1) *
-        positionPrior(type, move.to, target.owner, flagGuard)
+        positionPrior(type, targetNodeId, target.owner, flagGuard)
       weighted += PIECE_VALUE[type] * weight
       totalWeight += weight
       if (type === 'mine') mineWeight += weight
@@ -161,7 +166,7 @@ export const estimateTarget = (
     }
   }
   const knownType = target.type
-  const flagGuard = visibleFlags.some((nodeId) => roadAdjacency[nodeId]?.includes(move.to))
+  const flagGuard = visibleFlags.some((nodeId) => roadAdjacency[nodeId]?.includes(targetNodeId))
   return {
     value: PIECE_VALUE[knownType],
     mineProbability: knownType === 'mine' ? 1 : 0,
@@ -172,6 +177,12 @@ export const estimateTarget = (
   }
 }
 
+export const estimateTarget = (
+  game: GameState,
+  move: Move,
+  belief: BeliefModel,
+): TargetEstimate | null => estimateTargetNode(game, move.to, belief)
+
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, value))
 
@@ -180,7 +191,8 @@ const clamp = (value: number, min: number, max: number): number =>
  * - 工兵优先攻击地雷概率高、尤其是可能在护卫军旗的暗子；
  * - 工兵可主动引爆高疑似炸弹（尤其邻接空行营、可能躲避的炸弹），不再把疑似炸弹当纯风险；
  * - 对普通大子 / 非地雷目标仍明确扣分，避免无意义送死；
- * - 炸弹优先攻击已知的大棋，非工兵按“小棋换炸弹 / 大子换炸弹”评估；
+ * - 炸弹优先攻击已知的大棋，并在四暗下依据信念主动靠近高疑似大子；
+ * - 非工兵按“小棋换炸弹 / 大子换炸弹”评估；
  * - 无目标的工兵前压离开铁路且不靠近候选军旗时小幅扣分。
  */
 export const tacticalBonus = (
@@ -225,14 +237,26 @@ export const tacticalBonus = (
       if (enemySide && !railNodeIds.has(move.to) && !nearGoal) return -3
       return 0
     }
-    // 炸弹提前移动到已知大棋附近，为下一回合换子做准备
+    // 炸弹提前移动到高疑似大棋附近，为下一回合换子做准备。
+    // 四暗下敌方强子通常不可见，这里只依据信念模型推断，不读取真实棋种。
     if (attacker.type !== 'bomb') return 0
-    const adjacentBig = roadAdjacency[move.to]?.some((nodeId) => {
-      if (hiddenNodes.has(nodeId)) return false
+    const lastBomb = ownBombs <= 1
+    const suspicionThreshold = lastBomb ? LAST_BOMB_BIG_SUSPICION : HIGH_BIG_SUSPICION
+    let approachBest = 0
+    for (const nodeId of roadAdjacency[move.to] ?? []) {
       const piece = game.board[nodeId]
-      return piece && teamOfOwner(piece.owner) !== team && PIECE_VALUE[piece.type] >= 50
-    })
-    return adjacentBig ? 5 : 0
+      if (!piece || teamOfOwner(piece.owner) === team) continue
+      if (hiddenNodes.has(nodeId)) {
+        const estimate = estimateTargetNode(game, nodeId, belief)
+        if (!estimate || estimate.known) continue
+        if (estimate.bigProbability < suspicionThreshold) continue
+        const score = (lastBomb ? 4 : BOMB_APPROACH_BONUS) * estimate.bigProbability
+        approachBest = Math.max(approachBest, score)
+        continue
+      }
+      if (PIECE_VALUE[piece.type] >= 50) approachBest = Math.max(approachBest, 5)
+    }
+    return approachBest
   }
   if (teamOfOwner(target.owner) === team) return 0
 
@@ -327,6 +351,7 @@ export const tacticalBonus = (
 // 中盘僵持加压：连续无吃子达到该步数后，逐步提高向敌方军旗推进的权重
 export const PROGRESS_PRESSURE_START = 12
 export const PROGRESS_PRESSURE_FULL = 36
+const ATTACK_CONTINUATION_BONUS = 1.2
 
 const advancesTowardEnemyFlag = (
   game: GameState,
@@ -342,16 +367,42 @@ const advancesTowardEnemyFlag = (
   })
 }
 
+const continuesFlagAdvance = (
+  lastMove: MoveRecord,
+  move: Move,
+  attackerId: string,
+  flagNodes: string[],
+): boolean => {
+  if (lastMove.pieceId !== attackerId || lastMove.to !== move.from) return false
+  return flagNodes.some((flagNode) => {
+    const prevBefore = distanceToFlag(flagNode, lastMove.from)
+    const prevAfter = distanceToFlag(flagNode, lastMove.to)
+    const before = distanceToFlag(flagNode, move.from)
+    const after = distanceToFlag(flagNode, move.to)
+    return (
+      Number.isFinite(prevBefore) &&
+      Number.isFinite(prevAfter) &&
+      prevAfter < prevBefore &&
+      Number.isFinite(before) &&
+      Number.isFinite(after) &&
+      (after < before || after === 1)
+    )
+  })
+}
+
 /**
  * 全程生效的进攻目标推进：向敌方军旗候选 / 已亮军旗靠近，建立邻位威胁。
  * 连续无吃子达到 `PROGRESS_PRESSURE_START` 后，权重逐步提高到最多 2 倍，
  * 避免中后盘长时间没有吃子时只做安全调动而与对手互相绕圈。
+ * 上一手同一棋子已向同一军旗候选推进、本手继续推进或占住邻位时，
+ * 追加少量主攻连续性奖励；原路折返因距离变大不会获得该奖励。
  */
 export const offenseObjectiveBonus = (
   game: GameState,
   seat: Seat,
   move: Move,
   belief: BeliefModel,
+  records?: readonly MoveRecord[],
 ): number => {
   const attacker = game.board[move.from]
   if (!attacker || attacker.owner !== seat) return 0
@@ -371,6 +422,16 @@ export const offenseObjectiveBonus = (
     if (after === 1) value += 1.5
     else if (after === 2) value += 0.4
     best = Math.max(best, value)
+  }
+  if (records && records.length > 0) {
+    const own = records
+      .filter((record) => record.seat === seat)
+      .slice()
+      .sort((a, b) => a.index - b.index)
+    const lastOwn = own[own.length - 1]
+    if (lastOwn && continuesFlagAdvance(lastOwn, move, attacker.id, flagNodes)) {
+      best += ATTACK_CONTINUATION_BONUS
+    }
   }
   const stalled = Math.max(0, game.noCaptureMoves - PROGRESS_PRESSURE_START)
   const pressure =

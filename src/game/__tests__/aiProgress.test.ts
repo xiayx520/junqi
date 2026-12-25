@@ -140,6 +140,96 @@ describe('走子历史防折返与中盘推进', () => {
     expect(pressured).toBeLessThanOrEqual(6)
   })
 
+  it('主攻子连续向同一军旗推进会获得连续性奖励，原路折返不奖励', () => {
+    const enemyFlag = homeNodeId(1, 0, 1)
+    const current = homeNodeId(0, 4, 2)
+    const previous = homeNodeId(0, 4, 1)
+    const next = homeNodeId(0, 4, 3)
+    const game = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [current, 'regimentCommander', 0],
+      [enemyFlag, 'flag', 1],
+    ])
+    const piece = game.board[current]!
+    const belief = buildBelief(game, 0, 'open')
+    const advanceRecord = record(1, 0, piece.id, piece.type, previous, current)
+    const advanceMove = { from: current, to: next }
+    const base = offenseObjectiveBonus(game, 0, advanceMove, belief)
+    const continued = offenseObjectiveBonus(game, 0, advanceMove, belief, [advanceRecord])
+    expect(continued).toBeGreaterThan(base)
+
+    const reversalMove = { from: current, to: previous }
+    expect(
+      offenseObjectiveBonus(game, 0, reversalMove, belief, [advanceRecord]),
+    ).toBeLessThanOrEqual(offenseObjectiveBonus(game, 0, reversalMove, belief))
+
+    const otherRecord = record(
+      2,
+      0,
+      'other-piece',
+      'platoonCommander',
+      homeNodeId(0, 5, 0),
+      homeNodeId(0, 5, 1),
+    )
+    expect(
+      offenseObjectiveBonus(game, 0, advanceMove, belief, [advanceRecord, otherRecord]),
+    ).toBeCloseTo(base, 9)
+  })
+
+  it('启发式 / 浅层搜索 / MCTS 都会延续同一主攻子的推进路线', () => {
+    const actorNode = homeNodeId(0, 4, 2)
+    const game = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [actorNode, 'regimentCommander', 0],
+      [homeNodeId(0, 3, 0), 'companyCommander', 0],
+      [homeNodeId(1, 0, 1), 'flag', 1],
+      [homeNodeId(2, 0, 1), 'flag', 2],
+      [homeNodeId(3, 0, 1), 'flag', 3],
+    ])
+    game.turn = 0
+    game.moveCount = 30
+    const actor = game.board[actorNode]!
+    const records = [
+      record(1, 0, actor.id, actor.type, homeNodeId(0, 4, 1), actorNode),
+      record(
+        2,
+        1,
+        'dummy-enemy',
+        'platoonCommander',
+        homeNodeId(1, 5, 0),
+        homeNodeId(1, 5, 1),
+      ),
+    ]
+    const base = {
+      rng: mulberry32(1),
+      records,
+      layoutPrior: 'general' as const,
+      tuning: { endgameSearchMaxPieces: 0 },
+    }
+    const expected = { from: actorNode, to: homeNodeId(0, 4, 3) }
+    expect(
+      chooseAiMove(game, 0, 'open', { ...base, difficulty: 'heuristic' }),
+    ).toEqual(expected)
+    expect(
+      chooseAiMove(game, 0, 'open', { ...base, difficulty: 'search' }),
+    ).toEqual(expected)
+    expect(
+      chooseAiMove(game, 0, 'open', {
+        ...base,
+        difficulty: 'mcts',
+        timeBudgetMs: Number.POSITIVE_INFINITY,
+        tuning: {
+          endgameSearchMaxPieces: 0,
+          mctsMaxIterations: 120,
+          mctsWorlds: 4,
+          mctsEndgameWorlds: 4,
+          mctsDepth: 4,
+          mctsEndgameDepth: 4,
+        },
+      }),
+    ).toEqual(expected)
+  })
+
   it('开局库的同子连走规则读取本座位历史，而不是只看全场最近一步', () => {
     const game = stateWith([
       [homeNodeId(0, 0, 1), 'flag', 0],

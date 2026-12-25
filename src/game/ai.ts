@@ -262,7 +262,7 @@ const heuristicScores = (
     // 工兵排雷、炸弹换大棋的战术偏好
     score += tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight
     // 全程进攻目标：向敌方军旗候选 / 已亮军旗推进，避免中盘只在家调动
-    score += offenseObjectiveBonus(game, seat, move, belief) * tuning.attackObjectiveWeight
+    score += offenseObjectiveBonus(game, seat, move, belief, records) * tuning.attackObjectiveWeight
     // 对手风格倾向：爱进攻则回防，偏稳则前出探路
     score += styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
     // 近似着法之间保留少量随机性，避免每局完全相同的走法

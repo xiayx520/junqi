@@ -6,7 +6,7 @@ import { estimateTarget, tacticalBonus } from '../aiTactics'
 import { homeNodeId } from '../board'
 import { createGame } from '../engine'
 import { mulberry32 } from '../setup'
-import type { GameState, Layout, PieceType, Seat } from '../types'
+import type { GameState, Layout, MoveRecord, PieceType, Seat } from '../types'
 
 const emptyLayouts = (): Record<Seat, Layout> => ({ 0: {}, 1: {}, 2: {}, 3: {} })
 
@@ -179,5 +179,130 @@ describe('工兵排雷与炸弹换子战术', () => {
     expect(
       chooseAiMove(game, 0, 'open', { difficulty: 'heuristic', rng: mulberry32(1) }),
     ).toEqual(move)
+  })
+
+  it('四暗下炸弹会主动靠近战报推断为司令的隐藏大子', () => {
+    const bombNode = homeNodeId(0, 4, 2)
+    const targetNode = homeNodeId(0, 3, 1)
+    const approachNode = homeNodeId(0, 4, 1)
+    const unrelatedNode = homeNodeId(0, 5, 2)
+    const game = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [bombNode, 'bomb', 0],
+      [homeNodeId(1, 0, 1), 'flag', 1],
+      [targetNode, 'commander', 1],
+    ])
+    const hiddenCommander = game.board[targetNode]!
+    const record: MoveRecord = {
+      index: 1,
+      seat: 1,
+      from: homeNodeId(1, 4, 0),
+      to: targetNode,
+      pieceType: 'commander',
+      pieceId: hiddenCommander.id,
+      capturedType: 'armyCommander',
+      capturedOwner: 0,
+      outcome: 'attackerWins',
+      commanderDown: false,
+    }
+    const belief = buildBelief(game, 0, 'dark', [], [record])
+    expect(belief.seats.get(1)?.allowed.get(targetNode)).toEqual(['commander'])
+    const approachBonus = tacticalBonus(
+      game,
+      0,
+      { from: bombNode, to: approachNode },
+      belief,
+    )
+    const unrelatedBonus = tacticalBonus(
+      game,
+      0,
+      { from: bombNode, to: unrelatedNode },
+      belief,
+    )
+    expect(approachBonus).toBeGreaterThan(0)
+    expect(unrelatedBonus).toBe(0)
+    expect(approachBonus).toBeGreaterThan(unrelatedBonus)
+  })
+
+  it('四暗普通暗子不会被炸弹当成高疑似大子，不读取真实棋种', () => {
+    const bombNode = homeNodeId(0, 4, 2)
+    const targetNode = homeNodeId(0, 3, 1)
+    const approachNode = homeNodeId(0, 4, 1)
+    const asCommander = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [bombNode, 'bomb', 0],
+      [homeNodeId(1, 0, 1), 'flag', 1],
+      [targetNode, 'commander', 1],
+    ])
+    const asPlatoon = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [bombNode, 'bomb', 0],
+      [homeNodeId(1, 0, 1), 'flag', 1],
+      [targetNode, 'platoonCommander', 1],
+    ])
+    const move = { from: bombNode, to: approachNode }
+    const commanderBonus = tacticalBonus(
+      asCommander,
+      0,
+      move,
+      buildBelief(asCommander, 0, 'dark'),
+    )
+    const platoonBonus = tacticalBonus(
+      asPlatoon,
+      0,
+      move,
+      buildBelief(asPlatoon, 0, 'dark'),
+    )
+    expect(commanderBonus).toBe(0)
+    expect(platoonBonus).toBe(0)
+    expect(commanderBonus).toBeCloseTo(platoonBonus, 9)
+  })
+
+  it('只剩最后一颗炸弹时只靠近更高置信度的大子', () => {
+    const bombNode = homeNodeId(0, 4, 2)
+    const targetNode = homeNodeId(0, 3, 1)
+    const approachNode = homeNodeId(0, 4, 1)
+    const move = { from: bombNode, to: approachNode }
+    const buildInference = (extraBomb: boolean, capturedType: PieceType) => {
+      const entries: Array<[string, PieceType, Seat]> = [
+        [homeNodeId(0, 0, 1), 'flag', 0],
+        [bombNode, 'bomb', 0],
+        [homeNodeId(1, 0, 1), 'flag', 1],
+        [targetNode, 'commander', 1],
+      ]
+      if (extraBomb) entries.push([homeNodeId(0, 5, 0), 'bomb', 0])
+      const game = stateWith(entries)
+      const target = game.board[targetNode]!
+      const record: MoveRecord = {
+        index: 1,
+        seat: 1,
+        from: homeNodeId(1, 4, 0),
+        to: targetNode,
+        pieceType: 'commander',
+        pieceId: target.id,
+        capturedType,
+        capturedOwner: 0,
+        outcome: 'attackerWins',
+        commanderDown: false,
+      }
+      return {
+        game,
+        belief: buildBelief(game, 0, 'dark', [], [record]),
+      }
+    }
+
+    // 吃掉营长后，目标大子概率约 0.52：两颗炸弹可尝试靠近，只剩一颗时先保守
+    const mediumTwo = buildInference(true, 'battalionCommander')
+    const mediumOne = buildInference(false, 'battalionCommander')
+    expect(
+      tacticalBonus(mediumTwo.game, 0, move, mediumTwo.belief),
+    ).toBeGreaterThan(0)
+    expect(tacticalBonus(mediumOne.game, 0, move, mediumOne.belief)).toBe(0)
+
+    // 吃掉军长后，目标已被收窄为司令，最后一颗炸弹仍会靠近
+    const highConfidence = buildInference(false, 'armyCommander')
+    expect(
+      tacticalBonus(highConfidence.game, 0, move, highConfidence.belief),
+    ).toBeGreaterThan(0)
   })
 })
