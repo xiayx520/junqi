@@ -5836,23 +5836,24 @@ html[data-high-contrast='true'] .segmented button.active {
   color: #f4ecd0;
 }
 
+/* 桌面气泡固定在四角角色卡与棋盘交叉点之间的空白区，不压住棋盘节点或其他面板 */
 .dialogue-bubble.pos-0 {
-  left: 810px;
-  top: 540px;
-  transform: translateX(-50%);
+  left: 904px;
+  top: 600px;
+  max-width: 154px;
 }
 
 .dialogue-bubble.pos-0::after {
-  left: 50%;
-  bottom: -7px;
-  transform: translateX(-50%);
-  border-top-color: var(--dialogue-accent);
-  border-bottom-width: 0;
+  left: -7px;
+  top: 22px;
+  border-right-color: var(--dialogue-accent);
+  border-left-width: 0;
 }
 
 .dialogue-bubble.pos-1 {
-  left: 1004px;
-  top: 360px;
+  left: 986px;
+  top: 270px;
+  max-width: 200px;
   transform: translateX(-100%);
 }
 
@@ -5864,21 +5865,31 @@ html[data-high-contrast='true'] .segmented button.active {
 }
 
 .dialogue-bubble.pos-2 {
-  left: 460px;
-  top: 108px;
+  left: 266px;
+  top: 176px;
+  max-width: 205px;
+  transform: translateX(-100%);
 }
 
-.dialogue-bubble.pos-2::after,
-.dialogue-bubble.pos-3::after {
-  left: -7px;
+.dialogue-bubble.pos-2::after {
+  right: -7px;
   top: 22px;
-  border-right-color: var(--dialogue-accent);
-  border-left-width: 0;
+  border-left-color: var(--dialogue-accent);
+  border-right-width: 0;
 }
 
 .dialogue-bubble.pos-3 {
-  left: 164px;
-  top: 350px;
+  left: 6px;
+  top: 552px;
+  max-width: 150px;
+}
+
+.dialogue-bubble.pos-3::after {
+  left: 50%;
+  top: -7px;
+  transform: translateX(-50%);
+  border-bottom-color: var(--dialogue-accent);
+  border-top-width: 0;
 }
 
 .dialogue-layer.is-mobile {

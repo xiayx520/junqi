@@ -101,16 +101,27 @@ async function bubbleGeometryReport(page: Page) {
       className: card.className,
       rect: card.getBoundingClientRect(),
     }))
+    const overlapsRect = (rect: DOMRect) =>
+      bubble.left < rect.right - 1 &&
+      bubble.right > rect.left + 1 &&
+      bubble.top < rect.bottom - 1 &&
+      bubble.bottom > rect.top + 1
     const overlaps = cards
-      .filter(({ rect }) => {
-        return (
-          bubble.left < rect.right - 1 &&
-          bubble.right > rect.left + 1 &&
-          bubble.top < rect.bottom - 1 &&
-          bubble.bottom > rect.top + 1
-        )
-      })
+      .filter(({ rect }) => overlapsRect(rect))
       .map(({ className }) => className)
+    const overlapNodes = [...document.querySelectorAll('.node-hit')].filter((node) =>
+      overlapsRect(node.getBoundingClientRect()),
+    ).length
+    const overlapPanels = [
+      ...document.querySelectorAll(
+        '.stats-panel, .side-actions, .step-panel, .quick-chat, .score-banner, .battle-result-card',
+      ),
+    ]
+      .filter((panel) => {
+        const rect = panel.getBoundingClientRect()
+        return rect.width > 0 && rect.height > 0 && overlapsRect(rect)
+      })
+      .map((panel) => panel.className)
     return {
       missing: false,
       withinScene:
@@ -119,6 +130,8 @@ async function bubbleGeometryReport(page: Page) {
         bubble.top >= scene.top - 1 &&
         bubble.bottom <= scene.bottom + 1,
       overlaps,
+      overlapNodes,
+      overlapPanels,
       pointerEvents: getComputedStyle(bubbleNode).pointerEvents,
     }
   })
@@ -247,11 +260,14 @@ test('关闭角色台词无气泡，开启时有冷却且不刷屏', async ({ pa
   await startAiGame(page)
   const bubble = page.locator('.dialogue-bubble')
   await expect(bubble).toBeVisible()
+  await expect(bubble).toHaveClass(/pos-0/)
   await expect(bubble.locator('.dialogue-speaker')).toHaveText('青衫客')
   const geometry = await bubbleGeometryReport(page)
   expect(geometry.missing).toBe(false)
   expect(geometry.withinScene).toBe(true)
   expect(geometry.overlaps).toEqual([])
+  expect(geometry.overlapNodes).toBe(0)
+  expect(geometry.overlapPanels).toEqual([])
   expect(geometry.pointerEvents).toBe('none')
   await expect(bubble).toBeHidden({ timeout: 3500 })
 
@@ -261,16 +277,39 @@ test('关闭角色台词无气泡，开启时有冷却且不刷屏', async ({ pa
   const captureGeometry = await bubbleGeometryReport(page)
   expect(captureGeometry.withinScene).toBe(true)
   expect(captureGeometry.overlaps).toEqual([])
+  expect(captureGeometry.overlapNodes).toBe(0)
+  expect(captureGeometry.overlapPanels).toEqual([])
   await expect(bubble).toBeHidden({ timeout: 3500 })
 
   await injectCaptureRecord(page, { seat: 2, capturedOwner: 1, index: 2 })
   await page.waitForTimeout(350)
   await expect(bubble).toHaveCount(0)
 
+  // 其余两个屏幕方位的气泡也不能覆盖棋盘节点或周边面板
+  await injectCaptureRecord(page, { seat: 1, capturedOwner: 0, index: 3 })
+  await expect(bubble).toBeVisible()
+  await expect(bubble).toHaveClass(/pos-1/)
+  const leftGeometry = await bubbleGeometryReport(page)
+  expect(leftGeometry.withinScene).toBe(true)
+  expect(leftGeometry.overlaps).toEqual([])
+  expect(leftGeometry.overlapNodes).toBe(0)
+  expect(leftGeometry.overlapPanels).toEqual([])
+  await expect(bubble).toBeHidden({ timeout: 3500 })
+
+  await injectCaptureRecord(page, { seat: 3, capturedOwner: 0, index: 4 })
+  await expect(bubble).toBeVisible()
+  await expect(bubble).toHaveClass(/pos-3/)
+  const rightGeometry = await bubbleGeometryReport(page)
+  expect(rightGeometry.withinScene).toBe(true)
+  expect(rightGeometry.overlaps).toEqual([])
+  expect(rightGeometry.overlapNodes).toBe(0)
+  expect(rightGeometry.overlapPanels).toEqual([])
+  await expect(bubble).toBeHidden({ timeout: 3500 })
+
   await openSettingsTab(page, '视觉与体验')
   await page.getByRole('button', { name: '角色台词' }).click()
   await closeSettings(page)
-  await injectCaptureRecord(page, { seat: 1, capturedOwner: 3, index: 3 })
+  await injectCaptureRecord(page, { seat: 1, capturedOwner: 3, index: 5 })
   await page.waitForTimeout(350)
   await expect(bubble).toHaveCount(0)
 })
