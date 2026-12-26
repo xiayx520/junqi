@@ -16,6 +16,7 @@ import { Toast } from './components/Toast'
 import { TopBar } from './components/TopBar'
 import type { Seat } from './game/types'
 import { useJunqi } from './store/gameStore'
+import { applyVisualSettingsToDocument } from './theme/applyVisualSettings'
 import { BOARD_SIZE, SCENE_H, SCENE_W } from './ui/constants'
 import {
   DEFAULT_MOBILE_ZOOM,
@@ -277,12 +278,35 @@ export default function App() {
   const colorBlindAssist = useJunqi((state) => state.settings.colorBlindAssist)
   const animationLevel = useJunqi((state) => state.settings.animationLevel)
   const lowPerformanceMode = useJunqi((state) => state.settings.lowPerformanceMode)
+  const theme = useJunqi((state) => state.settings.theme)
+  const pieceSkin = useJunqi((state) => state.settings.pieceSkin)
+  const materialTexture = useJunqi((state) => state.settings.materialTexture)
+  const highContrast = useJunqi((state) => state.settings.highContrast)
+  const uiScale = useJunqi((state) => state.settings.uiScale)
+  const pieceFontSize = useJunqi((state) => state.settings.pieceFontSize)
   useLayoutEffect(() => {
-    const root = document.documentElement
-    root.dataset.colorblind = colorBlindAssist ? 'true' : 'false'
-    root.dataset.animation = animationLevel
-    root.dataset.lowPerformance = lowPerformanceMode ? 'true' : 'false'
-  }, [colorBlindAssist, animationLevel, lowPerformanceMode])
+    applyVisualSettingsToDocument({
+      theme,
+      pieceSkin,
+      materialTexture,
+      colorBlindAssist,
+      animationLevel,
+      lowPerformanceMode,
+      highContrast,
+      uiScale,
+      pieceFontSize,
+    })
+  }, [
+    theme,
+    pieceSkin,
+    materialTexture,
+    colorBlindAssist,
+    animationLevel,
+    lowPerformanceMode,
+    highContrast,
+    uiScale,
+    pieceFontSize,
+  ])
   const replaying = useJunqi((state) => state.replayIndex !== null)
   const latestChatId = useJunqi((state) =>
     state.chatMessages.length > 0

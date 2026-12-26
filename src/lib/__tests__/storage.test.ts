@@ -32,7 +32,7 @@ describe('设置持久化与迁移', () => {
     })
   })
 
-  it('缺省设置包含批次 1 体验字段', () => {
+  it('缺省设置包含批次 1 与批次 2 字段', () => {
     expect(DEFAULT_SETTINGS).toMatchObject({
       colorBlindAssist: false,
       animationLevel: 'full',
@@ -40,6 +40,14 @@ describe('设置持久化与迁移', () => {
       lowPerformanceMode: false,
       battleResultCard: true,
       battleRuleHints: false,
+      theme: 'classic',
+      pieceSkin: 'theme',
+      materialTexture: true,
+      avatarAnimate: true,
+      uiScale: 1,
+      pieceFontSize: 'medium',
+      highContrast: false,
+      volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
     })
   })
 
@@ -70,9 +78,65 @@ describe('设置持久化与迁移', () => {
       lowPerformanceMode: false,
       battleResultCard: true,
       battleRuleHints: false,
+      theme: 'classic',
+      uiScale: 1,
+      volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
     })
     expect(normalizeSettings(null)).toEqual(DEFAULT_SETTINGS)
     expect(normalizeSettings([])).toEqual(DEFAULT_SETTINGS)
+  })
+
+  it('normalizeSettings 校验主题、棋子外观、界面缩放与分类音量', () => {
+    const result = normalizeSettings({
+      theme: 'fieldHQ',
+      pieceSkin: 'unknown',
+      pieceFontSize: 'huge',
+      uiScale: 2,
+      highContrast: 'yes',
+      materialTexture: false,
+      avatarAnimate: false,
+      volumes: { move: -0.5, battle: 2, countdown: 'bad' },
+    })
+    expect(result).toMatchObject({
+      theme: 'classic',
+      pieceSkin: 'theme',
+      pieceFontSize: 'medium',
+      uiScale: 1.15,
+      highContrast: false,
+      materialTexture: false,
+      avatarAnimate: false,
+      volumes: { music: 1, move: 0, battle: 1, countdown: 1 },
+    })
+    expect(normalizeSettings({ uiScale: 0.5 }).uiScale).toBe(0.9)
+    expect(normalizeSettings({ uiScale: 1.07 }).uiScale).toBe(1.07)
+    expect(normalizeSettings({ pieceSkin: 'classic', pieceFontSize: 'large' })).toMatchObject({
+      pieceSkin: 'classic',
+      pieceFontSize: 'large',
+    })
+  })
+
+  it('保存批次 2 视觉与音量设置并可重新读取', () => {
+    saveSettings({
+      ...DEFAULT_SETTINGS,
+      theme: 'classic',
+      pieceSkin: 'classic',
+      materialTexture: false,
+      avatarAnimate: false,
+      uiScale: 1.1,
+      pieceFontSize: 'large',
+      highContrast: true,
+      volumes: { music: 0.2, move: 0.5, battle: 0.25, countdown: 0.75 },
+    })
+    expect(loadSettings()).toMatchObject({
+      theme: 'classic',
+      pieceSkin: 'classic',
+      materialTexture: false,
+      avatarAnimate: false,
+      uiScale: 1.1,
+      pieceFontSize: 'large',
+      highContrast: true,
+      volumes: { music: 0.2, move: 0.5, battle: 0.25, countdown: 0.75 },
+    })
   })
 
   it('读取 v1 设置并迁移到 v2，保留原有字段', () => {

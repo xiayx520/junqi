@@ -39,6 +39,7 @@ import {
   loadProfiles,
   loadSavedLayouts,
   loadSettings,
+  normalizeSettings,
   readFileJson,
   resetProfiles,
   saveProfiles,
@@ -46,7 +47,7 @@ import {
   saveSettings,
   type SavedLayout,
 } from '../lib/storage'
-import { playSound, type SoundKind } from '../lib/sound'
+import { playSound, type SoundKind, type SoundPlaybackSettings } from '../lib/sound'
 import { nodesById } from '../game/board'
 import {
   forgetRoom,
@@ -363,20 +364,20 @@ const flagOwnerOfRecord = (record: MoveRecord | null): Seat | null =>
 const MOVE_TICK_MS = 75
 
 // 走子音按实际经过的落点数量逐格播放；吃子/被吃时先走完再播放战斗音
-const playOutcomeSound = (game: GameState, enabled: boolean) => {
+const playOutcomeSound = (game: GameState, sound: SoundPlaybackSettings) => {
   const record = game.record
   if (!record) {
-    playSound('move', enabled)
+    playSound('move', sound)
     return
   }
   const steps = Math.max(1, (game.lastMove?.path?.length ?? 2) - 1)
-  playSound('move', enabled)
+  playSound('move', sound)
   for (let index = 1; index < steps; index += 1) {
-    window.setTimeout(() => playSound('move', enabled), index * MOVE_TICK_MS)
+    window.setTimeout(() => playSound('move', sound), index * MOVE_TICK_MS)
   }
   if (record.outcome !== 'move') {
     window.setTimeout(
-      () => playSound(soundForOutcome(record), enabled),
+      () => playSound(soundForOutcome(record), sound),
       (steps - 1) * MOVE_TICK_MS + 30,
     )
   }
@@ -505,7 +506,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       setupSelected: null,
       setupErrors: [],
     })
-    playSound('move', settings.sound)
+    playSound('move', settings)
   },
 
   randomizeAllAndStart: () => {
@@ -516,7 +517,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       layouts,
       ...startPartial(layouts, settings, profiles, [...systemLogs, '四家已随机布阵']),
     })
-    playSound('begin', settings.sound)
+    playSound('begin', settings)
   },
 
   selectSetupNode: (nodeId) => {
@@ -540,7 +541,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (!layout[nodeId]) return
     if (!setupSelected) {
       set({ setupSelected: nodeId })
-      playSound('select', settings.sound)
+      playSound('select', settings)
       return
     }
     if (setupSelected === nodeId) {
@@ -554,7 +555,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       setupSelected: null,
       setupErrors: errors,
     })
-    playSound('move', settings.sound)
+    playSound('move', settings)
     if (errors.length) get().showToast(errors[0].message)
   },
 
@@ -575,7 +576,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         setupSelected: null,
         setupErrors: [],
       })
-      playSound('dispatch', current.settings.sound)
+      playSound('dispatch', current.settings)
       get().showToast('阵型已提交，等待其他玩家')
       return
     }
@@ -589,11 +590,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
     const nextConfirmed = { ...confirmed, [setupSeat]: true }
     const logLine = `${seatName(profiles, setupSeat)} 完成布阵`
-    playSound('dispatch', settings.sound)
+    playSound('dispatch', settings)
 
     if (allConfirmed(nextConfirmed)) {
       set(startPartial(layouts, settings, profiles, [...systemLogs, logLine]))
-      window.setTimeout(() => playSound('begin', settings.sound), 320)
+      window.setTimeout(() => playSound('begin', settings), 320)
       return
     }
 
@@ -664,7 +665,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (piece && piece.owner === game.turn) {
       const moves = getLegalMoves(game, nodeId)
       set({ selected: nodeId, legalTargets: moves.map((move) => move.to) })
-      playSound('select', settings.sound)
+      playSound('select', settings)
       if (moves.length === 0) get().showToast('该棋子当前不能移动')
     } else {
       set({ selected: null, legalTargets: [] })
@@ -739,15 +740,15 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         systemLogs: [...baseLogs, `${winnerLabel(next.winner, nextProfiles)}。${note}`],
         replayEvents: nextReplayEvents,
       })
-      playOutcomeSound(next, settings.sound)
+      playOutcomeSound(next, settings)
       if (eliminationSound) {
         window.setTimeout(
-          () => playSound('dead', settings.sound),
+          () => playSound('dead', settings),
           eliminationSoundDelay(next),
         )
       }
       window.setTimeout(
-        () => playSound(next.winner === 'draw' ? 'lose' : 'win', settings.sound),
+        () => playSound(next.winner === 'draw' ? 'lose' : 'win', settings),
         eliminationSound ? eliminationSoundDelay(next) + 560 : 360,
       )
     } else {
@@ -762,10 +763,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         systemLogs: baseLogs,
         replayEvents: nextReplayEvents,
       })
-      playOutcomeSound(next, settings.sound)
+      playOutcomeSound(next, settings)
       if (eliminationSound) {
         window.setTimeout(
-          () => playSound('dead', settings.sound),
+          () => playSound('dead', settings),
           eliminationSoundDelay(next),
         )
       }
@@ -901,7 +902,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             eventLines,
           ),
         })
-        playSound('dead', settings.sound)
+        playSound('dead', settings)
         return
       }
       set({
@@ -921,7 +922,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         ),
       })
       get().showToast(`${name} 跳过/超时累计 5 次，判负`)
-      playSound('dead', settings.sound)
+      playSound('dead', settings)
       return
     }
 
@@ -945,7 +946,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           eventLines,
         ),
       })
-      playSound('dead', settings.sound)
+      playSound('dead', settings)
       return
     }
     set({
@@ -966,7 +967,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     })
     get().showToast(reason === 'timeout' ? '思考超时，本回合已跳过' : '已跳过本回合')
     // 跳过 / 超时后若下一家已无棋可走，同样播放淘汰提示音
-    if (eliminatedOthers.length > 0) playSound('dead', settings.sound)
+    if (eliminatedOthers.length > 0) playSound('dead', settings)
   },
 
   requestDraw: () => {
@@ -1027,7 +1028,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         ),
       })
       get().showToast('其他三家已同意，本局和棋')
-      playSound('lose', settings.sound)
+      playSound('lose', settings)
       return
     }
 
@@ -1040,7 +1041,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         `${name} 请求求和`,
       ]),
     })
-    playSound('select', settings.sound)
+    playSound('select', settings)
   },
 
   acceptDraw: () => {
@@ -1059,7 +1060,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         eventLines,
       ),
     })
-    playSound('lose', state.settings.sound)
+    playSound('lose', state.settings)
   },
 
   declineDraw: (reason) => {
@@ -1077,7 +1078,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       ]),
     })
     get().showToast(timeout ? '求和请求超时，已取消' : '求和请求被拒绝')
-    playSound('select', state.settings.sound)
+    playSound('select', state.settings)
   },
 
   surrender: () => {
@@ -1148,7 +1149,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           eventLines,
         ),
       })
-      playSound('dead', settings.sound)
+      playSound('dead', settings)
       return
     }
 
@@ -1168,7 +1169,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       ),
     })
     get().showToast(`${name} 已投降`)
-    playSound('dead', settings.sound)
+    playSound('dead', settings)
   },
 
   setPieceMark: (pieceId, mark) => {
@@ -1228,7 +1229,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         const recordChanged =
           Boolean(snapshot) && nextRecordIndex > 0 && nextRecordIndex !== previousRecordIndex
         if (recordChanged && snapshot) {
-          playOutcomeSound(snapshot, settings.sound)
+          playOutcomeSound(snapshot, settings)
         }
         // 复盘同样要补“无棋可走”淘汰音：夺旗淘汰已有军旗音，不重复播放
         const flagOwner = flagOwnerOfRecord(snapshot?.record ?? null)
@@ -1240,12 +1241,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             : []
         if (newlyEliminated.some((seat) => seat !== flagOwner) && snapshot) {
           window.setTimeout(
-            () => playSound('dead', settings.sound),
+            () => playSound('dead', settings),
             recordChanged ? eliminationSoundDelay(snapshot) : 0,
           )
         }
       } else {
-        playSound('select', settings.sound)
+        playSound('select', settings)
       }
     }
     set({
@@ -1329,7 +1330,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   setSettings: (patch) => {
     const current = get()
-    const next = { ...current.settings, ...patch }
+    const next = normalizeSettings({
+      ...current.settings,
+      ...patch,
+      volumes: { ...current.settings.volumes, ...(patch.volumes ?? {}) },
+    })
     saveSettings(next)
     const { game, stage, handoff, perspective } = current
     const modeChanged = next.mode !== current.settings.mode
@@ -1805,7 +1810,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const state = get()
     // 对局中主动退出视为逃跑，播放失败音
     if (state.roomStatus === 'play' && !state.spectating && state.mySeat !== null) {
-      playSound('dead', state.settings.sound)
+      playSound('dead', state.settings)
     }
     leaveNetRoom()
     const settings = { ...state.settings, mode: 'hotseat' as const }
@@ -2061,7 +2066,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         kind: effectForOutcome(incoming.record),
         nodeId: incoming.record.to,
       }
-      playOutcomeSound(incoming, state.settings.sound)
+      playOutcomeSound(incoming, state.settings)
       if (effectTimer) window.clearTimeout(effectTimer)
       const effectId = effect.id
       effectTimer = window.setTimeout(() => {
@@ -2074,7 +2079,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const keepReplay = alreadyEnd && state.replayIndex !== null
 
     if (state.roomStatus === 'setup' && you !== null && snapshot.status === 'play') {
-      playSound('begin', state.settings.sound)
+      playSound('begin', state.settings)
     }
     // 只有日志连续增长时才用于判断是否有人投降 / 逃跑 / 判负结束
     const logsContinuous =
@@ -2095,7 +2100,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       !alreadyEnd &&
       newLogs.some((line) => line.includes('投降') || line.includes('逃跑') || line.includes('判负'))
     if (defeatEnded) {
-      playSound('dead', state.settings.sound)
+      playSound('dead', state.settings)
     } else if (
       noMoveEliminated.length > 0 &&
       state.roomStatus === 'play' &&
@@ -2105,7 +2110,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       const recordChanged =
         Boolean(incoming.record) && (incoming.record?.index ?? 0) !== previousRecordIndex
       window.setTimeout(
-        () => playSound('dead', state.settings.sound),
+        () => playSound('dead', state.settings),
         recordChanged ? eliminationSoundDelay(incoming) : 0,
       )
     }
@@ -2140,7 +2145,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
     if (finished) {
       window.setTimeout(
-        () => playSound(incoming.winner === 'draw' ? 'lose' : 'win', state.settings.sound),
+        () => playSound(incoming.winner === 'draw' ? 'lose' : 'win', state.settings),
         360,
       )
     }

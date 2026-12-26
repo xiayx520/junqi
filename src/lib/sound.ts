@@ -1,3 +1,5 @@
+import type { VolumeSettings } from '../game/types'
+
 let ctx: AudioContext | null = null
 
 const ensureContext = (): AudioContext | null => {
@@ -139,6 +141,49 @@ const loadBuffer = (kind: SoundKind, context: AudioContext) => {
   loading.set(kind, request)
 }
 
+export type SoundCategory = 'move' | 'battle' | 'countdown' | 'music'
+
+export interface SoundPlaybackSettings {
+  sound: boolean
+  volumes: VolumeSettings
+}
+
+// 音效与分类的映射集中维护，音量滑杆、静音总开关和后续音乐都以这里为准
+export const SOUND_CATEGORY: Record<SoundKind, SoundCategory> = {
+  select: 'move',
+  move: 'move',
+  dispatch: 'move',
+  begin: 'move',
+  capture: 'battle',
+  fail: 'battle',
+  boom: 'battle',
+  showflag: 'battle',
+  dead: 'battle',
+  win: 'battle',
+  lose: 'battle',
+  timer: 'countdown',
+}
+
+const UNITY_VOLUMES: VolumeSettings = { music: 1, move: 1, battle: 1, countdown: 1 }
+
+const clampVolume = (value: unknown): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1
+  return Math.min(1, Math.max(0, value))
+}
+
+export const resolveSoundCategoryVolume = (
+  kind: SoundKind,
+  settings: SoundPlaybackSettings,
+): number => {
+  if (!settings.sound) return 0
+  return clampVolume(settings.volumes?.[SOUND_CATEGORY[kind]])
+}
+
+export const resolveSoundGain = (
+  kind: SoundKind,
+  settings: SoundPlaybackSettings,
+): number => VOLUME[kind] * resolveSoundCategoryVolume(kind, settings)
+
 export const preloadSounds = () => {
   if (typeof window === 'undefined') return
   const context = ensureContext()
@@ -167,65 +212,75 @@ if (typeof window !== 'undefined') {
   window.addEventListener('keydown', unlock, { capture: true })
 }
 
-const synthesize = (kind: SoundKind, context: AudioContext) => {
+const synthesize = (kind: SoundKind, context: AudioContext, volume = 1) => {
+  const g = (value: number) => value * volume
   switch (kind) {
     case 'select':
-      tone(context, 880, 0.05, 'triangle', 0.06, 0, 660)
-      noise(context, 0.03, 0.025, 2600)
+      tone(context, 880, 0.05, 'triangle', g(0.06), 0, 660)
+      noise(context, 0.03, g(0.025), 2600)
       break
     case 'move':
-      tone(context, 420, 0.08, 'triangle', 0.07, 0, 280)
+      tone(context, 420, 0.08, 'triangle', g(0.07), 0, 280)
       break
     case 'capture':
-      tone(context, 300, 0.1, 'square', 0.06, 0, 120)
-      noise(context, 0.12, 0.08, 1400)
+      tone(context, 300, 0.1, 'square', g(0.06), 0, 120)
+      noise(context, 0.12, g(0.08), 1400)
       break
     case 'fail':
-      tone(context, 190, 0.14, 'sawtooth', 0.06, 0, 70)
-      noise(context, 0.1, 0.05, 500)
+      tone(context, 190, 0.14, 'sawtooth', g(0.06), 0, 70)
+      noise(context, 0.1, g(0.05), 500)
       break
     case 'boom':
-      noise(context, 0.34, 0.2, 900)
-      tone(context, 90, 0.32, 'sawtooth', 0.1, 0, 40)
+      noise(context, 0.34, g(0.2), 900)
+      tone(context, 90, 0.32, 'sawtooth', g(0.1), 0, 40)
       break
     case 'showflag':
       ;[784, 659, 523, 392].forEach((freq, index) =>
-        tone(context, freq, 0.2, 'triangle', 0.08, index * 0.09),
+        tone(context, freq, 0.2, 'triangle', g(0.08), index * 0.09),
       )
-      noise(context, 0.16, 0.04, 700)
+      noise(context, 0.16, g(0.04), 700)
       break
     case 'dead':
-      tone(context, 130, 0.5, 'sine', 0.11, 0, 82)
-      tone(context, 196, 0.44, 'triangle', 0.05, 0.06, 130)
-      noise(context, 0.28, 0.06, 420, 0.02)
+      tone(context, 130, 0.5, 'sine', g(0.11), 0, 82)
+      tone(context, 196, 0.44, 'triangle', g(0.05), 0.06, 130)
+      noise(context, 0.28, g(0.06), 420, 0.02)
       break
     case 'begin':
       ;[392, 523, 659, 784].forEach((freq, index) =>
-        tone(context, freq, 0.22, 'triangle', 0.08, index * 0.1),
+        tone(context, freq, 0.22, 'triangle', g(0.08), index * 0.1),
       )
       break
     case 'dispatch':
-      tone(context, 620, 0.1, 'triangle', 0.07, 0, 780)
-      tone(context, 940, 0.16, 'sine', 0.05, 0.09)
+      tone(context, 620, 0.1, 'triangle', g(0.07), 0, 780)
+      tone(context, 940, 0.16, 'sine', g(0.05), 0.09)
       break
     case 'timer':
-      tone(context, 1046, 0.05, 'square', 0.035, 0, 1046)
+      tone(context, 1046, 0.05, 'square', g(0.035), 0, 1046)
       break
     case 'win':
       ;[392, 523, 659, 784, 1046].forEach((freq, index) =>
-        tone(context, freq, 0.24, 'triangle', 0.09, index * 0.1),
+        tone(context, freq, 0.24, 'triangle', g(0.09), index * 0.1),
       )
       break
     case 'lose':
       ;[392, 330, 262].forEach((freq, index) =>
-        tone(context, freq, 0.25, 'sine', 0.07, index * 0.12),
+        tone(context, freq, 0.25, 'sine', g(0.07), index * 0.12),
       )
       break
   }
 }
 
-export const playSound = (kind: SoundKind, enabled: boolean) => {
-  if (!enabled) return
+// 兼容旧调用传入 boolean；新调用统一传入 settings（含 sound 与分类 volumes）
+export const playSound = (
+  kind: SoundKind,
+  settingsOrEnabled: SoundPlaybackSettings | boolean,
+) => {
+  const settings: SoundPlaybackSettings =
+    typeof settingsOrEnabled === 'boolean'
+      ? { sound: settingsOrEnabled, volumes: UNITY_VOLUMES }
+      : settingsOrEnabled
+  const categoryVolume = resolveSoundCategoryVolume(kind, settings)
+  if (categoryVolume <= 0) return
   const context = ensureContext()
   if (!context) return
   const buffer = buffers.get(kind)
@@ -233,12 +288,12 @@ export const playSound = (kind: SoundKind, enabled: boolean) => {
     const source = context.createBufferSource()
     const gain = context.createGain()
     source.buffer = buffer
-    gain.gain.value = VOLUME[kind]
+    gain.gain.value = resolveSoundGain(kind, settings)
     source.connect(gain)
     gain.connect(context.destination)
     source.start()
     return
   }
   if (SOURCES[kind]) loadBuffer(kind, context)
-  synthesize(kind, context)
+  synthesize(kind, context, categoryVolume)
 }

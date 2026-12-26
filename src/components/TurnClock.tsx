@@ -19,6 +19,7 @@ export function TurnClock() {
   const drawRequester = useJunqi((state) => state.drawRequester)
   const drawDeadline = useJunqi((state) => state.drawDeadline)
   const soundOn = useJunqi((state) => state.settings.sound)
+  const volumes = useJunqi((state) => state.settings.volumes)
 
   const turn = game?.turn ?? null
   const winner = game?.winner ?? null
@@ -67,8 +68,8 @@ export function TurnClock() {
   // 思考时间最后 10 秒每秒播放一次倒计时提示；求和确认倒计时不播放
   useEffect(() => {
     if (!active || drawActive || seconds > 10 || seconds <= 0) return
-    playSound('timer', soundOn)
-  }, [active, drawActive, seconds, soundOn])
+    playSound('timer', { sound: soundOn, volumes })
+  }, [active, drawActive, seconds, soundOn, volumes])
 
   if (!active) return null
 

@@ -63,6 +63,7 @@ function visibleOverlapReport(card: Element, selectors: string) {
 test('体验设置持久化、色弱辅助与减动效生效，并保留原有落点与路径提示', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: '设置' }).click()
+  await page.getByRole('tab', { name: '视觉与体验' }).click()
   await page.getByRole('button', { name: '减弱动画' }).click()
   await page.getByRole('button', { name: '简化特效' }).click()
   await page.getByRole('button', { name: '色弱辅助' }).click()
@@ -90,6 +91,7 @@ test('体验设置持久化、色弱辅助与减动效生效，并保留原有�
   await expect(html).toHaveAttribute('data-animation', 'reduced')
   await expect(html).toHaveAttribute('data-colorblind', 'true')
   await page.getByRole('button', { name: '设置' }).click()
+  await page.getByRole('tab', { name: '视觉与体验' }).click()
   await expect(page.getByRole('button', { name: '减弱动画' })).toHaveClass(/active/)
   await expect(page.getByRole('button', { name: '色弱辅助' })).toHaveClass(/\bon\b/)
   await page.getByRole('button', { name: '关闭' }).click()

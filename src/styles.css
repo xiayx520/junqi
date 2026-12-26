@@ -1,3 +1,6 @@
+@import './theme/tokens.css';
+@import './theme/themes/classic.css';
+
 :root {
   --gold: #e3bd6a;
   --gold-deep: #9a7428;
@@ -39,10 +42,7 @@
   transform-origin: top left;
   border: 3px solid #17220e;
   border-radius: 6px;
-  background:
-    radial-gradient(ellipse at 50% 42%, rgba(137, 158, 76, 0.52), transparent 62%),
-    radial-gradient(ellipse at 50% 48%, #5e7134 0%, #455726 48%, #2c3b19 78%, #1d2a11 100%),
-    #2d3c1a;
+  background: var(--scene-bg);
   box-shadow:
     inset 0 0 120px rgba(0, 0, 0, 0.72),
     inset 0 0 0 2px rgba(150, 170, 92, 0.18),
@@ -115,10 +115,9 @@
   align-items: center;
   gap: 14px;
   padding: 0 10px 0 12px;
-  border: 1px solid #73823e;
+  border: 1px solid var(--panel-edge);
   border-radius: 5px;
-  background:
-    linear-gradient(180deg, rgba(104, 118, 56, 0.95), rgba(47, 58, 27, 0.98) 52%, rgba(27, 36, 15, 0.98));
+  background: var(--topbar-bg);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.25),
     inset 0 -2px 4px rgba(0, 0, 0, 0.45),
@@ -298,8 +297,7 @@
   overflow: hidden;
   border-radius: 10px;
   border: 1px solid rgba(178, 195, 116, 0.55);
-  background:
-    linear-gradient(180deg, rgba(45, 59, 27, 0.9), rgba(21, 31, 13, 0.94) 62%, rgba(13, 20, 8, 0.96));
+  background: var(--player-card-bg);
   box-shadow:
     inset 0 1px 0 rgba(255, 246, 205, 0.12),
     inset 0 0 0 1px rgba(12, 18, 7, 0.4),
@@ -1159,39 +1157,27 @@
 }
 
 .piece.owner-0 {
-  background: linear-gradient(180deg, #a8d95a 0%, #6aa528 46%, #3f6d12 100%);
-  border-color: #d4f295;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.5),
-    inset 0 -3px 5px rgba(0, 0, 0, 0.32),
-    0 3px 5px rgba(0, 0, 0, 0.45);
+  background: var(--piece-0-bg);
+  border-color: var(--piece-0-border);
+  box-shadow: var(--piece-shadow);
 }
 
 .piece.owner-1 {
-  background: linear-gradient(180deg, #63b1e8 0%, #2a74b4 46%, #144471 100%);
-  border-color: #a9d9ff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.5),
-    inset 0 -3px 5px rgba(0, 0, 0, 0.32),
-    0 3px 5px rgba(0, 0, 0, 0.45);
+  background: var(--piece-1-bg);
+  border-color: var(--piece-1-border);
+  box-shadow: var(--piece-shadow);
 }
 
 .piece.owner-2 {
-  background: linear-gradient(180deg, #f6ad55 0%, #cd6c1d 46%, #8e3c06 100%);
-  border-color: #ffd494;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.5),
-    inset 0 -3px 5px rgba(0, 0, 0, 0.32),
-    0 3px 5px rgba(0, 0, 0, 0.45);
+  background: var(--piece-2-bg);
+  border-color: var(--piece-2-border);
+  box-shadow: var(--piece-shadow);
 }
 
 .piece.owner-3 {
-  background: linear-gradient(180deg, #c783e8 0%, #8547b0 46%, #4d1f70 100%);
-  border-color: #e9b8ff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.5),
-    inset 0 -3px 5px rgba(0, 0, 0, 0.32),
-    0 3px 5px rgba(0, 0, 0, 0.45);
+  background: var(--piece-3-bg);
+  border-color: var(--piece-3-border);
+  box-shadow: var(--piece-shadow);
 }
 
 .piece-label {
@@ -1199,7 +1185,7 @@
   z-index: 1;
   color: #fffdf4;
   font-family: 'STKaiti', 'KaiTi', 'Kaiti SC', 'FangSong', serif;
-  font-size: 19px;
+  font-size: var(--piece-font-size);
   font-weight: 1000;
   letter-spacing: 0;
   line-height: 1;
@@ -1210,7 +1196,7 @@
 }
 
 .piece.one-word .piece-label {
-  font-size: 21px;
+  font-size: calc(var(--piece-font-size) + 2px);
 }
 
 /* 暗棋保留所属方的棋子颜色，仅压暗一些以区分未翻开的棋子 */
@@ -1843,8 +1829,7 @@
   overflow: hidden;
   border: 2px solid var(--panel-edge);
   border-radius: 10px;
-  background:
-    linear-gradient(160deg, rgba(92, 109, 49, 0.95), rgba(47, 61, 27, 0.97) 70%);
+  background: var(--stats-panel-bg);
   box-shadow:
     inset 0 0 0 1px rgba(190, 205, 130, 0.18),
     inset 0 0 26px rgba(20, 30, 10, 0.55),
@@ -2097,8 +2082,7 @@
   padding: 10px 12px;
   border: 2px solid var(--panel-edge);
   border-radius: 10px;
-  background:
-    linear-gradient(160deg, rgba(89, 105, 48, 0.94), rgba(43, 55, 25, 0.97));
+  background: var(--step-panel-bg);
   box-shadow:
     inset 0 0 0 1px rgba(185, 202, 122, 0.16),
     inset 0 0 22px rgba(18, 26, 8, 0.55),
@@ -2789,9 +2773,7 @@
   flex-direction: column;
   border-radius: 12px;
   border: 2px solid #b09a56;
-  background:
-    radial-gradient(ellipse at 50% 0%, rgba(116, 134, 68, 0.5), transparent 55%),
-    linear-gradient(160deg, #4f612c 0%, #2b3818 62%, #202b11 100%);
+  background: var(--modal-bg);
   box-shadow:
     inset 0 0 0 1px rgba(255, 235, 180, 0.14),
     inset 0 0 40px rgba(0, 0, 0, 0.35),
@@ -4676,4 +4658,562 @@ html[data-low-performance='true'] .piece.last-move-flash {
     0 0 0 2px #ff3226,
     0 0 8px 2px rgba(255, 55, 30, 0.45),
     0 3px 6px rgba(0, 0, 0, 0.5);
+}
+
+html[data-low-performance='true'] .scene::after {
+  display: none;
+}
+
+/* ---------------- 设置页签与视觉与体验 ---------------- */
+
+.settings-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 0 18px;
+  border-bottom: 1px solid rgba(178, 193, 116, 0.28);
+  background: rgba(20, 28, 12, 0.34);
+}
+
+.settings-tab {
+  flex: 1;
+  height: 36px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #aebb88;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+
+.settings-tab:hover {
+  color: #e8edc9;
+}
+
+.settings-tab.active {
+  color: #fff0bd;
+  border-bottom-color: var(--color-accent);
+  background: linear-gradient(180deg, rgba(227, 189, 106, 0.14), transparent);
+}
+
+.visual-settings .settings-section {
+  margin-bottom: 18px;
+}
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(150, 165, 94, 0.45);
+  background: rgba(24, 34, 13, 0.5);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.theme-card:only-child {
+  grid-column: 1 / -1;
+}
+
+.theme-card:hover {
+  border-color: rgba(214, 228, 154, 0.8);
+}
+
+.theme-card.active {
+  border-color: var(--color-accent);
+  background: linear-gradient(160deg, rgba(126, 141, 68, 0.55), rgba(45, 57, 25, 0.7));
+  box-shadow:
+    0 0 0 1px rgba(227, 189, 106, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.theme-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.theme-card-head b {
+  font-size: 14px;
+  color: var(--color-accent-soft);
+}
+
+.theme-card-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 8px;
+  font-size: 9.5px;
+  color: #d7e1b7;
+  background: rgba(20, 30, 11, 0.55);
+  border: 1px solid rgba(190, 205, 130, 0.32);
+}
+
+.theme-card.active .theme-card-badge {
+  color: #432b06;
+  border-color: #f6d786;
+  background: linear-gradient(180deg, #f6d786, #d79c33);
+}
+
+.theme-card p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #b9c598;
+}
+
+.theme-palette {
+  display: flex;
+  gap: 6px;
+}
+
+.theme-palette span {
+  width: 22px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 248, 220, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.range-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--color-text);
+}
+
+.range-row-label {
+  flex: 0 0 84px;
+  font-size: 11.5px;
+  color: #bcc79b;
+}
+
+.range-row input[type='range'] {
+  flex: 1;
+  min-width: 120px;
+  height: 18px;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.range-row-value {
+  flex: 0 0 44px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #f1df9b;
+}
+
+.range-row-hint {
+  flex: 1 0 100%;
+  margin-top: -4px;
+  padding-left: 94px;
+  font-size: 10px;
+  color: #93a073;
+}
+
+.range-row.is-reserved input[type='range'] {
+  opacity: 0.8;
+}
+
+.volume-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 7px;
+}
+
+.visual-reset-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding: 4px 0 2px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: #93a073;
+}
+
+/* ---------------- UI 缩放（仅 HUD / 文字 / 控件，不改棋盘坐标） ---------------- */
+
+.game-title {
+  font-size: calc(19px * var(--ui-scale));
+}
+
+.game-subtitle,
+.mode-chip {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.top-btn {
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.player-name {
+  font-size: calc(12.5px * var(--ui-scale));
+}
+
+.relation-tag,
+.ai-chip {
+  font-size: calc(8.5px * var(--ui-scale));
+}
+
+.view-corner {
+  font-size: calc(9px * var(--ui-scale));
+}
+
+.seat-chip {
+  font-size: calc(9px * var(--ui-scale));
+}
+
+.acting-ribbon {
+  font-size: calc(9px * var(--ui-scale));
+}
+
+.panel-strip {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.info-fields {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.log-head {
+  font-size: calc(10px * var(--ui-scale));
+}
+
+.log-body {
+  font-size: calc(10.5px * var(--ui-scale));
+  line-height: 1.6;
+}
+
+.info-waiting,
+.online-wait-chip {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.mark-hint {
+  font-size: calc(10.5px * var(--ui-scale));
+}
+
+.step-label {
+  font-size: calc(15px * var(--ui-scale));
+}
+
+.step-count {
+  font-size: calc(10px * var(--ui-scale));
+}
+
+.step-locked {
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.side-actions .btn {
+  font-size: calc(13px * var(--ui-scale));
+}
+
+.btn {
+  font-size: calc(13px * var(--ui-scale));
+}
+
+.btn-mini {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.quick-chat-head {
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.chat-tab,
+.chat-input input {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.quick-chat-toggle,
+.quick-phrase-list button,
+.chat-line {
+  font-size: calc(11.5px * var(--ui-scale));
+}
+
+.comment-box textarea,
+.setup-player {
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.comment-badge {
+  font-size: calc(10px * var(--ui-scale));
+}
+
+.score-title {
+  font-size: calc(14px * var(--ui-scale));
+}
+
+.score-team,
+.score-vs {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.card-takeover,
+.card-swap {
+  font-size: calc(10px * var(--ui-scale));
+}
+
+.view-switch {
+  font-size: calc(11.5px * var(--ui-scale));
+}
+
+.setup-hint {
+  font-size: calc(9px * var(--ui-scale));
+}
+
+.setup-buttons .btn-mini {
+  font-size: calc(10.5px * var(--ui-scale));
+}
+
+.modal-head h2 {
+  font-size: calc(22px * var(--ui-scale));
+}
+
+.modal-head p {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.settings-section h3,
+.help-grid h3 {
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.option-card b {
+  font-size: calc(13px * var(--ui-scale));
+}
+
+.option-card span {
+  font-size: calc(10px * var(--ui-scale));
+}
+
+.segmented button {
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.toggle {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.settings-field > span,
+.theme-card p,
+.range-row-label {
+  font-size: calc(11.5px * var(--ui-scale));
+}
+
+.name-editor input,
+.layout-toolbar input,
+.range-row-value {
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.stat-chip b {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.stat-chip span,
+.import-note,
+.range-row-hint {
+  font-size: calc(10px * var(--ui-scale));
+}
+
+.settings-tab {
+  font-size: calc(13px * var(--ui-scale));
+}
+
+.theme-card-head b {
+  font-size: calc(14px * var(--ui-scale));
+}
+
+.modal-body .btn {
+  font-size: calc(13px * var(--ui-scale));
+}
+
+.modal-body .btn-mini {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.modal-body .reset-btn,
+.layout-toolbar .btn {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.handoff-btn {
+  font-size: calc(15px * var(--ui-scale));
+}
+
+.help-grid p,
+.help-grid li {
+  font-size: calc(11.5px * var(--ui-scale));
+}
+
+.help-source {
+  font-size: calc(10.5px * var(--ui-scale));
+}
+
+.level-grid span {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.result-row {
+  font-size: calc(11.5px * var(--ui-scale));
+}
+
+.result-row.head {
+  font-size: calc(10px * var(--ui-scale));
+}
+
+.result-hero h3 {
+  font-size: calc(17px * var(--ui-scale));
+}
+
+.result-hero p {
+  font-size: calc(11px * var(--ui-scale));
+}
+
+.import-drop b {
+  font-size: calc(13px * var(--ui-scale));
+}
+
+.import-drop span {
+  font-size: calc(10.5px * var(--ui-scale));
+}
+
+/* ---------------- 高对比度 ---------------- */
+
+html[data-high-contrast='true'] {
+  --color-text: #fffbe6;
+  --color-text-strong: #ffffff;
+  --color-text-muted: #e8edcf;
+  --panel-edge: #e8cf7d;
+  --color-panel-edge: #e8cf7d;
+  --marker-empty: #ffe46a;
+  --marker-capture: #ff4a30;
+}
+
+html[data-high-contrast='true'] .topbar,
+html[data-high-contrast='true'] .player-card,
+html[data-high-contrast='true'] .stats-panel,
+html[data-high-contrast='true'] .step-panel,
+html[data-high-contrast='true'] .modal,
+html[data-high-contrast='true'] .comment-box,
+html[data-high-contrast='true'] .quick-chat-panel,
+html[data-high-contrast='true'] .side-actions .btn,
+html[data-high-contrast='true'] .setup-bar {
+  border-color: #f2dc8e;
+}
+
+html[data-high-contrast='true'] .game-subtitle,
+html[data-high-contrast='true'] .seat-chip,
+html[data-high-contrast='true'] .log-body,
+html[data-high-contrast='true'] .info-fields,
+html[data-high-contrast='true'] .panel-strip,
+html[data-high-contrast='true'] .step-locked,
+html[data-high-contrast='true'] .import-note,
+html[data-high-contrast='true'] .range-row-label,
+html[data-high-contrast='true'] .range-row-hint,
+html[data-high-contrast='true'] .theme-card p {
+  color: #f5f7e6;
+}
+
+html[data-high-contrast='true'] .piece-label {
+  text-shadow:
+    0 1px 0 #000,
+    0 0 3px #000,
+    0 0 5px rgba(0, 0, 0, 0.85);
+}
+
+html[data-high-contrast='true'] .move-marker.empty {
+  border: 2px solid #fff;
+  box-shadow:
+    0 0 0 2px #111,
+    0 0 0 4px #ffe46a,
+    0 0 12px #ffe46a;
+}
+
+html[data-high-contrast='true'] .move-marker.capture {
+  border: 3px solid #fff;
+  box-shadow:
+    0 0 0 2px #c51d0e,
+    0 0 12px #ff4a30,
+    inset 0 0 8px rgba(255, 74, 48, 0.45);
+}
+
+html[data-high-contrast='true'] .last-move-frame {
+  border-color: #fff;
+  box-shadow:
+    0 0 0 2px #b8170d,
+    0 0 10px #ff3226;
+}
+
+html[data-high-contrast='true'] .option-card,
+html[data-high-contrast='true'] .segmented,
+html[data-high-contrast='true'] .toggle,
+html[data-high-contrast='true'] .theme-card {
+  border-color: rgba(242, 220, 142, 0.8);
+}
+
+html[data-high-contrast='true'] .segmented button {
+  color: #f2f5e4;
+}
+
+html[data-high-contrast='true'] .segmented button.active {
+  background: linear-gradient(180deg, #a9bd5e, #5c722f);
+  color: #fff;
+}
+
+/* ---------------- 移动端设置页适配 ---------------- */
+
+.scene.mobile .settings-tabs {
+  padding: 0 10px;
+}
+
+.scene.mobile .settings-tab {
+  height: 40px;
+  font-size: 13px;
+}
+
+.scene.mobile .theme-grid {
+  grid-template-columns: 1fr;
+}
+
+.scene.mobile .theme-card:only-child {
+  grid-column: auto;
+}
+
+.scene.mobile .range-row-label {
+  flex-basis: 78px;
+}
+
+.scene.mobile .range-row-hint {
+  padding-left: 0;
+}
+
+.scene.mobile .range-row input[type='range'] {
+  min-width: 100px;
+}
+
+.scene.mobile .visual-settings .settings-section {
+  margin-bottom: 16px;
+}
+
+.scene.mobile .visual-reset-row {
+  padding-bottom: 8px;
 }

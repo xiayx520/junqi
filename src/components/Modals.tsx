@@ -6,18 +6,21 @@ import type { Seat, VisibilityMode } from '../game/types'
 import { getOnlineName, setOnlineName } from '../net/client'
 import { DRAW_SECONDS } from '../net/protocol'
 import { useJunqi } from '../store/gameStore'
+import { VisualSettings } from './VisualSettings'
 function ModalShell({
   title,
   subtitle,
   onClose,
   children,
   wide,
+  tabs,
 }: {
   title: string
   subtitle?: string
   onClose: () => void
   children: ReactNode
   wide?: boolean
+  tabs?: ReactNode
 }) {
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
@@ -34,6 +37,11 @@ function ModalShell({
             ×
           </button>
         </div>
+        {tabs && (
+          <div className="settings-tabs" role="tablist" aria-label="设置分类">
+            {tabs}
+          </div>
+        )}
         <div className="modal-body">{children}</div>
       </div>
     </div>
@@ -76,6 +84,7 @@ function NameEditor({ seat, name }: { seat: Seat; name: string }) {
 export function SettingsModal() {
   const state = useJunqi()
   const [confirmReset, setConfirmReset] = useState(false)
+  const [tab, setTab] = useState<'system' | 'visual'>('system')
 
   const visibilityOptions: Array<{ value: VisibilityMode; title: string; desc: string }> = [
     { value: 'open', title: '全明', desc: '四家棋子全部可见，适合学习规则与同屏观战。' },
@@ -88,7 +97,32 @@ export function SettingsModal() {
       title="设置"
       subtitle="所有设置自动保存在本机浏览器"
       onClose={() => state.closeModal()}
+      wide={tab === 'visual'}
+      tabs={
+        <>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'system'}
+            className={`settings-tab${tab === 'system' ? ' active' : ''}`}
+            onClick={() => setTab('system')}
+          >
+            对战与系统
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'visual'}
+            className={`settings-tab${tab === 'visual' ? ' active' : ''}`}
+            onClick={() => setTab('visual')}
+          >
+            视觉与体验
+          </button>
+        </>
+      }
     >
+      {tab === 'system' ? (
+        <>
       <section className="settings-section">
         <h3>对战模式</h3>
         <div className="option-row">
@@ -208,123 +242,8 @@ export function SettingsModal() {
       </section>
 
       <section className="settings-section">
-        <h3>棋子文字</h3>
-        <div className="segmented">
-          <button
-            type="button"
-            className={state.settings.wordMode === 'two' ? 'active' : ''}
-            onClick={() => state.setSettings({ wordMode: 'two' })}
-          >
-            双字模式
-          </button>
-          <button
-            type="button"
-            className={state.settings.wordMode === 'one' ? 'active' : ''}
-            onClick={() => state.setSettings({ wordMode: 'one' })}
-          >
-            单字模式
-          </button>
-        </div>
-      </section>
-
-      <section className="settings-section">
-        <h3>体验与反馈</h3>
-        <div className="settings-field">
-          <span>动画</span>
-          <div className="segmented">
-            <button
-              type="button"
-              className={state.settings.animationLevel === 'full' ? 'active' : ''}
-              onClick={() => state.setSettings({ animationLevel: 'full' })}
-            >
-              完整动画
-            </button>
-            <button
-              type="button"
-              className={state.settings.animationLevel === 'reduced' ? 'active' : ''}
-              onClick={() => state.setSettings({ animationLevel: 'reduced' })}
-            >
-              减弱动画
-            </button>
-          </div>
-        </div>
-        <div className="settings-field">
-          <span>战斗特效</span>
-          <div className="segmented">
-            <button
-              type="button"
-              className={state.settings.battleFxLevel === 'full' ? 'active' : ''}
-              onClick={() => state.setSettings({ battleFxLevel: 'full' })}
-            >
-              完整特效
-            </button>
-            <button
-              type="button"
-              className={state.settings.battleFxLevel === 'simple' ? 'active' : ''}
-              onClick={() => state.setSettings({ battleFxLevel: 'simple' })}
-            >
-              简化特效
-            </button>
-          </div>
-        </div>
+        <h3>视角</h3>
         <div className="toggle-row">
-          <button
-            type="button"
-            className={`toggle ${state.settings.colorBlindAssist ? 'on' : ''}`}
-            onClick={() =>
-              state.setSettings({ colorBlindAssist: !state.settings.colorBlindAssist })
-            }
-          >
-            <span className="knob" />
-            色弱辅助
-          </button>
-          <button
-            type="button"
-            className={`toggle ${state.settings.battleResultCard ? 'on' : ''}`}
-            onClick={() =>
-              state.setSettings({ battleResultCard: !state.settings.battleResultCard })
-            }
-          >
-            <span className="knob" />
-            战斗结果卡
-          </button>
-          <button
-            type="button"
-            className={`toggle ${state.settings.battleRuleHints ? 'on' : ''}`}
-            onClick={() =>
-              state.setSettings({ battleRuleHints: !state.settings.battleRuleHints })
-            }
-          >
-            <span className="knob" />
-            规则原因提示
-          </button>
-          <button
-            type="button"
-            className={`toggle ${state.settings.lowPerformanceMode ? 'on' : ''}`}
-            onClick={() =>
-              state.setSettings({ lowPerformanceMode: !state.settings.lowPerformanceMode })
-            }
-          >
-            <span className="knob" />
-            低性能模式
-          </button>
-        </div>
-        <p className="import-note">
-          减弱动画会停止循环闪烁并缩短最后一步强调；简化特效会关闭爆炸粒子；低性能模式额外关闭纹理混合、背景模糊和发光滤镜。
-        </p>
-      </section>
-
-      <section className="settings-section">
-        <h3>声效与视角</h3>
-        <div className="toggle-row">
-          <button
-            type="button"
-            className={`toggle ${state.settings.sound ? 'on' : ''}`}
-            onClick={() => state.setSettings({ sound: !state.settings.sound })}
-          >
-            <span className="knob" />
-            音效
-          </button>
           <button
             type="button"
             className={`toggle ${state.settings.autoRotate ? 'on' : ''}`}
@@ -372,6 +291,10 @@ export function SettingsModal() {
           {confirmReset ? '再次点击确认重置' : '重置全部战绩'}
         </button>
       </section>
+        </>
+      ) : (
+        <VisualSettings />
+      )}
     </ModalShell>
   )
 }

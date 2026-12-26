@@ -118,6 +118,19 @@ export type AnimationLevel = 'full' | 'reduced'
 
 export type BattleFxLevel = 'full' | 'simple'
 
+export type ThemeId = 'classic' | 'fieldHQ'
+
+export type PieceSkinId = 'theme' | 'classic'
+
+export type PieceFontSize = 'small' | 'medium' | 'large'
+
+export interface VolumeSettings {
+  music: number
+  move: number
+  battle: number
+  countdown: number
+}
+
 export interface Settings {
   mode: BattleMode
   visibility: VisibilityMode
@@ -132,6 +145,14 @@ export interface Settings {
   lowPerformanceMode: boolean
   battleResultCard: boolean
   battleRuleHints: boolean
+  theme: ThemeId
+  pieceSkin: PieceSkinId
+  materialTexture: boolean
+  avatarAnimate: boolean
+  uiScale: number
+  pieceFontSize: PieceFontSize
+  highContrast: boolean
+  volumes: VolumeSettings
 }
 
 export interface PlayerProfile {
