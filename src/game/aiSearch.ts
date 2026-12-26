@@ -3,7 +3,6 @@ import { eliminateSeat, resolveCombat, teamOfSeat } from './engine.ts'
 import { materialEval, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
 import {
-  engineerTargetApproachBonus,
   enemyFlagTargets,
   flagConversionBonus,
   offenseObjectiveBonus,
@@ -777,20 +776,13 @@ export const chooseMcts = (
       .slice(0, 4)
       .map((item) => item.key),
   )
-  // MCTS 根节点对工兵着法做职责收敛：每个工兵只保留当前评分最高的一手
-// （排雷 / 高疑似炸弹目标推进 / 已可夺旗），避免搜索树让工兵脱离职责四处试探。
-  const engineerMoveScores = moves.map((move) => {
+  // MCTS 根节点对工兵着法做职责收敛：每个工兵只保留当前根先验最高的一手
+  // （排雷 / 高疑似炸弹目标推进 / 已可夺旗，且已包含战术、防折返与威胁修正），
+  // 避免搜索树让工兵脱离职责四处试探，或把刚出营又折返的着法误判为职责着法。
+  const engineerMoveScores = moves.map((move, index) => {
     const attacker = game.board[move.from]
     if (!attacker || attacker.type !== 'engineer') return null
-    const flagBonus = flagConversionBonus(game, seat, move, belief, tuning)
-    if (game.board[move.to]) {
-      return tacticalBonus(game, seat, move, belief) + flagBonus
-    }
-    return (
-      engineerTargetApproachBonus(game, seat, move, belief) +
-      offenseObjectiveBonus(game, seat, move, belief) +
-      flagBonus
-    )
+    return priors[index] ?? 0
   })
   const bestEngineerMove = new Map<string, { key: string; score: number }>()
   moves.forEach((move, index) => {
@@ -845,7 +837,6 @@ export const chooseMcts = (
       (a, b) =>
         Number(b.forced) - Number(a.forced) ||
         Number(b.conversion) - Number(a.conversion) ||
-        Number(b.engineerObjective) - Number(a.engineerObjective) ||
         b.prior - a.prior ||
         moveKey(a.move).localeCompare(moveKey(b.move)),
     )

@@ -19,7 +19,15 @@ import { homeNodeId, nodesById, railNodeIds } from '../board'
 import { createGame } from '../engine'
 import { getAllLegalMoves } from '../moves'
 import { mulberry32 } from '../setup'
-import type { GameState, Layout, Move, PieceType, Seat, VisibilityMode } from '../types'
+import type {
+  GameState,
+  Layout,
+  Move,
+  MoveRecord,
+  PieceType,
+  Seat,
+  VisibilityMode,
+} from '../types'
 
 const emptyLayouts = (): Record<Seat, Layout> => ({ 0: {}, 1: {}, 2: {}, 3: {} })
 
@@ -127,6 +135,83 @@ describe('工兵职责化与高疑似炸弹处理', () => {
     expect(closer).toBeDefined()
     expect(engineerTargetApproachBonus(game, 0, closer!, belief)).toBeGreaterThan(0)
     if (farther) expect(engineerTargetApproachBonus(game, 0, farther, belief)).toBe(0)
+  })
+
+  it('工兵离开行营但未朝目标推进时不再获得无条件出营奖励', () => {
+    const campNode = homeNodeId(0, 2, 1)
+    const mineNode = homeNodeId(1, 1, 1)
+    const exitAway = homeNodeId(0, 1, 1)
+    const game = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [campNode, 'engineer', 0],
+      [homeNodeId(1, 0, 1), 'flag', 1],
+      [mineNode, 'mine', 1],
+    ])
+    const belief = buildBelief(game, 0, 'open')
+    const engineer = game.board[campNode]!
+    expect(assignEngineerTargets(game, 0, belief).get(engineer.id)?.nodeId).toBe(mineNode)
+    expect(nodesById[campNode]?.kind).toBe('camp')
+    expect(nodesById[exitAway]?.kind).not.toBe('camp')
+    const move: Move = { from: campNode, to: exitAway }
+    expect(boardDistance(exitAway, mineNode)).toBeGreaterThanOrEqual(
+      boardDistance(campNode, mineNode),
+    )
+    expect(engineerTargetApproachBonus(game, 0, move, belief)).toBe(0)
+  })
+
+  it('MCTS 根节点不会把刚出营又折返的工兵着法当作职责着法强行优先', () => {
+    const campNode = homeNodeId(0, 2, 1)
+    const previousNode = homeNodeId(0, 1, 1)
+    const blockerNodes = [
+      homeNodeId(0, 2, 0),
+      homeNodeId(0, 3, 1),
+      homeNodeId(0, 2, 2),
+      homeNodeId(0, 1, 0),
+      homeNodeId(0, 1, 2),
+      homeNodeId(0, 3, 0),
+      homeNodeId(0, 3, 2),
+    ]
+    const game = stateWith([
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [campNode, 'engineer', 0],
+      ...blockerNodes.map(
+        (nodeId) => [nodeId, 'platoonCommander', 0] as [string, PieceType, Seat],
+      ),
+      [homeNodeId(1, 0, 1), 'flag', 1],
+      [homeNodeId(1, 1, 1), 'mine', 1],
+    ])
+    const engineer = game.board[campNode]!
+    const entryRecord: MoveRecord = {
+      index: 1,
+      seat: 0,
+      from: previousNode,
+      to: campNode,
+      pieceType: 'engineer',
+      pieceId: engineer.id,
+      capturedType: null,
+      capturedOwner: null,
+      outcome: 'move',
+      commanderDown: false,
+    }
+    const moves = getAllLegalMoves(game, 0)
+    const reverse: Move = { from: campNode, to: previousNode }
+    expect(moves.some((move) => move.from === reverse.from && move.to === reverse.to)).toBe(true)
+    const move = chooseAiMove(game, 0, 'open', {
+      difficulty: 'mcts',
+      rng: mulberry32(1),
+      records: [entryRecord],
+      timeBudgetMs: Number.POSITIVE_INFINITY,
+      tuning: {
+        endgameSearchMaxPieces: 0,
+        mctsMaxIterations: 100,
+        mctsWorlds: 4,
+        mctsEndgameWorlds: 4,
+        mctsDepth: 4,
+        mctsEndgameDepth: 4,
+      },
+    })
+    expect(move).not.toBeNull()
+    expect(move?.from === reverse.from && move?.to === reverse.to).toBe(false)
   })
 
   it('多名工兵会分配到不同的排雷目标', () => {

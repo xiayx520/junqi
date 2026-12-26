@@ -456,16 +456,16 @@ export const engineerTargetApproachBonus = (
     return after === 1 ? value + 1.2 : value
   }
   // 堵路导致绕行代价暂时持平：若静态距离确实更近，仍视为朝目标靠近，
-  // 避免工兵在拥堵路口无意义横向空走。
-  const staticBefore = boardDistance(move.from, target.nodeId)
-  const staticAfter = boardDistance(move.to, target.nodeId)
-  if (Number.isFinite(staticBefore) && staticAfter < staticBefore) {
-    return Math.min(1.5, 0.75 * Math.min(2, staticBefore - staticAfter))
+  // 避免工兵在拥堵路口无意义横向空走。若绕行代价实际上升，说明这步在
+  // 加权路线上反而远离目标，不能用静态距离倒挂给出推进奖励，否则会与
+  // “行营内更近 / 出营后更近”的指标切换形成原地进出循环。
+  if (before !== undefined && after !== undefined && after === before) {
+    const staticBefore = boardDistance(move.from, target.nodeId)
+    const staticAfter = boardDistance(move.to, target.nodeId)
+    if (Number.isFinite(staticBefore) && staticAfter < staticBefore) {
+      return Math.min(1.5, 0.75 * Math.min(2, staticBefore - staticAfter))
+    }
   }
-  // 工兵被困在行营时先给出营方向的小额引导，避免因为绕路代价暂未下降而一直蹲营。
-  const fromNode = nodesById[move.from]
-  const toNode = nodesById[move.to]
-  if (fromNode?.kind === 'camp' && toNode?.kind !== 'camp') return 0.8
   return 0
 }
 
