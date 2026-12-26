@@ -1,8 +1,10 @@
 import { memo, useLayoutEffect, useRef } from 'react'
 import { PIECE_DEFS } from '../game/pieces'
+import { seatShape } from '../game/relations'
 import type { Piece, PieceMark, Vec } from '../game/types'
 import { PIECE_H, PIECE_W, travelDuration } from '../ui/constants'
 import { PieceMarkBadge } from './PieceMark'
+import { SeatShapeIcon } from './SeatShapeIcon'
 
 export interface PieceTravel {
   key: number
@@ -20,7 +22,8 @@ interface PieceViewProps {
   invalid: boolean
   active: boolean
   hovered: boolean
-  justMoved: boolean
+  lastMoveState: 'flash' | 'settled' | null
+  colorBlind: boolean
   vertical: boolean
   textRotation: number
   mark: PieceMark | null
@@ -43,7 +46,8 @@ function PieceViewBase({
   invalid,
   active,
   hovered,
-  justMoved,
+  lastMoveState,
+  colorBlind,
   vertical,
   textRotation,
   mark,
@@ -129,10 +133,12 @@ function PieceViewBase({
     invalid ? 'invalid' : '',
     active ? 'active-piece' : '',
     hovered ? 'hovered' : '',
-    justMoved ? 'just-moved' : '',
+    lastMoveState === 'flash' ? 'last-move-flash' : '',
+    lastMoveState === 'settled' ? 'last-move-settled' : '',
   ]
     .filter(Boolean)
     .join(' ')
+  const shape = seatShape(piece.owner)
 
   return (
     <div
@@ -163,6 +169,11 @@ function PieceViewBase({
         </span>
       )}
       <span className="piece-gloss" />
+      {colorBlind && (
+        <span className={`piece-seat-shape shape-${shape}`} aria-hidden="true">
+          <SeatShapeIcon shape={shape} />
+        </span>
+      )}
     </div>
   )
 }
@@ -178,7 +189,8 @@ const arePieceViewPropsEqual = (prev: PieceViewProps, next: PieceViewProps): boo
     prev.invalid !== next.invalid ||
     prev.active !== next.active ||
     prev.hovered !== next.hovered ||
-    prev.justMoved !== next.justMoved ||
+    prev.lastMoveState !== next.lastMoveState ||
+    prev.colorBlind !== next.colorBlind ||
     prev.vertical !== next.vertical ||
     prev.textRotation !== next.textRotation ||
     prev.mark !== next.mark ||

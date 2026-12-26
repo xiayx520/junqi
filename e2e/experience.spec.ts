@@ -1,0 +1,269 @@
+import { expect, test, type Page } from '@playwright/test'
+
+async function completeHotseatSetup(page: Page) {
+  for (let seat = 0; seat < 4; seat += 1) {
+    await page.getByRole('button', { name: '完成调度' }).click()
+    if (seat < 3) {
+      await expect(page.locator('.handoff')).toBeVisible()
+      await page.getByRole('button', { name: '我已准备好' }).click()
+    }
+  }
+  const ready = page.getByRole('button', { name: '我已准备好' })
+  if (await ready.isVisible().catch(() => false)) await ready.click()
+  await expect(page.locator('.mode-chip', { hasText: '本地四人' })).toBeVisible()
+}
+
+async function clickNode(page: Page, nodeId: string) {
+  const hit = page.locator(`button.node-hit[data-node="${nodeId}"]`)
+  await expect(hit).toBeVisible()
+  await hit.click()
+}
+
+async function movePiece(page: Page, from: string, to: string) {
+  await clickNode(page, from)
+  await expect(page.locator('.move-marker').first()).toBeVisible()
+  await clickNode(page, to)
+}
+
+// 热座全明模式下的确定性吃子路线：四家各进中央一步，随后下家进攻上家
+async function playDeterministicCapture(page: Page) {
+  await movePiece(page, 'h0-5-2', 'k2-1')
+  await movePiece(page, 'h1-5-2', 'k1-2')
+  await movePiece(page, 'h2-5-2', 'k0-1')
+  await movePiece(page, 'h3-5-2', 'k1-0')
+  await movePiece(page, 'k2-1', 'k2-2')
+  await movePiece(page, 'k1-2', 'k2-2')
+}
+
+function visibleOverlapReport(card: Element, selectors: string) {
+  const cardRect = card.getBoundingClientRect()
+  const hits: string[] = []
+  for (const part of selectors.split(',')) {
+    for (const node of document.querySelectorAll(part.trim())) {
+      if (node === card || node.contains(card)) continue
+      const style = getComputedStyle(node)
+      if (style.display === 'none' || style.visibility === 'hidden') continue
+      const rect = node.getBoundingClientRect()
+      if (rect.width === 0 || rect.height === 0) continue
+      const overlap =
+        cardRect.left < rect.right &&
+        cardRect.right > rect.left &&
+        cardRect.top < rect.bottom &&
+        cardRect.bottom > rect.top
+      if (overlap) {
+        hits.push(
+          `${part.trim()} ${node.className || node.tagName} [${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)}]`,
+        )
+      }
+    }
+  }
+  return { card: [cardRect.left, cardRect.top, cardRect.right, cardRect.bottom], hits }
+}
+
+test('体验设置持久化、色弱辅助与减动效生效，并保留原有落点与路径提示', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '设置' }).click()
+  await page.getByRole('button', { name: '减弱动画' }).click()
+  await page.getByRole('button', { name: '简化特效' }).click()
+  await page.getByRole('button', { name: '色弱辅助' }).click()
+  await page.getByRole('button', { name: '规则原因提示' }).click()
+  await page.getByRole('button', { name: '低性能模式' }).click()
+
+  const html = page.locator('html')
+  await expect(html).toHaveAttribute('data-animation', 'reduced')
+  await expect(html).toHaveAttribute('data-colorblind', 'true')
+  await expect(html).toHaveAttribute('data-low-performance', 'true')
+
+  const stored = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('junqi.settings.v2') ?? '{}'),
+  )
+  expect(stored).toMatchObject({
+    animationLevel: 'reduced',
+    battleFxLevel: 'simple',
+    colorBlindAssist: true,
+    battleRuleHints: true,
+    lowPerformanceMode: true,
+  })
+
+  await page.getByRole('button', { name: '关闭' }).click()
+  await page.reload()
+  await expect(html).toHaveAttribute('data-animation', 'reduced')
+  await expect(html).toHaveAttribute('data-colorblind', 'true')
+  await page.getByRole('button', { name: '设置' }).click()
+  await expect(page.getByRole('button', { name: '减弱动画' })).toHaveClass(/active/)
+  await expect(page.getByRole('button', { name: '色弱辅助' })).toHaveClass(/\bon\b/)
+  await page.getByRole('button', { name: '关闭' }).click()
+
+  await completeHotseatSetup(page)
+
+  await expect(page.locator('.player-card .relation-tag')).toHaveCount(4)
+  await expect(page.locator('.player-card .relation-tag', { hasText: '我方' })).toHaveCount(1)
+  await expect(page.locator('.player-card .relation-tag', { hasText: '队友' })).toHaveCount(1)
+  await expect(page.locator('.player-card .relation-tag', { hasText: '敌方' })).toHaveCount(2)
+  await expect(page.locator('.player-card .seat-shape')).toHaveCount(4)
+  await expect(page.locator('.alliance-emblem')).toHaveCount(4)
+  await expect(page.locator('.player-card.seat-0 .alliance-emblem')).toBeVisible()
+  await expect(page.locator('.player-card.seat-0 .alliance-emblem')).toHaveClass(/team-0/)
+  await expect(page.locator('.player-card.seat-2 .alliance-emblem')).toHaveClass(/team-0/)
+  await expect(page.locator('.player-card.seat-1 .alliance-emblem')).toHaveClass(/team-1/)
+  await expect.poll(() => page.locator('.piece-seat-shape').count()).toBeGreaterThan(0)
+
+  const animationName = await page
+    .locator('.player-card.active')
+    .evaluate((element) => getComputedStyle(element).animationName)
+  expect(animationName).toBe('none')
+  const beforeDisplay = await page.evaluate(() =>
+    getComputedStyle(document.querySelector('.scene') as Element, '::before').display,
+  )
+  expect(beforeDisplay).toBe('none')
+
+  const arrow = page.locator('.acting-arrow')
+  await expect(arrow).toBeVisible()
+  const arrowReport = await arrow.evaluate((element) => {
+    const arrowRect = element.getBoundingClientRect()
+    const hits: string[] = []
+    for (const node of document.querySelectorAll('.player-card, .topbar')) {
+      if (node.contains(element)) continue
+      const rect = node.getBoundingClientRect()
+      if (
+        arrowRect.left < rect.right &&
+        arrowRect.right > rect.left &&
+        arrowRect.top < rect.bottom &&
+        arrowRect.bottom > rect.top
+      ) {
+        hits.push(node.className)
+      }
+    }
+    return hits
+  })
+  expect(arrowReport).toEqual([])
+
+  await clickNode(page, 'h0-5-2')
+  await expect(page.locator('.move-marker').first()).toBeVisible()
+  await clickNode(page, 'k2-1')
+  await expect(page.locator('.path-arrow').first()).toBeVisible()
+  await expect(page.locator('.piece.last-move-settled')).toHaveCount(1, { timeout: 2000 })
+})
+
+test('设置弹窗内容较长时可在视口内滚动查看完整战绩', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'junqi.settings.v2',
+      JSON.stringify({
+        mode: 'ai',
+        visibility: 'dark',
+        wordMode: 'two',
+        sound: true,
+        autoRotate: true,
+        aiDifficulty: 'mcts',
+        aiTimeBudgetMs: 1600,
+        colorBlindAssist: false,
+        animationLevel: 'full',
+        battleFxLevel: 'full',
+        lowPerformanceMode: false,
+        battleResultCard: true,
+        battleRuleHints: false,
+      }),
+    )
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: '设置' }).click()
+
+  const modal = page.locator('.modal')
+  const modalBox = await modal.boundingBox()
+  expect(modalBox).not.toBeNull()
+  if (!modalBox) return
+  expect(modalBox.y).toBeGreaterThanOrEqual(0)
+  expect(modalBox.y + modalBox.height).toBeLessThanOrEqual(900)
+
+  const body = page.locator('.modal-body')
+  await body.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+  })
+  const stats = page.locator('.settings-section', { hasText: '重置全部战绩' })
+  await expect(stats).toBeVisible()
+  await expect(stats.locator('.stat-chip')).toHaveCount(4)
+  await expect(stats.getByRole('button', { name: '重置全部战绩' })).toBeVisible()
+  const statsBox = await stats.boundingBox()
+  expect(statsBox).not.toBeNull()
+  if (!statsBox) return
+  expect(statsBox.y).toBeGreaterThanOrEqual(modalBox.y)
+  expect(statsBox.y + statsBox.height).toBeLessThanOrEqual(modalBox.y + modalBox.height)
+})
+
+test('桌面端战斗结果卡短暂显示且不遮挡现有界面', async ({ page }) => {
+  await page.goto('/')
+  await completeHotseatSetup(page)
+  await playDeterministicCapture(page)
+
+  const card = page.locator('.battle-result-card')
+  await expect(card).toBeVisible()
+  await expect(card).toContainText(/胜|同归于尽/)
+
+  const report = await card.evaluate(
+    visibleOverlapReport,
+    '.topbar, .score-banner, .player-card, .piece, .move-marker, .stats-panel, .side-actions, .step-panel',
+  )
+  expect(report.hits).toEqual([])
+
+  await expect(card).toBeHidden({ timeout: 3500 })
+  await expect(page.locator('.path-arrow').first()).toBeVisible()
+})
+
+test.describe('移动端体验适配', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  })
+
+  test('移动端战斗结果卡位于棋盘安全区且不遮挡角色卡与棋子', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'junqi.settings.v2',
+        JSON.stringify({
+          mode: 'hotseat',
+          visibility: 'open',
+          wordMode: 'two',
+          sound: true,
+          autoRotate: true,
+          aiDifficulty: 'heuristic',
+          aiTimeBudgetMs: 800,
+          colorBlindAssist: true,
+          animationLevel: 'reduced',
+          battleFxLevel: 'simple',
+          lowPerformanceMode: false,
+          battleResultCard: true,
+          battleRuleHints: true,
+        }),
+      )
+    })
+    await page.goto('/')
+    await expect(page.locator('.scene.mobile')).toBeVisible()
+    await completeHotseatSetup(page)
+
+    await expect(page.locator('.player-card .relation-tag')).toHaveCount(4)
+    await expect(page.locator('.acting-arrow')).toBeHidden()
+    await expect.poll(() => page.locator('.piece-seat-shape').count()).toBeGreaterThan(0)
+
+    await playDeterministicCapture(page)
+    const card = page.locator('.battle-result-card')
+    await expect(card).toBeVisible()
+    await expect(card).toContainText(/胜|同归于尽/)
+
+    const report = await card.evaluate(
+      visibleOverlapReport,
+      '.topbar, .player-card, .piece, .move-marker, .mobile-footer',
+    )
+    expect(report.hits).toEqual([])
+
+    const cardBox = await card.boundingBox()
+    const shellBox = await page.locator('.board-shell').boundingBox()
+    expect(cardBox).not.toBeNull()
+    expect(shellBox).not.toBeNull()
+    if (cardBox && shellBox) {
+      expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(shellBox.y + 1)
+    }
+    await expect(card).toBeHidden({ timeout: 3500 })
+  })
+})

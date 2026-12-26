@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AiController } from './components/AiController'
+import { BattleResultCard } from './components/BattleResultCard'
 import { Board } from './components/Board'
 import { ChatPanel } from './components/ChatPanel'
 import { HandoffOverlay } from './components/HandoffOverlay'
@@ -263,6 +264,7 @@ function MobileBoardStage({
           </div>
         )}
       </div>
+      <BattleResultCard />
     </div>
   )
 }
@@ -272,6 +274,15 @@ export default function App() {
   const mobile = useIsMobile()
   const stage = useJunqi((state) => state.stage)
   const mode = useJunqi((state) => state.settings.mode)
+  const colorBlindAssist = useJunqi((state) => state.settings.colorBlindAssist)
+  const animationLevel = useJunqi((state) => state.settings.animationLevel)
+  const lowPerformanceMode = useJunqi((state) => state.settings.lowPerformanceMode)
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.colorblind = colorBlindAssist ? 'true' : 'false'
+    root.dataset.animation = animationLevel
+    root.dataset.lowPerformance = lowPerformanceMode ? 'true' : 'false'
+  }, [colorBlindAssist, animationLevel, lowPerformanceMode])
   const replaying = useJunqi((state) => state.replayIndex !== null)
   const latestChatId = useJunqi((state) =>
     state.chatMessages.length > 0
@@ -422,6 +433,7 @@ export default function App() {
             <>
               {playerCards}
               <Board />
+              <BattleResultCard />
               <StatsPanel />
               <SideActions />
               <StepPanel />

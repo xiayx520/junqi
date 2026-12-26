@@ -5,21 +5,13 @@ import {
   railTransition,
   roadAdjacency,
 } from './board.ts'
+import { sameSide } from './relations.ts'
 import type { GameState, Move, Piece, Seat } from './types'
-
-// 阵营以对局 teams 为准：双人对战中对位两家会从默认队友改为敌人
-const sameSide = (state: GameState, a: Seat, b: Seat): boolean => {
-  if (a === b) return true
-  const teams = state.teams
-  const teamA = teams?.[a] ?? (a % 2 === 0 ? 0 : 1)
-  const teamB = teams?.[b] ?? (b % 2 === 0 ? 0 : 1)
-  return teamA === teamB
-}
 
 export const canLandOn = (state: GameState, piece: Piece, targetId: string): boolean => {
   const target = state.board[targetId]
   if (!target) return true
-  if (sameSide(state, target.owner, piece.owner)) return false
+  if (sameSide(state.teams, target.owner, piece.owner)) return false
   if (nodesById[targetId].kind === 'camp') return false
   return true
 }
@@ -31,7 +23,7 @@ const isBlockedForRail = (
 ): 'empty' | 'capture' | 'blocked' => {
   const target = state.board[targetId]
   if (!target) return 'empty'
-  if (sameSide(state, target.owner, piece.owner)) return 'blocked'
+  if (sameSide(state.teams, target.owner, piece.owner)) return 'blocked'
   if (nodesById[targetId].kind === 'camp') return 'blocked'
   return 'capture'
 }

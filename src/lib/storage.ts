@@ -1,7 +1,8 @@
-import type { PlayerProfile, Seat, Settings } from '../game/types'
+import type { AnimationLevel, BattleFxLevel, PlayerProfile, Seat, Settings } from '../game/types'
 import type { RelativeLayout } from '../game/setup'
 
-const SETTINGS_KEY = 'junqi.settings.v1'
+const SETTINGS_KEY_V2 = 'junqi.settings.v2'
+const SETTINGS_KEY_V1 = 'junqi.settings.v1'
 const PROFILES_KEY = 'junqi.profiles.v1'
 const LAYOUTS_KEY = 'junqi.layouts.v1'
 
@@ -13,6 +14,12 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRotate: true,
   aiDifficulty: 'heuristic',
   aiTimeBudgetMs: 800,
+  colorBlindAssist: false,
+  animationLevel: 'full',
+  battleFxLevel: 'full',
+  lowPerformanceMode: false,
+  battleResultCard: true,
+  battleRuleHints: false,
 }
 
 export const DEFAULT_PLAYERS: PlayerProfile[] = [
@@ -40,12 +47,70 @@ const writeJson = (key: string, value: unknown) => {
   }
 }
 
-export const loadSettings = (): Settings => ({
-  ...DEFAULT_SETTINGS,
-  ...readJson<Partial<Settings>>(SETTINGS_KEY, {}),
-})
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export const saveSettings = (settings: Settings) => writeJson(SETTINGS_KEY, settings)
+// 合并并校验任意来源的设置对象；旧版本或损坏字段回退默认值
+export const normalizeSettings = (raw: unknown): Settings => {
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS }
+  const bool = (key: keyof Settings, fallback: boolean) =>
+    typeof raw[key] === 'boolean' ? (raw[key] as boolean) : fallback
+  const oneOf = <T extends string>(
+    key: keyof Settings,
+    allowed: readonly T[],
+    fallback: T,
+  ): T => {
+    const value = raw[key]
+    return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+      ? (value as T)
+      : fallback
+  }
+  const budget = raw.aiTimeBudgetMs
+  return {
+    mode: oneOf('mode', ['hotseat', 'ai', 'online'] as const, DEFAULT_SETTINGS.mode),
+    visibility: oneOf('visibility', ['open', 'partner', 'dark'] as const, DEFAULT_SETTINGS.visibility),
+    wordMode: oneOf('wordMode', ['two', 'one'] as const, DEFAULT_SETTINGS.wordMode),
+    sound: bool('sound', DEFAULT_SETTINGS.sound),
+    autoRotate: bool('autoRotate', DEFAULT_SETTINGS.autoRotate),
+    aiDifficulty: oneOf(
+      'aiDifficulty',
+      ['random', 'heuristic', 'search', 'mcts'] as const,
+      DEFAULT_SETTINGS.aiDifficulty,
+    ),
+    aiTimeBudgetMs:
+      typeof budget === 'number' && Number.isFinite(budget) && budget > 0
+        ? Math.round(budget)
+        : DEFAULT_SETTINGS.aiTimeBudgetMs,
+    colorBlindAssist: bool('colorBlindAssist', DEFAULT_SETTINGS.colorBlindAssist),
+    animationLevel: oneOf<AnimationLevel>(
+      'animationLevel',
+      ['full', 'reduced'] as const,
+      DEFAULT_SETTINGS.animationLevel,
+    ),
+    battleFxLevel: oneOf<BattleFxLevel>(
+      'battleFxLevel',
+      ['full', 'simple'] as const,
+      DEFAULT_SETTINGS.battleFxLevel,
+    ),
+    lowPerformanceMode: bool('lowPerformanceMode', DEFAULT_SETTINGS.lowPerformanceMode),
+    battleResultCard: bool('battleResultCard', DEFAULT_SETTINGS.battleResultCard),
+    battleRuleHints: bool('battleRuleHints', DEFAULT_SETTINGS.battleRuleHints),
+  }
+}
+
+export const loadSettings = (): Settings => {
+  const current = readJson<unknown>(SETTINGS_KEY_V2, null)
+  if (isRecord(current)) return normalizeSettings(current)
+  const legacy = readJson<unknown>(SETTINGS_KEY_V1, null)
+  if (!isRecord(legacy)) return { ...DEFAULT_SETTINGS }
+  const migrated = normalizeSettings(legacy)
+  writeJson(SETTINGS_KEY_V2, migrated)
+  return migrated
+}
+
+export const saveSettings = (settings: Settings) => {
+  writeJson(SETTINGS_KEY_V2, normalizeSettings(settings))
+}
 
 export const loadProfiles = (): PlayerProfile[] => {
   const saved = readJson<PlayerProfile[]>(PROFILES_KEY, [])

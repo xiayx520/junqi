@@ -422,6 +422,7 @@ const NodeHit = memo(function NodeHit({
     <button
       type="button"
       className="node-hit"
+      data-node={nodeId}
       aria-label="棋盘落点"
       style={{
         left: x - NODE_HIT / 2,
@@ -456,9 +457,11 @@ function FxParticles() {
 const BoardFx = memo(function BoardFx({
   perspective,
   suppressKind,
+  simpleFx,
 }: {
   perspective: Seat
   suppressKind: BoardEffect['kind'] | null
+  simpleFx: boolean
 }) {
   const effect = useJunqi((state) => state.effect)
   if (!effect) return null
@@ -468,7 +471,7 @@ const BoardFx = memo(function BoardFx({
   const p = toBoardPx(rotatedNodePos(node, perspective))
   return (
     <div key={effect.id} className={`fx fx-${effect.kind}`} style={{ left: p.x, top: p.y }}>
-      {effect.kind === 'boom' && <FxParticles />}
+      {effect.kind === 'boom' && !simpleFx && <FxParticles />}
       <span className="fx-core" />
     </div>
   )
@@ -723,6 +726,31 @@ export const Board = memo(function Board() {
   const lastMove = displayGame?.lastMove ?? null
   const moverSeat = displayGame?.record?.seat ?? null
   const moveRecord = displayGame?.record ?? null
+  const currentMoveKey = moveRecord?.index ?? null
+  const [flashMoveKey, setFlashMoveKey] = useState<number | null>(null)
+  const lastMoveKeyRef = useRef<number | null>(currentMoveKey)
+  const simpleFx = settings.battleFxLevel === 'simple' || settings.lowPerformanceMode
+
+  // 新走子或复盘向前步进时短暂强调最后一步；回退或首次挂载不补闪
+  useEffect(() => {
+    const previous = lastMoveKeyRef.current
+    lastMoveKeyRef.current = currentMoveKey
+    if (currentMoveKey === null || currentMoveKey === previous) return
+    if (previous !== null && currentMoveKey < previous) {
+      setFlashMoveKey(null)
+      return
+    }
+    setFlashMoveKey(currentMoveKey)
+  }, [currentMoveKey])
+
+  useEffect(() => {
+    if (flashMoveKey === null) return
+    const duration =
+      settings.animationLevel === 'reduced' || settings.lowPerformanceMode ? 450 : 1200
+    const timer = window.setTimeout(() => setFlashMoveKey(null), duration)
+    return () => window.clearTimeout(timer)
+  }, [flashMoveKey, settings.animationLevel, settings.lowPerformanceMode])
+
   const movePath = lastMove ? (lastMove.path ?? [lastMove.from, lastMove.to]) : null
   const movePathKey = movePath ? movePath.join('|') : ''
   // 路径点按 movePathKey 缓存，保证未走子时引用稳定，走子棋子的 travel 不会在无关重渲染中变化
@@ -970,9 +998,14 @@ export const Board = memo(function Board() {
               piece.owner === turnSeat &&
               selectedNode !== nodeId
             }
-            justMoved={
+            lastMoveState={
               lastMove?.to === nodeId && moverSeat !== null && piece.owner === moverSeat
+                ? flashMoveKey === moveRecord?.index
+                  ? 'flash'
+                  : 'settled'
+                : null
             }
+            colorBlind={settings.colorBlindAssist}
             vertical={vertical}
             textRotation={textRotation}
             mark={marks[piece.id] ?? null}
@@ -994,7 +1027,8 @@ export const Board = memo(function Board() {
           invalid={false}
           active={false}
           hovered={false}
-          justMoved={false}
+          lastMoveState={null}
+          colorBlind={settings.colorBlindAssist}
           vertical={defenderTerritory !== null && seatIsVertical(defenderTerritory, perspective)}
           textRotation={defenderTilt === -1 ? 90 : defenderTilt === 1 ? -90 : 0}
           mark={null}
@@ -1015,7 +1049,8 @@ export const Board = memo(function Board() {
           invalid={false}
           active={false}
           hovered={false}
-          justMoved
+          lastMoveState={null}
+          colorBlind={settings.colorBlindAssist}
           vertical={ghostTerritory !== null && seatIsVertical(ghostTerritory, perspective)}
           textRotation={ghostTilt === -1 ? 90 : ghostTilt === 1 ? -90 : 0}
           mark={marks[combatGhost.piece.id] ?? null}
@@ -1028,6 +1063,7 @@ export const Board = memo(function Board() {
       <BoardFx
         perspective={perspective}
         suppressKind={delayedImpact ? delayedImpact.kind : null}
+        simpleFx={simpleFx}
       />
 
       {delayedImpact && (
@@ -1040,7 +1076,7 @@ export const Board = memo(function Board() {
             ['--fx-delay' as string]: `${delayedImpact.delay}ms`,
           }}
         >
-          {delayedImpact.kind === 'boom' && <FxParticles />}
+          {delayedImpact.kind === 'boom' && !simpleFx && <FxParticles />}
           <span className="fx-core" />
         </div>
       )}

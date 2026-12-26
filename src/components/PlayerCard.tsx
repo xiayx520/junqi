@@ -1,13 +1,65 @@
 import { memo } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
-import { SEAT_NAMES } from '../game/pieces'
+import { SEAT_NAMES, teamOf } from '../game/pieces'
+import {
+  SEAT_SHAPE_LABELS,
+  seatRelation,
+  seatShape,
+  type SeatRelation,
+} from '../game/relations'
 import type { Seat } from '../game/types'
 import { useJunqi } from '../store/gameStore'
 import { Avatar } from './Avatar'
+import { SeatShapeIcon } from './SeatShapeIcon'
+
+const RELATION_LABELS: Record<SeatRelation, string> = {
+  self: '我方',
+  ally: '队友',
+  enemy: '敌方',
+}
+
+function AllianceEmblem({ team }: { team: 0 | 1 }) {
+  return (
+    <span className={`alliance-emblem team-${team}`} aria-hidden="true">
+      <svg viewBox="0 0 100 100" focusable="false">
+        {team === 0 ? (
+          <>
+            <path
+              d="M50 6 82 20v28c0 22-13 36-32 46C31 84 18 70 18 48V20Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="4"
+            />
+            <path
+              d="M50 24 56 40l17 1-13 10 4 16-14-9-14 9 4-16-13-10 17-1Z"
+              fill="currentColor"
+            />
+          </>
+        ) : (
+          <>
+            <circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" strokeWidth="4" />
+            <circle
+              cx="50"
+              cy="50"
+              r="29"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeDasharray="4 5"
+            />
+            <path d="M50 22 75 68H25Z" fill="currentColor" />
+          </>
+        )}
+      </svg>
+    </span>
+  )
+}
 
 export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const profile = useJunqi((state) => state.profiles.find((item) => item.seat === seat))
   const mode = useJunqi((state) => state.settings.mode)
+  const colorBlindAssist = useJunqi((state) => state.settings.colorBlindAssist)
+  const gameTeams = useJunqi((state) => state.game?.teams)
   const online = mode === 'online'
   const seatInfo = useJunqi((state) => state.roomSeats[seat])
   const perspective = useJunqi((state) => state.perspective)
@@ -39,6 +91,11 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
     mySeat !== null &&
     seat !== mySeat &&
     swapIdle
+  const viewerSeat: Seat | null =
+    mode === 'ai' ? HUMAN_SEAT : online ? mySeat : perspective
+  const relation = seatRelation(viewerSeat, seat, gameTeams)
+  const team = gameTeams?.[seat] ?? teamOf(seat)
+  const shape = seatShape(seat)
 
   // 联机模式下空座位不显示本地默认昵称，用友好占位卡代替
   if (online && !seatInfo) {
@@ -127,12 +184,14 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
             ? 'replay'
             : ''
 
-  return (
+  const mainCard = (
     <div
       className={[
         'player-card',
         `seat-${seat}`,
         `pos-${displayPos}`,
+        `team-${team}`,
+        relation ? `relation-${relation}` : '',
         isAi ? 'ai-player' : '',
         active ? 'active' : '',
         setupActive ? 'setup-active' : '',
@@ -144,6 +203,7 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
         .join(' ')}
     >
       <div className="card-aura" />
+      <AllianceEmblem team={team} />
       <Avatar variant={profile.avatar} className="card-avatar" />
       {canToggleTakeover && (
         <button
@@ -176,11 +236,26 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
         </button>
       )}
       <div className="card-footer">
-        <span className="diamond">◆</span>
+        {relation ? (
+          <span className={`relation-tag relation-${relation}`}>
+            {RELATION_LABELS[relation]}
+          </span>
+        ) : (
+          <span className="diamond">◆</span>
+        )}
         <span className="player-name">{displayName}</span>
         {isAi && <span className="ai-chip">电脑</span>}
         {isSelf && <span className="ai-chip self-chip">你</span>}
         {disconnected && <span className="ai-chip offline-chip">掉线</span>}
+        {colorBlindAssist && (
+          <span
+            className={`seat-shape shape-${shape}`}
+            title={SEAT_SHAPE_LABELS[shape]}
+            aria-hidden="true"
+          >
+            <SeatShapeIcon shape={shape} />
+          </span>
+        )}
         <span className="seat-chip">{SEAT_NAMES[displayPos]}</span>
       </div>
       {(online ? onlineStatus !== null : active || setupActive) && (
@@ -197,5 +272,18 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
       {eliminated && <div className="out-stamp">出局</div>}
       {currentView && <div className="view-corner">当前视角</div>}
     </div>
+  )
+
+  if (!active) return mainCard
+
+  return (
+    <>
+      {mainCard}
+      <span className={`acting-arrow pos-${displayPos}`} aria-hidden="true">
+        <svg viewBox="0 0 24 16" focusable="false">
+          <path d="M12 1 L23 15 L12 10.5 L1 15 Z" />
+        </svg>
+      </span>
+    </>
   )
 })

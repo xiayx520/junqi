@@ -491,6 +491,94 @@
   pointer-events: none;
 }
 
+.alliance-emblem {
+  position: absolute;
+  left: 8px;
+  top: 30px;
+  z-index: 2;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  padding: 3px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  background: rgba(14, 24, 9, 0.82);
+  color: #f1df9b;
+  box-shadow:
+    0 0 8px rgba(241, 223, 155, 0.28),
+    0 2px 4px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.alliance-emblem.team-1 {
+  color: #a9dbff;
+  box-shadow:
+    0 0 8px rgba(169, 219, 255, 0.3),
+    0 2px 4px rgba(0, 0, 0, 0.55);
+}
+
+.alliance-emblem svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.player-card.relation-self {
+  border-color: rgba(190, 224, 142, 0.72);
+}
+
+.player-card.relation-ally {
+  border-color: rgba(126, 206, 236, 0.68);
+}
+
+.player-card.relation-enemy {
+  border-color: rgba(214, 164, 112, 0.58);
+}
+
+.acting-arrow {
+  position: absolute;
+  z-index: 6;
+  width: 24px;
+  height: 16px;
+  color: #ffe08a;
+  filter: drop-shadow(0 0 6px rgba(255, 210, 90, 0.85));
+  pointer-events: none;
+}
+
+.acting-arrow svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  stroke: rgba(74, 45, 6, 0.8);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.acting-arrow.pos-0 {
+  left: 810px;
+  top: 584px;
+  transform: translate(-50%, -50%);
+}
+
+.acting-arrow.pos-1 {
+  left: 999px;
+  top: 421px;
+  transform: translate(-50%, -50%) rotate(-90deg);
+}
+
+.acting-arrow.pos-2 {
+  left: 364px;
+  top: 320px;
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+
+.acting-arrow.pos-3 {
+  left: 166px;
+  top: 423px;
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
 .view-switch {
   position: absolute;
   left: 50%;
@@ -540,6 +628,47 @@
   color: #54b6ff;
   font-size: 10px;
   text-shadow: 0 0 7px rgba(84, 182, 255, 0.85);
+}
+
+.relation-tag {
+  flex: none;
+  padding: 1px 4px;
+  border: 1px solid rgba(150, 165, 94, 0.5);
+  border-radius: 5px;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+.relation-tag.relation-self {
+  border-color: rgba(150, 220, 120, 0.55);
+  background: rgba(32, 68, 22, 0.65);
+  color: #d9f5b5;
+}
+
+.relation-tag.relation-ally {
+  border-color: rgba(110, 200, 235, 0.55);
+  background: rgba(16, 54, 72, 0.65);
+  color: #b8ecff;
+}
+
+.relation-tag.relation-enemy {
+  border-color: rgba(235, 150, 85, 0.55);
+  background: rgba(74, 38, 16, 0.65);
+  color: #ffd2aa;
+}
+
+.seat-shape {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  color: #fff8df;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
 }
 
 .player-name {
@@ -1098,6 +1227,31 @@
   opacity: 0.9;
 }
 
+.seat-shape-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+
+.piece-seat-shape {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  z-index: 3;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  padding: 2.5px;
+  border-radius: 50%;
+  background: #16200d;
+  color: #fff8df;
+  box-shadow:
+    0 0 0 1px rgba(255, 246, 210, 0.85),
+    0 1px 2px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
 /* ---------------- 暗棋背面标记 ---------------- */
 
 .piece-mark {
@@ -1357,23 +1511,36 @@
     0 3px 6px rgba(0, 0, 0, 0.5);
 }
 
-.piece.just-moved {
+.piece.last-move-flash {
   z-index: 4;
-  animation: lastMovePieceBlink 0.9s ease-in-out infinite;
+  animation: lastMovePieceFlash 1.2s ease-out 1;
 }
 
-@keyframes lastMovePieceBlink {
-  0%,
-  100% {
+.piece.last-move-settled {
+  z-index: 4;
+  box-shadow:
+    0 0 0 2px #ff3226,
+    0 0 8px 2px rgba(255, 55, 30, 0.45),
+    0 3px 6px rgba(0, 0, 0, 0.5);
+}
+
+@keyframes lastMovePieceFlash {
+  0% {
     box-shadow:
       0 0 0 2.5px #ff3226,
-      0 0 16px 5px rgba(255, 55, 30, 0.82),
+      0 0 18px 6px rgba(255, 55, 30, 0.9),
       0 3px 6px rgba(0, 0, 0, 0.5);
   }
-  50% {
+  45% {
     box-shadow:
-      0 0 0 2.5px rgba(255, 50, 38, 0.35),
-      0 0 5px 1px rgba(255, 55, 30, 0.2),
+      0 0 0 2.5px #ff3226,
+      0 0 13px 4px rgba(255, 55, 30, 0.65),
+      0 3px 6px rgba(0, 0, 0, 0.5);
+  }
+  100% {
+    box-shadow:
+      0 0 0 2px rgba(255, 50, 38, 0.55),
+      0 0 6px 1px rgba(255, 55, 30, 0.25),
       0 3px 6px rgba(0, 0, 0, 0.5);
   }
 }
@@ -1466,9 +1633,12 @@
   height: 32px;
   border-radius: 7px;
   border: 2.5px solid #ff3226;
+  box-shadow:
+    0 0 8px 2px rgba(255, 55, 30, 0.45),
+    inset 0 0 6px rgba(255, 55, 30, 0.22);
   pointer-events: none;
   transform: translate(-50%, -50%);
-  animation: lastMoveFrameBlink 0.9s ease-in-out infinite;
+  animation: lastMoveFrameFlash 1.2s ease-out 1;
 }
 
 .last-move-frame.vertical {
@@ -1476,19 +1646,24 @@
   height: 44px;
 }
 
-@keyframes lastMoveFrameBlink {
-  0%,
-  100% {
+@keyframes lastMoveFrameFlash {
+  0% {
     box-shadow:
-      0 0 14px 4px rgba(255, 55, 30, 0.85),
-      inset 0 0 10px rgba(255, 55, 30, 0.4);
+      0 0 16px 5px rgba(255, 55, 30, 0.88),
+      inset 0 0 12px rgba(255, 55, 30, 0.45);
     opacity: 1;
   }
-  50% {
+  55% {
     box-shadow:
-      0 0 4px 1px rgba(255, 55, 30, 0.2),
-      inset 0 0 4px rgba(255, 55, 30, 0.1);
-    opacity: 0.55;
+      0 0 10px 3px rgba(255, 55, 30, 0.6),
+      inset 0 0 8px rgba(255, 55, 30, 0.3);
+    opacity: 1;
+  }
+  100% {
+    box-shadow:
+      0 0 8px 2px rgba(255, 55, 30, 0.45),
+      inset 0 0 6px rgba(255, 55, 30, 0.22);
+    opacity: 1;
   }
 }
 
@@ -2586,8 +2761,9 @@
   position: absolute;
   inset: 0;
   z-index: 300;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 24px;
   background:
     radial-gradient(ellipse at 50% 40%, rgba(60, 75, 34, 0.25), transparent 65%),
@@ -2607,7 +2783,8 @@
 
 .modal {
   width: 560px;
-  max-height: 84%;
+  max-height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   border-radius: 12px;
@@ -2638,6 +2815,7 @@
 }
 
 .modal-head {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -2680,6 +2858,8 @@
 }
 
 .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 16px 18px 18px;
   overflow-y: auto;
 }
@@ -2770,6 +2950,24 @@
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.settings-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.settings-field > span {
+  flex: none;
+  width: 56px;
+  font-size: 11.5px;
+  color: #bcc79b;
+}
+
+.settings-field .segmented {
+  flex: 1;
 }
 
 .toggle {
@@ -4245,4 +4443,237 @@
 .mobile-mark-layer .mark-clear {
   height: 38px;
   font-size: 13px;
+}
+
+/* ---------------- 战斗结果卡 ---------------- */
+
+.battle-result-card {
+  --result-accent: #f2d98c;
+  --result-border: rgba(240, 204, 116, 0.72);
+  position: absolute;
+  left: 8px;
+  top: 104px;
+  z-index: 80;
+  box-sizing: border-box;
+  width: 150px;
+  padding: 6px 8px;
+  border: 1px solid var(--result-border);
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, rgba(60, 78, 34, 0.97), rgba(24, 35, 14, 0.97));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 5px 14px rgba(0, 0, 0, 0.5);
+  text-align: center;
+  pointer-events: none;
+  animation: battleResultFade 0.18s ease-out 1;
+}
+
+.battle-result-card.tone-mutual {
+  --result-accent: #ffb07d;
+  --result-border: rgba(255, 138, 92, 0.8);
+}
+
+.battle-result-card.tone-mine {
+  --result-accent: #9aefd0;
+  --result-border: rgba(143, 227, 192, 0.8);
+}
+
+.battle-result-card.tone-flag {
+  --result-accent: #fff0a8;
+  --result-border: rgba(255, 226, 124, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 14px rgba(255, 210, 90, 0.3),
+    0 5px 14px rgba(0, 0, 0, 0.5);
+}
+
+.battle-result-card.tone-attackerLose {
+  --result-accent: #f2c5b5;
+  --result-border: rgba(226, 150, 130, 0.7);
+}
+
+.battle-result-title {
+  color: var(--result-accent);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.7);
+}
+
+.battle-result-detail,
+.battle-result-hint {
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: #c8d3a4;
+}
+
+.battle-result-hint {
+  color: #a9d8c2;
+}
+
+@keyframes battleResultFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------------- 移动端适配 ---------------- */
+
+.scene.mobile .acting-arrow {
+  display: none;
+}
+
+.scene.mobile .alliance-emblem {
+  left: auto;
+  top: auto;
+  right: 5px;
+  bottom: 23px;
+  width: 14px;
+  height: 14px;
+  padding: 2px;
+  box-shadow: none;
+}
+
+.scene.mobile .relation-tag {
+  padding: 0 3px;
+  font-size: 8px;
+  letter-spacing: 0;
+}
+
+.scene.mobile .seat-shape {
+  width: 11px;
+  height: 11px;
+}
+
+.scene.mobile .battle-result-card {
+  left: 50%;
+  top: 6px;
+  width: auto;
+  max-width: min(300px, calc(100% - 24px));
+  padding: 4px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px 8px;
+  transform: translateX(-50%);
+}
+
+.scene.mobile .battle-result-title {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.scene.mobile .battle-result-detail,
+.scene.mobile .battle-result-hint {
+  margin-top: 0;
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+/* ---------------- 减少动画 / 低性能模式 ---------------- */
+
+html[data-animation='reduced'] .player-card.active,
+html[data-animation='reduced'] .player-card.setup-active,
+html[data-animation='reduced'] .piece.selected,
+html[data-animation='reduced'] .piece.last-move-flash,
+html[data-animation='reduced'] .move-marker,
+html[data-animation='reduced'] .last-move-frame,
+html[data-animation='reduced'] .mobile-tool.has-unread,
+html[data-animation='reduced'] .battle-result-card {
+  animation: none !important;
+}
+
+html[data-animation='reduced'] .piece.selected {
+  box-shadow:
+    0 0 0 2px #ffe27c,
+    0 0 10px 3px rgba(255, 205, 80, 0.55),
+    0 4px 8px rgba(0, 0, 0, 0.5);
+  filter: brightness(1.04);
+}
+
+html[data-animation='reduced'] .piece.last-move-flash {
+  box-shadow:
+    0 0 0 2px #ff3226,
+    0 0 8px 2px rgba(255, 55, 30, 0.45),
+    0 3px 6px rgba(0, 0, 0, 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-card.active,
+  .player-card.setup-active,
+  .piece.selected,
+  .piece.last-move-flash,
+  .move-marker,
+  .last-move-frame,
+  .mobile-tool.has-unread,
+  .battle-result-card {
+    animation: none !important;
+  }
+
+  .piece.selected {
+    box-shadow:
+      0 0 0 2px #ffe27c,
+      0 0 10px 3px rgba(255, 205, 80, 0.55),
+      0 4px 8px rgba(0, 0, 0, 0.5);
+    filter: brightness(1.04);
+  }
+}
+
+html[data-low-performance='true'] .scene::before {
+  display: none;
+}
+
+html[data-low-performance='true'] .fx-particles {
+  display: none;
+}
+
+html[data-low-performance='true'] .card-aura {
+  filter: none;
+}
+
+html[data-low-performance='true'] .card-avatar {
+  filter: drop-shadow(0 4px 4px rgba(0, 0, 0, 0.4));
+}
+
+html[data-low-performance='true'] .piece.active-piece {
+  filter: none;
+}
+
+html[data-low-performance='true'] .handoff,
+html[data-low-performance='true'] .modal-backdrop,
+html[data-low-performance='true'] .mobile-sheet-backdrop,
+html[data-low-performance='true'] .mobile-mark-layer {
+  backdrop-filter: none;
+}
+
+html[data-low-performance='true'] .player-card.active,
+html[data-low-performance='true'] .player-card.setup-active,
+html[data-low-performance='true'] .piece.selected,
+html[data-low-performance='true'] .piece.last-move-flash,
+html[data-low-performance='true'] .move-marker,
+html[data-low-performance='true'] .last-move-frame,
+html[data-low-performance='true'] .mobile-tool.has-unread,
+html[data-low-performance='true'] .battle-result-card {
+  animation: none !important;
+}
+
+html[data-low-performance='true'] .piece.selected {
+  box-shadow:
+    0 0 0 2px #ffe27c,
+    0 0 10px 3px rgba(255, 205, 80, 0.55),
+    0 4px 8px rgba(0, 0, 0, 0.5);
+  filter: brightness(1.04);
+}
+
+html[data-low-performance='true'] .piece.last-move-flash {
+  box-shadow:
+    0 0 0 2px #ff3226,
+    0 0 8px 2px rgba(255, 55, 30, 0.45),
+    0 3px 6px rgba(0, 0, 0, 0.5);
 }

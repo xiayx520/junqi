@@ -228,6 +228,93 @@ export function SettingsModal() {
       </section>
 
       <section className="settings-section">
+        <h3>体验与反馈</h3>
+        <div className="settings-field">
+          <span>动画</span>
+          <div className="segmented">
+            <button
+              type="button"
+              className={state.settings.animationLevel === 'full' ? 'active' : ''}
+              onClick={() => state.setSettings({ animationLevel: 'full' })}
+            >
+              完整动画
+            </button>
+            <button
+              type="button"
+              className={state.settings.animationLevel === 'reduced' ? 'active' : ''}
+              onClick={() => state.setSettings({ animationLevel: 'reduced' })}
+            >
+              减弱动画
+            </button>
+          </div>
+        </div>
+        <div className="settings-field">
+          <span>战斗特效</span>
+          <div className="segmented">
+            <button
+              type="button"
+              className={state.settings.battleFxLevel === 'full' ? 'active' : ''}
+              onClick={() => state.setSettings({ battleFxLevel: 'full' })}
+            >
+              完整特效
+            </button>
+            <button
+              type="button"
+              className={state.settings.battleFxLevel === 'simple' ? 'active' : ''}
+              onClick={() => state.setSettings({ battleFxLevel: 'simple' })}
+            >
+              简化特效
+            </button>
+          </div>
+        </div>
+        <div className="toggle-row">
+          <button
+            type="button"
+            className={`toggle ${state.settings.colorBlindAssist ? 'on' : ''}`}
+            onClick={() =>
+              state.setSettings({ colorBlindAssist: !state.settings.colorBlindAssist })
+            }
+          >
+            <span className="knob" />
+            色弱辅助
+          </button>
+          <button
+            type="button"
+            className={`toggle ${state.settings.battleResultCard ? 'on' : ''}`}
+            onClick={() =>
+              state.setSettings({ battleResultCard: !state.settings.battleResultCard })
+            }
+          >
+            <span className="knob" />
+            战斗结果卡
+          </button>
+          <button
+            type="button"
+            className={`toggle ${state.settings.battleRuleHints ? 'on' : ''}`}
+            onClick={() =>
+              state.setSettings({ battleRuleHints: !state.settings.battleRuleHints })
+            }
+          >
+            <span className="knob" />
+            规则原因提示
+          </button>
+          <button
+            type="button"
+            className={`toggle ${state.settings.lowPerformanceMode ? 'on' : ''}`}
+            onClick={() =>
+              state.setSettings({ lowPerformanceMode: !state.settings.lowPerformanceMode })
+            }
+          >
+            <span className="knob" />
+            低性能模式
+          </button>
+        </div>
+        <p className="import-note">
+          减弱动画会停止循环闪烁并缩短最后一步强调；简化特效会关闭爆炸粒子；低性能模式额外关闭纹理混合、背景模糊和发光滤镜。
+        </p>
+      </section>
+
+      <section className="settings-section">
         <h3>声效与视角</h3>
         <div className="toggle-row">
           <button
