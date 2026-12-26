@@ -1,7 +1,9 @@
 import { memo } from 'react'
+import { findUnlockItem } from '../content/unlocks'
 import { deriveSeatEmotions } from '../game/emotions'
 import { useJunqi } from '../store/gameStore'
 import { Avatar } from './Avatar'
+import { UnlockGlyph } from './UnlockGlyph'
 
 export const HandoffOverlay = memo(function HandoffOverlay() {
   const handoff = useJunqi((state) => state.handoff)
@@ -16,6 +18,8 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
   const replayIndex = useJunqi((state) => state.replayIndex)
   const dismissHandoff = useJunqi((state) => state.dismissHandoff)
   const cancelDispatch = useJunqi((state) => state.cancelDispatch)
+  const handoffSeat = handoff?.seat ?? 0
+  const equipped = useJunqi((state) => state.progress.equipped[handoffSeat])
   if (!handoff) return null
   const profile = profiles.find((item) => item.seat === handoff.seat)
   const dispatchedProfile =
@@ -36,7 +40,18 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
 
   return (
     <div className="handoff">
-      <div className="handoff-panel">
+      <div
+        className={`handoff-panel${equipped.frame ? ` frame-${equipped.frame}` : ''}`}
+      >
+        {equipped.frame && <div className="card-frame" aria-hidden="true" />}
+        {equipped.badge && (
+          <span
+            className={`collect-badge handoff-badge badge-${equipped.badge}`}
+            title={findUnlockItem(equipped.badge)?.name}
+          >
+            <UnlockGlyph id={equipped.badge} />
+          </span>
+        )}
         <div className="handoff-kicker">
           {handoff.kind === 'setup' ? '布阵交接' : '回合交接'}
         </div>

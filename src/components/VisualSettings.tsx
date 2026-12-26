@@ -39,6 +39,7 @@ const VISUAL_RESET_PATCH = {
   pieceSkin: 'theme' as PieceSkinId,
   materialTexture: true,
   avatarAnimate: true,
+  characterDialogue: true,
   showMovedMarker: false,
   uiScale: 1,
   pieceFontSize: 'medium' as PieceFontSize,
@@ -156,6 +157,14 @@ export function VisualSettings() {
             <span className="knob" />
             动态立绘
           </button>
+          <button
+            type="button"
+            className={`toggle ${settings.characterDialogue ? 'on' : ''}`}
+            onClick={() => setSettings({ characterDialogue: !settings.characterDialogue })}
+          >
+            <span className="knob" />
+            角色台词
+          </button>
         </div>
         <div className="emotion-preview-grid" aria-label="角色情绪预览">
           {EMOTION_PREVIEWS.map((preview) => (
@@ -175,7 +184,7 @@ export function VisualSettings() {
           ))}
         </div>
         <p className="import-note">
-          动态立绘控制眨眼与轻微呼吸；关闭后角色只保留静态表情。六种情绪只由当前视角可见的公开事件触发，暗子不可见时不会提前改变表情。
+          动态立绘控制眨眼与轻微呼吸；关闭后角色只保留静态表情。六种情绪只由当前视角可见的公开事件触发，暗子不可见时不会提前改变表情。角色台词开启后，四名角色会按开局、吃子、被吃、亮旗、队友出局、求和与结算等公开事件短暂说话，同一角色有冷却与不连续重复词句限制，不会泄露暗子。
         </p>
       </section>
 

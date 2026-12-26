@@ -32,21 +32,31 @@ import type {
   Seat,
   Settings,
   SetupValidationError,
+  Team,
   VisibilityMode,
 } from '../game/types'
 import {
   downloadJson,
+  loadProgress,
   loadProfiles,
   loadSavedLayouts,
   loadSettings,
   normalizeSettings,
   readFileJson,
   resetProfiles,
+  resetProgress as resetStoredProgress,
+  saveProgress,
   saveProfiles,
   saveSavedLayouts,
   saveSettings,
   type SavedLayout,
 } from '../lib/storage'
+import {
+  equipProgressItem,
+  recordMatchProgress,
+  type PlayerProgress,
+} from '../lib/progress'
+import { findUnlockItem, type UnlockId, type UnlockSlot } from '../content/unlocks'
 import { playSound, type SoundKind, type SoundPlaybackSettings } from '../lib/sound'
 import { nodesById } from '../game/board'
 import {
@@ -108,6 +118,7 @@ interface JunqiStore {
   stage: Stage
   settings: Settings
   profiles: PlayerProfile[]
+  progress: PlayerProgress
   layouts: Record<Seat, Layout>
   confirmed: Record<Seat, boolean>
   setupSeat: Seat
@@ -184,6 +195,8 @@ interface JunqiStore {
   setSettings: (patch: Partial<Settings>) => void
   updateName: (seat: Seat, name: string) => void
   resetStats: () => void
+  equipUnlock: (seat: Seat, slot: UnlockSlot, id: UnlockId | null) => void
+  resetCollection: () => void
   openModal: (modal: ModalKind) => void
   closeModal: () => void
   showToast: (message: string) => void
@@ -281,15 +294,50 @@ const winnerLabel = (winner: 0 | 1 | 'draw', profiles: PlayerProfile[]) => {
   return `${seatName(profiles, names[0] as Seat)}、${seatName(profiles, names[1] as Seat)} 一方获胜`
 }
 
-// 对局结束后的公共状态：计分、战绩、结算弹窗与最终时间线
+// 结算进度归属：单机记在人类座位，联机记在本人座位（旁观不记），热座记在当前视角。
+const progressViewerSeat = (
+  state: Pick<JunqiStore, 'settings' | 'mySeat' | 'perspective'>,
+): Seat | null => {
+  if (state.settings.mode === 'ai') return HUMAN_SEAT
+  if (state.settings.mode === 'online') return state.mySeat
+  return state.perspective
+}
+
+const unlockToastMessage = (ids: UnlockId[]): string => {
+  const names = ids
+    .map((id) => findUnlockItem(id)?.name)
+    .filter((name): name is string => Boolean(name))
+  return names.length > 0 ? `新解锁：${names.join('、')}` : ''
+}
+
+const finishedProgress = (
+  progress: PlayerProgress,
+  viewerSeat: Seat | null,
+  winner: Team | 'draw' | null,
+  timeline: GameState[],
+  teams: GameState['teams'],
+) => {
+  const result = recordMatchProgress(progress, {
+    viewerSeat,
+    winner,
+    timeline,
+    teams,
+  })
+  if (result.progress !== progress) saveProgress(result.progress)
+  return result
+}
+
+// 对局结束后的公共状态：计分、战绩、结算弹窗、最终时间线与收藏进度
 const finishedState = (
   next: GameState,
   profiles: PlayerProfile[],
   logs: string[],
   nextTimeline: GameState[],
+  progress: PlayerProgress,
+  viewerSeat: Seat | null,
 ) => {
   const winner = next.winner
-  if (winner === null) return {}
+  if (winner === null) return { patch: {}, newlyUnlocked: [] as UnlockId[] }
   const { scores, note } = computeScores(winner, next.moveCount)
   const nextProfiles = profiles.map((profile) => {
     const isWinnerTeam = winner !== 'draw' && teamOf(profile.seat) === winner
@@ -301,24 +349,35 @@ const finishedState = (
     }
   })
   saveProfiles(nextProfiles)
+  const progressResult = finishedProgress(
+    progress,
+    viewerSeat,
+    winner,
+    nextTimeline,
+    next.teams,
+  )
   return {
-    game: next,
-    timeline: nextTimeline,
-    profiles: nextProfiles,
-    stage: 'end' as Stage,
-    selected: null,
-    legalTargets: [] as string[],
-    handoff: null,
-    effect: null,
-    modal: 'result' as ModalKind,
-    lastScores: scores,
-    lastScoreNote: note,
-    systemLogs: [
-      ...logs,
-      `${winner === 'draw' ? '本局和棋' : winnerLabel(winner, nextProfiles)}。${note}`,
-    ],
-    drawRequester: null,
-    drawDeadline: null,
+    patch: {
+      game: next,
+      timeline: nextTimeline,
+      profiles: nextProfiles,
+      progress: progressResult.progress,
+      stage: 'end' as Stage,
+      selected: null,
+      legalTargets: [] as string[],
+      handoff: null,
+      effect: null,
+      modal: 'result' as ModalKind,
+      lastScores: scores,
+      lastScoreNote: note,
+      systemLogs: [
+        ...logs,
+        `${winner === 'draw' ? '本局和棋' : winnerLabel(winner, nextProfiles)}。${note}`,
+      ],
+      drawRequester: null,
+      drawDeadline: null,
+    },
+    newlyUnlocked: progressResult.newlyUnlocked,
   }
 }
 
@@ -401,6 +460,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   stage: 'setup',
   settings: initialSettings,
   profiles: initialProfiles,
+  progress: loadProgress(),
   layouts: initialLayouts,
   confirmed: setupConfirmedFor(initialSettings),
   setupSeat: 0,
@@ -725,10 +785,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         }
       })
       saveProfiles(nextProfiles)
+      const progressResult = finishedProgress(
+        state.progress,
+        progressViewerSeat(state),
+        next.winner,
+        nextTimeline,
+        next.teams,
+      )
       set({
         game: next,
         timeline: nextTimeline,
         profiles: nextProfiles,
+        progress: progressResult.progress,
         stage: 'end',
         selected: null,
         legalTargets: [],
@@ -740,6 +808,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         systemLogs: [...baseLogs, `${winnerLabel(next.winner, nextProfiles)}。${note}`],
         replayEvents: nextReplayEvents,
       })
+      if (progressResult.newlyUnlocked.length > 0) {
+        state.showToast(unlockToastMessage(progressResult.newlyUnlocked))
+      }
       playOutcomeSound(next, settings)
       if (eliminationSound) {
         window.setTimeout(
@@ -893,8 +964,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       ]
       const logs = [...systemLogs, ...eventLines]
       if (next.winner !== null) {
+        const finished = finishedState(
+          next,
+          profiles,
+          logs,
+          nextTimeline,
+          state.progress,
+          progressViewerSeat(state),
+        )
         set({
-          ...finishedState(next, profiles, logs, nextTimeline),
+          ...finished.patch,
           strikes: nextStrikes,
           replayEvents: appendReplayEvents(
             replayEvents,
@@ -902,6 +981,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             eventLines,
           ),
         })
+        if (finished.newlyUnlocked.length > 0) {
+          get().showToast(unlockToastMessage(finished.newlyUnlocked))
+        }
         playSound('dead', settings)
         return
       }
@@ -937,8 +1019,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     ]
     const logs = [...systemLogs, ...eventLines]
     if (next.winner !== null) {
+      const finished = finishedState(
+        next,
+        profiles,
+        logs,
+        nextTimeline,
+        state.progress,
+        progressViewerSeat(state),
+      )
       set({
-        ...finishedState(next, profiles, logs, nextTimeline),
+        ...finished.patch,
         strikes: nextStrikes,
         replayEvents: appendReplayEvents(
           replayEvents,
@@ -946,6 +1036,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           eventLines,
         ),
       })
+      if (finished.newlyUnlocked.length > 0) {
+        get().showToast(unlockToastMessage(finished.newlyUnlocked))
+      }
       playSound('dead', settings)
       return
     }
@@ -1019,15 +1112,28 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       const nextTimeline = [...timeline, cloneGame(next)]
       const eventLines = [`${name} 请求求和，其他三家电脑均同意`]
       const logs = [...systemLogs, ...eventLines]
+      const finished = finishedState(
+        next,
+        profiles,
+        logs,
+        nextTimeline,
+        state.progress,
+        progressViewerSeat(state),
+      )
       set({
-        ...finishedState(next, profiles, logs, nextTimeline),
+        ...finished.patch,
         replayEvents: appendReplayEvents(
           replayEvents,
           nextTimeline.length - 1,
           eventLines,
         ),
       })
-      get().showToast('其他三家已同意，本局和棋')
+      const baseMessage = '其他三家已同意，本局和棋'
+      get().showToast(
+        finished.newlyUnlocked.length > 0
+          ? `${baseMessage} · ${unlockToastMessage(finished.newlyUnlocked)}`
+          : baseMessage,
+      )
       playSound('lose', settings)
       return
     }
@@ -1052,14 +1158,25 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const nextTimeline = [...state.timeline, cloneGame(next)]
     const eventLines = ['其他玩家均同意求和，本局和棋']
     const logs = [...state.systemLogs, ...eventLines]
+    const finished = finishedState(
+      next,
+      state.profiles,
+      logs,
+      nextTimeline,
+      state.progress,
+      progressViewerSeat(state),
+    )
     set({
-      ...finishedState(next, state.profiles, logs, nextTimeline),
+      ...finished.patch,
       replayEvents: appendReplayEvents(
         state.replayEvents,
         nextTimeline.length - 1,
         eventLines,
       ),
     })
+    if (finished.newlyUnlocked.length > 0) {
+      state.showToast(unlockToastMessage(finished.newlyUnlocked))
+    }
     playSound('lose', state.settings)
   },
 
@@ -1141,14 +1258,25 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const logs = [...systemLogs, ...eventLines]
 
     if (next.winner !== null) {
+      const finished = finishedState(
+        next,
+        profiles,
+        logs,
+        nextTimeline,
+        state.progress,
+        progressViewerSeat(state),
+      )
       set({
-        ...finishedState(next, profiles, logs, nextTimeline),
+        ...finished.patch,
         replayEvents: appendReplayEvents(
           replayEvents,
           nextTimeline.length - 1,
           eventLines,
         ),
       })
+      if (finished.newlyUnlocked.length > 0) {
+        get().showToast(unlockToastMessage(finished.newlyUnlocked))
+      }
       playSound('dead', settings)
       return
     }
@@ -1455,6 +1583,20 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   resetStats: () => {
     set({ profiles: resetProfiles() })
     get().showToast('战绩已重置')
+  },
+
+  equipUnlock: (seat, slot, id) => {
+    const state = get()
+    const next = equipProgressItem(state.progress, seat, slot, id)
+    if (next === state.progress) return
+    saveProgress(next)
+    set({ progress: next })
+  },
+
+  resetCollection: () => {
+    const fresh = resetStoredProgress()
+    set({ progress: fresh })
+    get().showToast('本地收藏已重置')
   },
 
   openModal: (modal) => set({ modal }),
@@ -2077,6 +2219,16 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const finished = snapshot.status === 'end' || incoming.winner !== null
     const alreadyEnd = state.stage === 'end' && state.game?.winner != null
     const keepReplay = alreadyEnd && state.replayIndex !== null
+    // 只有亲历本房间从对局进行到结束的客户端才累计收藏进度，旁观、换房与重连不重复计数
+    const recordProgress =
+      finished &&
+      !alreadyEnd &&
+      state.roomId === snapshot.roomId &&
+      state.stage === 'play' &&
+      you !== null
+    const progressResult = recordProgress
+      ? finishedProgress(state.progress, you, incoming.winner, timeline, incoming.teams)
+      : null
 
     if (state.roomStatus === 'setup' && you !== null && snapshot.status === 'play') {
       playSound('begin', state.settings)
@@ -2131,6 +2283,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       stage: finished ? 'end' : 'play',
       game: incoming,
       timeline,
+      progress: progressResult?.progress ?? state.progress,
       replayIndex: keepReplay ? state.replayIndex : null,
       replayOrigin: keepReplay ? state.replayOrigin : null,
       replayEvents,
@@ -2143,6 +2296,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       lastScoreNote: snapshot.scoreNote,
     })
 
+    if (progressResult && progressResult.newlyUnlocked.length > 0) {
+      get().showToast(unlockToastMessage(progressResult.newlyUnlocked))
+    }
     if (finished) {
       window.setTimeout(
         () => playSound(incoming.winner === 'draw' ? 'lose' : 'win', state.settings),

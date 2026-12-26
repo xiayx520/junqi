@@ -9,11 +9,13 @@ import type {
 } from '../game/types'
 import type { RelativeLayout } from '../game/setup'
 import { normalizeThemeId } from '../theme/themes'
+import { emptyProgress, normalizeProgress, type PlayerProgress } from './progress'
 
 const SETTINGS_KEY_V2 = 'junqi.settings.v2'
 const SETTINGS_KEY_V1 = 'junqi.settings.v1'
 const PROFILES_KEY = 'junqi.profiles.v1'
 const LAYOUTS_KEY = 'junqi.layouts.v1'
+const PROGRESS_KEY = 'junqi.progress.v1'
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'hotseat',
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pieceSkin: 'theme',
   materialTexture: true,
   avatarAnimate: true,
+  characterDialogue: true,
   showMovedMarker: false,
   uiScale: 1,
   pieceFontSize: 'medium',
@@ -142,6 +145,7 @@ export const normalizeSettings = (raw: unknown): Settings => {
     pieceSkin: oneOf('pieceSkin', ['theme', 'classic'] as const, DEFAULT_SETTINGS.pieceSkin),
     materialTexture: bool('materialTexture', DEFAULT_SETTINGS.materialTexture),
     avatarAnimate: bool('avatarAnimate', DEFAULT_SETTINGS.avatarAnimate),
+    characterDialogue: bool('characterDialogue', DEFAULT_SETTINGS.characterDialogue),
     showMovedMarker: bool('showMovedMarker', DEFAULT_SETTINGS.showMovedMarker),
     uiScale,
     pieceFontSize: oneOf<PieceFontSize>(
@@ -181,6 +185,21 @@ export const saveProfiles = (profiles: PlayerProfile[]) => writeJson(PROFILES_KE
 export const resetProfiles = (): PlayerProfile[] => {
   const fresh = DEFAULT_PLAYERS.map((item) => ({ ...item }))
   saveProfiles(fresh)
+  return fresh
+}
+
+export const loadProgress = (): PlayerProgress => {
+  const raw = readJson<unknown>(PROGRESS_KEY, null)
+  return raw === null ? emptyProgress() : normalizeProgress(raw)
+}
+
+export const saveProgress = (progress: PlayerProgress) => {
+  writeJson(PROGRESS_KEY, normalizeProgress(progress))
+}
+
+export const resetProgress = (): PlayerProgress => {
+  const fresh = emptyProgress()
+  saveProgress(fresh)
   return fresh
 }
 

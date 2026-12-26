@@ -149,6 +149,7 @@ export interface Settings {
   pieceSkin: PieceSkinId
   materialTexture: boolean
   avatarAnimate: boolean
+  characterDialogue: boolean
   showMovedMarker: boolean
   uiScale: number
   pieceFontSize: PieceFontSize

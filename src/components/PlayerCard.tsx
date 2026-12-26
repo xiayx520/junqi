@@ -9,9 +9,11 @@ import {
   type SeatRelation,
 } from '../game/relations'
 import type { Seat } from '../game/types'
+import { findUnlockItem } from '../content/unlocks'
 import { useJunqi } from '../store/gameStore'
 import { Avatar } from './Avatar'
 import { SeatShapeIcon } from './SeatShapeIcon'
+import { UnlockGlyph } from './UnlockGlyph'
 
 const RELATION_LABELS: Record<SeatRelation, string> = {
   self: '我方',
@@ -58,6 +60,7 @@ function AllianceEmblem({ team }: { team: 0 | 1 }) {
 
 export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const profile = useJunqi((state) => state.profiles.find((item) => item.seat === seat))
+  const equipped = useJunqi((state) => state.progress.equipped[seat])
   const mode = useJunqi((state) => state.settings.mode)
   const colorBlindAssist = useJunqi((state) => state.settings.colorBlindAssist)
   const avatarAnimate = useJunqi((state) => state.settings.avatarAnimate)
@@ -261,12 +264,23 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
         disconnected ? 'offline-player' : '',
         takeoverOn ? 'takeover-active' : '',
         `emotion-${emotion}`,
+        equipped.frame ? `frame-${equipped.frame}` : '',
       ]
         .filter(Boolean)
         .join(' ')}
     >
       <div className="card-aura" />
+      {equipped.frame && <div className="card-frame" aria-hidden="true" />}
       <AllianceEmblem team={team} />
+      {equipped.badge && (
+        <span
+          className={`collect-badge badge-${equipped.badge}`}
+          title={findUnlockItem(equipped.badge)?.name}
+          aria-label={findUnlockItem(equipped.badge)?.name}
+        >
+          <UnlockGlyph id={equipped.badge} />
+        </span>
+      )}
       <div className="card-avatar-wrap">
         <Avatar
           variant={profile.avatar}

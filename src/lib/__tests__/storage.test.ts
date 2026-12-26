@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_SETTINGS,
+  loadProgress,
   loadSettings,
   normalizeSettings,
+  resetProfiles,
+  resetProgress,
+  saveProgress,
   saveSettings,
 } from '../storage'
 
@@ -44,6 +48,7 @@ describe('设置持久化与迁移', () => {
       pieceSkin: 'theme',
       materialTexture: true,
       avatarAnimate: true,
+      characterDialogue: true,
       showMovedMarker: false,
       uiScale: 1,
       pieceFontSize: 'medium',
@@ -79,6 +84,7 @@ describe('设置持久化与迁移', () => {
       lowPerformanceMode: false,
       battleResultCard: true,
       battleRuleHints: false,
+      characterDialogue: true,
       theme: 'classic',
       uiScale: 1,
       volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
@@ -96,6 +102,7 @@ describe('设置持久化与迁移', () => {
       highContrast: 'yes',
       materialTexture: false,
       avatarAnimate: false,
+      characterDialogue: false,
       showMovedMarker: true,
       volumes: { move: -0.5, battle: 2, countdown: 'bad' },
     })
@@ -107,6 +114,7 @@ describe('设置持久化与迁移', () => {
       highContrast: false,
       materialTexture: false,
       avatarAnimate: false,
+      characterDialogue: false,
       showMovedMarker: true,
       volumes: { music: 1, move: 0, battle: 1, countdown: 1 },
     })
@@ -126,6 +134,7 @@ describe('设置持久化与迁移', () => {
       pieceSkin: 'classic',
       materialTexture: false,
       avatarAnimate: false,
+      characterDialogue: false,
       showMovedMarker: true,
       uiScale: 1.1,
       pieceFontSize: 'large',
@@ -137,12 +146,43 @@ describe('设置持久化与迁移', () => {
       pieceSkin: 'classic',
       materialTexture: false,
       avatarAnimate: false,
+      characterDialogue: false,
       showMovedMarker: true,
       uiScale: 1.1,
       pieceFontSize: 'large',
       highContrast: true,
       volumes: { music: 0.2, move: 0.5, battle: 0.25, countdown: 0.75 },
     })
+  })
+
+  it('收藏进度独立持久化，重置战绩不影响收藏', () => {
+    const saved = loadProgress()
+    saved.counters.games = 2
+    saved.counters.wins = 1
+    saved.unlocked = ['badge-rookie', 'frame-bronze']
+    saved.equipped[0] = { frame: 'frame-bronze', badge: 'badge-rookie' }
+    saveProgress(saved)
+    expect(globalThis.localStorage.getItem('junqi.progress.v1')).toBeTruthy()
+    expect(loadProgress()).toMatchObject({
+      counters: { games: 2, wins: 1 },
+      unlocked: ['badge-rookie', 'frame-bronze'],
+      equipped: { 0: { frame: 'frame-bronze', badge: 'badge-rookie' } },
+    })
+    resetProfiles()
+    expect(loadProgress().unlocked).toEqual(['badge-rookie', 'frame-bronze'])
+    resetProgress()
+    expect(loadProgress()).toMatchObject({
+      counters: { games: 0, wins: 0, captures: 0, flags: 0 },
+      unlocked: [],
+      equipped: { 0: { frame: null, badge: null } },
+    })
+  })
+
+  it('损坏或非法的收藏数据会回退为空进度', () => {
+    globalThis.localStorage.setItem('junqi.progress.v1', '{bad-json')
+    expect(loadProgress().unlocked).toEqual([])
+    globalThis.localStorage.setItem('junqi.progress.v1', JSON.stringify({ counters: { games: -1 } }))
+    expect(loadProgress().counters.games).toBe(0)
   })
 
   it('读取 v1 设置并迁移到 v2，保留原有字段', () => {

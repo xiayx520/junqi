@@ -3,6 +3,7 @@ import { AiController } from './components/AiController'
 import { BattleResultCard } from './components/BattleResultCard'
 import { Board } from './components/Board'
 import { ChatPanel } from './components/ChatPanel'
+import { DialogueLayer } from './components/DialogueLayer'
 import { HandoffOverlay } from './components/HandoffOverlay'
 import { Modals } from './components/Modals'
 import { PlayerCard } from './components/PlayerCard'
@@ -265,6 +266,7 @@ function MobileBoardStage({
           </div>
         )}
       </div>
+      <DialogueLayer mobile />
       <BattleResultCard />
     </div>
   )
@@ -463,6 +465,7 @@ export default function App() {
               <StepPanel />
               <ChatPanel />
               <QuickChat />
+              <DialogueLayer />
               <SetupBar />
               <HandoffOverlay />
               <AiController />

@@ -6,6 +6,7 @@ import type { Seat, VisibilityMode } from '../game/types'
 import { getOnlineName, setOnlineName } from '../net/client'
 import { DRAW_SECONDS } from '../net/protocol'
 import { useJunqi } from '../store/gameStore'
+import { CharacterSettings } from './CharacterSettings'
 import { VisualSettings } from './VisualSettings'
 function ModalShell({
   title,
@@ -84,7 +85,7 @@ function NameEditor({ seat, name }: { seat: Seat; name: string }) {
 export function SettingsModal() {
   const state = useJunqi()
   const [confirmReset, setConfirmReset] = useState(false)
-  const [tab, setTab] = useState<'system' | 'visual'>('system')
+  const [tab, setTab] = useState<'system' | 'visual' | 'collection'>('system')
 
   const visibilityOptions: Array<{ value: VisibilityMode; title: string; desc: string }> = [
     { value: 'open', title: '全明', desc: '四家棋子全部可见，适合学习规则与同屏观战。' },
@@ -97,7 +98,7 @@ export function SettingsModal() {
       title="设置"
       subtitle="所有设置自动保存在本机浏览器"
       onClose={() => state.closeModal()}
-      wide={tab === 'visual'}
+      wide={tab === 'visual' || tab === 'collection'}
       tabs={
         <>
           <button
@@ -117,6 +118,15 @@ export function SettingsModal() {
             onClick={() => setTab('visual')}
           >
             视觉与体验
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'collection'}
+            className={`settings-tab${tab === 'collection' ? ' active' : ''}`}
+            onClick={() => setTab('collection')}
+          >
+            角色与收藏
           </button>
         </>
       }
@@ -292,8 +302,10 @@ export function SettingsModal() {
         </button>
       </section>
         </>
-      ) : (
+      ) : tab === 'visual' ? (
         <VisualSettings />
+      ) : (
+        <CharacterSettings />
       )}
     </ModalShell>
   )

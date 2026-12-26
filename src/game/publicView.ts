@@ -2,6 +2,7 @@ import { PIECE_DEFS } from './pieces.ts'
 import { canSeePiece } from './view.ts'
 import type {
   Board,
+  GameState,
   MoveRecord,
   PieceType,
   Seat,
@@ -150,4 +151,189 @@ export const buildBattleResult = (
       }
   }
   return null
+}
+
+export type DialogueEvent =
+  | 'start'
+  | 'capture'
+  | 'captured'
+  | 'flagReveal'
+  | 'teammateOut'
+  | 'drawRequest'
+  | 'win'
+  | 'lose'
+
+export interface DialogueCandidate {
+  key: string
+  groupId: string
+  seat: Seat
+  event: DialogueEvent
+}
+
+export interface DialogueCandidateInput {
+  stage: 'setup' | 'play' | 'end'
+  game: GameState | null
+  handoff?: boolean
+  replayIndex?: number | null
+  autoPlay?: boolean
+  viewerSeat: Seat | null
+  turnStartedAt?: number
+  drawRequester?: Seat | null
+}
+
+const SEAT_ORDER: Seat[] = [0, 1, 2, 3]
+
+const teamFor = (game: GameState, seat: Seat): Team => game.teams?.[seat] ?? (seat % 2 === 0 ? 0 : 1)
+
+const addCandidate = (
+  list: DialogueCandidate[],
+  seen: Set<string>,
+  candidate: DialogueCandidate,
+) => {
+  if (seen.has(candidate.key)) return
+  seen.add(candidate.key)
+  list.push(candidate)
+}
+
+// 台词候选只依赖公开事件（走子结果、出局、亮旗、求和、胜负），不读取任何隐藏棋种。
+export const deriveDialogueCandidates = (input: DialogueCandidateInput): DialogueCandidate[] => {
+  const { stage, game, viewerSeat, drawRequester } = input
+  if (!game) return []
+  if (stage !== 'play' && stage !== 'end') return []
+  if (input.handoff || input.replayIndex !== null && input.replayIndex !== undefined || input.autoPlay) {
+    return []
+  }
+
+  const candidates: DialogueCandidate[] = []
+  const seen = new Set<string>()
+  const record = game.record
+
+  if (stage === 'play' && game.moveCount === 0 && record === null && game.winner === null) {
+    const key = `start:${input.turnStartedAt ?? 'init'}`
+    addCandidate(candidates, seen, {
+      key,
+      groupId: key,
+      seat: game.turn,
+      event: 'start',
+    })
+  }
+
+  if (stage === 'play' && record) {
+    const groupId = `move:${record.index}`
+    const defenderOwner = record.capturedOwner
+    const survivingDefender = record.outcome === 'defenderWins' ? game.board[record.to]?.owner ?? null : null
+
+    if (record.outcome === 'attackerWins' || record.outcome === 'flagCaptured') {
+      addCandidate(candidates, seen, {
+        key: `${groupId}:capture:${record.seat}`,
+        groupId,
+        seat: record.seat,
+        event: 'capture',
+      })
+      if (defenderOwner !== null && defenderOwner !== record.seat) {
+        addCandidate(candidates, seen, {
+          key: `${groupId}:captured:${defenderOwner}`,
+          groupId,
+          seat: defenderOwner,
+          event: 'captured',
+        })
+      }
+    } else if (record.outcome === 'defenderWins') {
+      addCandidate(candidates, seen, {
+        key: `${groupId}:captured:${record.seat}`,
+        groupId,
+        seat: record.seat,
+        event: 'captured',
+      })
+      if (survivingDefender !== null && survivingDefender !== record.seat) {
+        addCandidate(candidates, seen, {
+          key: `${groupId}:capture:${survivingDefender}`,
+          groupId,
+          seat: survivingDefender,
+          event: 'capture',
+        })
+      }
+    } else if (record.outcome === 'bothDie') {
+      addCandidate(candidates, seen, {
+        key: `${groupId}:captured:${record.seat}`,
+        groupId,
+        seat: record.seat,
+        event: 'captured',
+      })
+      if (defenderOwner !== null && defenderOwner !== record.seat) {
+        addCandidate(candidates, seen, {
+          key: `${groupId}:captured:${defenderOwner}`,
+          groupId,
+          seat: defenderOwner,
+          event: 'captured',
+        })
+      }
+    }
+  }
+
+  // 亮旗是公开信息：由仍在场的对手阵营任选一人提醒，避免暴露具体隐藏棋种。
+  if (game.revealedFlags && game.eliminated) {
+    SEAT_ORDER.forEach((flagSeat) => {
+      if (!game.revealedFlags[flagSeat]) return
+      const flagTeam = teamFor(game, flagSeat)
+      const speaker =
+        SEAT_ORDER.find(
+          (seat) =>
+            seat !== flagSeat &&
+            !game.eliminated[seat] &&
+            teamFor(game, seat) !== flagTeam,
+        ) ?? null
+      if (speaker === null) return
+      addCandidate(candidates, seen, {
+        key: `flag:${flagSeat}`,
+        groupId: `flag:${flagSeat}`,
+        seat: speaker,
+        event: 'flagReveal',
+      })
+    })
+  }
+
+  // 队友出局只需按淘汰状态生成一次；调用方按 key 去重，不会在后续步数重复触发。
+  if (game.eliminated) {
+    SEAT_ORDER.forEach((outSeat) => {
+      if (!game.eliminated[outSeat]) return
+      const outTeam = teamFor(game, outSeat)
+      const teammate =
+        SEAT_ORDER.find(
+          (seat) =>
+            seat !== outSeat &&
+            teamFor(game, seat) === outTeam &&
+            !game.eliminated[seat],
+        ) ?? null
+      if (teammate === null) return
+      addCandidate(candidates, seen, {
+        key: `out:${outSeat}`,
+        groupId: `out:${outSeat}`,
+        seat: teammate,
+        event: 'teammateOut',
+      })
+    })
+  }
+
+  if (stage === 'play' && drawRequester !== null && drawRequester !== undefined && game.winner === null) {
+    const groupId = `draw:${drawRequester}:${game.moveCount}`
+    addCandidate(candidates, seen, {
+      key: groupId,
+      groupId,
+      seat: drawRequester,
+      event: 'drawRequest',
+    })
+  }
+
+  if (stage === 'end' && viewerSeat !== null && game.winner !== null && game.winner !== 'draw') {
+    const viewerTeam = teamFor(game, viewerSeat)
+    addCandidate(candidates, seen, {
+      key: `end:${game.winner}:${viewerSeat}:${game.moveCount}`,
+      groupId: 'end',
+      seat: viewerSeat,
+      event: viewerTeam === game.winner ? 'win' : 'lose',
+    })
+  }
+
+  return candidates
 }
