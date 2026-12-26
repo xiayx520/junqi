@@ -1,5 +1,6 @@
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
+import { deriveSeatEmotions } from '../game/emotions'
 import { gameCoins, levelForScore, winRate } from '../game/levels'
 import type { MoveRecord } from '../game/types'
 import { describeRecord } from '../game/view'
@@ -19,11 +20,16 @@ export const StatsPanel = memo(function StatsPanel() {
   const setupSeat = useJunqi((state) => state.setupSeat)
   const mode = useJunqi((state) => state.settings.mode)
   const visibility = useJunqi((state) => state.settings.visibility)
+  const avatarAnimate = useJunqi((state) => state.settings.avatarAnimate)
+  const animationLevel = useJunqi((state) => state.settings.animationLevel)
+  const lowPerformanceMode = useJunqi((state) => state.settings.lowPerformanceMode)
   const mySeat = useJunqi((state) => state.mySeat)
-  const hasWinner = useJunqi((state) => state.game?.winner != null)
-  const turn = useJunqi((state) => state.game?.turn ?? null)
-  const eliminated = useJunqi((state) => state.game?.eliminated)
-  const teams = useJunqi((state) => state.game?.teams)
+  const game = useJunqi((state) => state.game)
+  const handoff = useJunqi((state) => state.handoff)
+  const hasWinner = game?.winner != null
+  const turn = game?.turn ?? null
+  const eliminated = game?.eliminated
+  const teams = game?.teams
   const systemLogs = useJunqi((state) => state.systemLogs)
   const replayEvents = useJunqi((state) => state.replayEvents)
   const roomId = useJunqi((state) => state.roomId)
@@ -47,6 +53,42 @@ export const StatsPanel = memo(function StatsPanel() {
     stage === 'play' &&
     replayIndex === null &&
     !hasWinner
+  const seatEmotion = deriveSeatEmotions({
+    stage,
+    game,
+    handoff,
+    replayIndex,
+    viewerSeat: viewer,
+    visibility,
+    eliminated,
+    teams,
+    lastMoveRecord: game?.record ?? null,
+    publicOnly,
+  })[profile.seat]
+  const proudKey = seatEmotion.proudKey
+  const [proudWindow, setProudWindow] = useState<{ key: string | null; active: boolean }>({
+    key: null,
+    active: false,
+  })
+  if (proudWindow.key !== proudKey) {
+    setProudWindow({ key: proudKey, active: proudKey !== null })
+  }
+  useEffect(() => {
+    if (!proudKey) return
+    const timer = window.setTimeout(() => {
+      setProudWindow((current) =>
+        current.key === proudKey ? { key: current.key, active: false } : current,
+      )
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [proudKey])
+  const emotion =
+    seatEmotion.emotion === 'proud' && proudKey
+      ? proudWindow.key === proudKey && proudWindow.active
+        ? 'proud'
+        : seatEmotion.baseEmotion
+      : seatEmotion.emotion
+  const avatarMotion = avatarAnimate && animationLevel !== 'reduced' && !lowPerformanceMode
   // 复盘时间线里超时、投降等非走子状态可能沿用上一步的 record，按步号去重后再展示
   const records = useMemo(() => {
     const seenRecords = new Set<number>()
@@ -125,7 +167,7 @@ export const StatsPanel = memo(function StatsPanel() {
         ) : (
           <>
             <div className="info-avatar">
-              <Avatar variant={profile.avatar} />
+              <Avatar variant={profile.avatar} emotion={emotion} animate={avatarMotion} />
             </div>
             <div className="info-fields">
               <div>

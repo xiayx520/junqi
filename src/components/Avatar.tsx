@@ -1,10 +1,31 @@
 import { memo, useId } from 'react'
+import type { AvatarEmotion } from '../game/emotions'
 
 interface AvatarProps {
   variant: number
   className?: string
-  // 批次 4 角色情绪系统启用动态立绘；当前先保留开关透传
+  emotion?: AvatarEmotion
+  // 只在允许动态立绘且未减弱动画时添加眨眼 / 呼吸动画分组
   animate?: boolean
+}
+
+const BROW_SPECS: Array<[string, string, number]> = [
+  ['M52 55 C58 49 66 49 71 53', 'M89 53 C94 49 102 49 108 55', 2.4],
+  ['M53 54 C59 47 66 47 71 52', 'M89 52 C94 47 101 47 107 54', 1.8],
+  ['M50 55 C58 48 67 48 72 53', 'M88 53 C93 48 102 48 110 55', 3],
+  ['M53 55 C59 49 66 49 71 53', 'M89 51 C95 46 102 47 107 53', 2.1],
+]
+
+const BROW_EMOTION: Record<
+  AvatarEmotion,
+  { dy: number; leftRotate: number; rightRotate: number }
+> = {
+  idle: { dy: 0, leftRotate: 0, rightRotate: 0 },
+  thinking: { dy: 1.2, leftRotate: 6, rightRotate: -6 },
+  proud: { dy: -2.2, leftRotate: -3, rightRotate: 3 },
+  tense: { dy: 1.8, leftRotate: 11, rightRotate: -11 },
+  victory: { dy: -2.8, leftRotate: -4, rightRotate: 4 },
+  defeat: { dy: 1.6, leftRotate: -9, rightRotate: 9 },
 }
 
 interface Palette {
@@ -85,17 +106,26 @@ function TorsoBase({ id, palette }: { id: string; palette: Palette }) {
   const p = palette
   return (
     <g>
+      {/* 高立领后片从肩线两侧升起包住脖颈，填住颈侧与肩部之间的背景空隙 */}
       <path
-        d="M21 220 L22 185 C23 168 31 155 45 147 L65 137 L80 145 L95 137 L115 147 C129 155 137 168 138 185 L139 220 Z"
+        d="M43 141 C47 130 53 121 59 114 C62 110 67 108 73 107 L87 107 C93 108 98 110 101 114 C107 121 113 130 117 141 L108 150 L52 150 Z"
+        fill={`url(#uniform-${id})`}
+        stroke={p.uniformDark}
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      {/* 领口内侧抬到颈根后方，避免衣领与脖子之间露出背景 */}
+      <path
+        d="M21 220 L21 184 C22 165 29 150 43 141 L58 132 C66 129 73 128 80 128 C87 128 94 129 102 132 L117 141 C131 150 138 165 139 184 L139 220 Z"
         fill={`url(#uniform-${id})`}
         stroke={p.uniformDark}
         strokeWidth="1.8"
         strokeLinejoin="round"
       />
-      <path d="M23 220 L24 185 C25 170 32 158 44 151 L51 147 L45 220 Z" fill={p.uniformDark} opacity="0.32" />
-      <path d="M137 220 L136 185 C135 170 128 158 116 151 L109 147 L115 220 Z" fill={p.uniformDark} opacity="0.32" />
-      <path d="M50 168 C56 182 58 200 57 220" fill="none" stroke={p.uniformDark} strokeWidth="1.2" opacity="0.4" />
-      <path d="M110 168 C104 182 102 200 103 220" fill="none" stroke={p.uniformDark} strokeWidth="1.2" opacity="0.4" />
+      <path d="M23 220 L23 184 C24 168 30 154 42 146 L50 139 L45 220 Z" fill={p.uniformDark} opacity="0.32" />
+      <path d="M137 220 L137 184 C136 168 130 154 118 146 L110 139 L115 220 Z" fill={p.uniformDark} opacity="0.32" />
+      <path d="M50 160 C56 176 58 198 57 220" fill="none" stroke={p.uniformDark} strokeWidth="1.2" opacity="0.4" />
+      <path d="M110 160 C104 176 102 198 103 220" fill="none" stroke={p.uniformDark} strokeWidth="1.2" opacity="0.4" />
     </g>
   )
 }
@@ -104,13 +134,39 @@ function Neck({ id, palette }: { id: string; palette: Palette }) {
   const p = palette
   return (
     <g>
+      {/* 从下颌自然收束到颈根，底部收在衣领内，不宽出领口 */}
       <path
-        d="M68 97 L92 97 L94 121 C89 130 71 130 66 121 Z"
+        d="M67 95 L93 95 C93 103 92 108.5 92.3 112.5 C92.7 117 94 121 96 125 C91 131 86 135 80 135 C74 135 69 131 64 125 C66 121 67.3 117 67.7 112.5 C68 108.5 67 103 67 95 Z"
         fill={`url(#skin-${id})`}
         stroke={p.skinShade}
         strokeWidth="1.2"
+        strokeLinejoin="round"
       />
-      <path d="M67 103 C73 112 87 112 93 103 L93 111 C87 119 73 119 67 111 Z" fill={p.skinShade} opacity="0.32" />
+      {/* 下颌投影 */}
+      <path
+        d="M67 102 C73 110 87 110 93 102 C92.5 108 92 111.5 91.5 114 C85 118 75 118 68.5 114 C68 111.5 67.5 108 67 102 Z"
+        fill={p.skinShade}
+        opacity="0.22"
+      />
+      {/* 颈部两侧与喉结处的轻微明暗，避免平直色块 */}
+      <path
+        d="M67 105 C68 113 67 119 65 123.5 C64.5 124.5 64.2 125 64 125 C66 121 67.3 117 67.7 112.5 Z"
+        fill={p.skinShade}
+        opacity="0.22"
+      />
+      <path
+        d="M93 105 C92 113 93 119 95 123.5 C95.5 124.5 95.8 125 96 125 C94 121 92.7 117 92.3 112.5 Z"
+        fill={p.skinShade}
+        opacity="0.2"
+      />
+      <path
+        d="M80 119 L80 129"
+        fill="none"
+        stroke={p.skinShade}
+        strokeWidth="0.9"
+        strokeLinecap="round"
+        opacity="0.22"
+      />
     </g>
   )
 }
@@ -140,11 +196,11 @@ function Epaulette({
         strokeWidth="0.9"
         strokeLinejoin="round"
       />
-      <path d="M3 4 L27 6" stroke="#f8e7b0" strokeWidth="1" opacity="0.7" />
+      <path d="M3 3.4 L27 5.4" stroke="#f8e7b0" strokeWidth="1" opacity="0.7" />
       {Array.from({ length: stars }, (_, index) => (
         <path
           key={index}
-          d="M12 6.2 L13.1 8.5 L15.6 8.8 L13.8 10.5 L14.3 13 L12 11.8 L9.7 13 L10.2 10.5 L8.4 8.8 L10.9 8.5 Z"
+          d="M12 3.8 L13.3 6.4 L16.2 6.8 L14.1 8.8 L14.7 11.7 L12 10.2 L9.3 11.7 L9.9 8.8 L7.8 6.8 L10.7 6.4 Z"
           fill={p.uniformDark}
           transform={`translate(${index * 7} 0)`}
         />
@@ -158,69 +214,90 @@ function Collar({ id, palette, variant }: { id: string; palette: Palette; varian
   if (variant === 0) {
     return (
       <g>
+        {/* 立领与翻领包住颈根，左右外领在前襟合拢覆盖胸口 */}
         <path
-          d="M67 140 L80 160 L93 140 L88 168 L72 168 Z"
-          fill="#ece2c8"
-          stroke="#b3a582"
-          strokeWidth="1"
+          d="M61 130 C67 128 73 130 79 135 L80 142 C74 139 68 138 62 139 C59 136 59 133 61 130 Z"
+          fill={p.uniform}
+          stroke={p.uniformDark}
+          strokeWidth="1.2"
           strokeLinejoin="round"
         />
         <path
-          d="M64 142 L80 161 L72 184 L56 152 Z"
+          d="M99 130 C93 128 87 130 81 135 L80 142 C86 139 92 138 98 139 C101 136 101 133 99 130 Z"
+          fill={p.uniformLight}
+          stroke={p.uniformDark}
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M61 139 C68 138 74 139 80 142 L80 158 L72 184 L54 151 C55 145 57 141 61 139 Z"
           fill={p.uniform}
           stroke={p.uniformDark}
           strokeWidth="1.3"
           strokeLinejoin="round"
         />
         <path
-          d="M96 142 L80 161 L88 184 L104 152 Z"
+          d="M99 139 C92 138 86 139 80 142 L80 158 L88 184 L106 151 C105 145 103 141 99 139 Z"
           fill={p.uniformLight}
           stroke={p.uniformDark}
           strokeWidth="1.3"
           strokeLinejoin="round"
         />
-        <path d="M65 128 L78 133 L80 142 L64 138 Z" fill={p.uniformLight} stroke={p.uniformDark} strokeWidth="1.1" />
-        <path d="M95 128 L82 133 L80 142 L96 138 Z" fill={p.uniformLight} stroke={p.uniformDark} strokeWidth="1.1" />
-        <path d="M80 160 L84 220" stroke={p.uniformDark} strokeWidth="1.2" opacity="0.6" />
+        <path d="M62 140 L80 158" fill="none" stroke={p.trim} strokeWidth="0.9" opacity="0.45" />
+        <path d="M98 140 L80 158" fill="none" stroke={p.trim} strokeWidth="0.9" opacity="0.45" />
+        <path d="M80 158 L81 220" stroke={p.uniformDark} strokeWidth="1.2" opacity="0.6" />
         <circle cx="72" cy="174" r="2.6" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
         <circle cx="72" cy="189" r="2.6" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
         <circle cx="88" cy="174" r="2.6" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
         <circle cx="88" cy="189" r="2.6" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
-        <rect x="58" y="160" width="14" height="4.4" rx="1" fill="#7e3a34" />
-        <rect x="59.6" y="160.8" width="3.2" height="2.8" fill="#e0b95f" />
-        <rect x="63.8" y="160.8" width="3.2" height="2.8" fill="#5c7da5" />
-        <rect x="68" y="160.8" width="2.6" height="2.8" fill="#e0b95f" />
+        <rect x="60" y="160" width="13" height="4.4" rx="1" fill="#7e3a34" />
+        <rect x="61.4" y="160.8" width="3" height="2.8" fill="#e0b95f" />
+        <rect x="65.4" y="160.8" width="3" height="2.8" fill="#5c7da5" />
+        <rect x="69.4" y="160.8" width="2.4" height="2.8" fill="#e0b95f" />
       </g>
     )
   }
   if (variant === 1) {
     return (
       <g>
-        <path d="M67 140 L80 152 L93 140 L90 154 L80 160 L70 154 Z" fill="#f5f1df" stroke="#c3bda9" strokeWidth="1" />
-        <path d="M78 150 L82 150 L86 176 L80 184 L74 176 Z" fill="#2b3f56" stroke="#1c2c3e" strokeWidth="0.8" />
-        <path d="M79 152 L81 152 L82 171 L80 174 L78 171 Z" fill="#4f6c8c" opacity="0.65" />
         <path
-          d="M64 143 L80 158 L73 182 L55 154 Z"
+          d="M61 129 C67 127 73 129 79 135 L80 142 C74 139 68 138 61 139 C58 136 58 132 61 129 Z"
+          fill={p.uniform}
+          stroke={p.uniformDark}
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M99 129 C93 127 87 129 81 135 L80 142 C86 139 92 138 99 139 C102 136 102 132 99 129 Z"
+          fill={p.uniformLight}
+          stroke={p.uniformDark}
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M61 139 C68 138 74 139 80 142 L80 158 L73 183 L54 152 C55 146 57 141 61 139 Z"
           fill={p.uniform}
           stroke={p.uniformDark}
           strokeWidth="1.3"
           strokeLinejoin="round"
         />
         <path
-          d="M96 143 L80 158 L87 182 L105 154 Z"
+          d="M99 139 C92 138 86 139 80 142 L80 158 L87 183 L106 152 C105 146 103 141 99 139 Z"
           fill={p.uniformLight}
           stroke={p.uniformDark}
           strokeWidth="1.3"
           strokeLinejoin="round"
         />
-        <path d="M64 143 L80 158" stroke={p.trim} strokeWidth="1.2" opacity="0.8" />
-        <path d="M96 143 L80 158" stroke={p.trim} strokeWidth="1.2" opacity="0.8" />
-        <path d="M66 128 L79 134 L80 142 L64 138 Z" fill={p.uniformLight} stroke={p.uniformDark} strokeWidth="1.1" />
-        <path d="M94 128 L81 134 L80 142 L96 138 Z" fill={p.uniformLight} stroke={p.uniformDark} strokeWidth="1.1" />
-        <circle cx="71" cy="170" r="2.7" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
-        <circle cx="71" cy="185" r="2.7" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
-        <circle cx="89" cy="170" r="2.7" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
-        <circle cx="89" cy="185" r="2.7" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
+        <path d="M62 140 L80 158" stroke={p.trim} strokeWidth="1.2" opacity="0.8" />
+        <path d="M98 140 L80 158" stroke={p.trim} strokeWidth="1.2" opacity="0.8" />
+        <path d="M77 148 L83 148 L85.5 172 L80 182 L74.5 172 Z" fill="#2b3f56" stroke="#1c2c3e" strokeWidth="0.8" />
+        <path d="M78.5 151 L80 151 L81.8 171 L80 175 L78.2 171 Z" fill="#4f6c8c" opacity="0.65" />
+        <path d="M76 137 L84 137 L85.5 146 L80 151 L74.5 146 Z" fill="#2b3f56" stroke="#1c2c3e" strokeWidth="0.8" strokeLinejoin="round" />
+        <path d="M77.4 139 L79 139 L79.4 145 L80 147.4 L78 145.6 Z" fill="#4f6c8c" opacity="0.6" />
+        <circle cx="71" cy="171" r="2.7" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
+        <circle cx="71" cy="186" r="2.7" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
+        <circle cx="89" cy="171" r="2.7" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
+        <circle cx="89" cy="186" r="2.7" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.7" />
         <path
           d="M115 151 C108 154 101 160 97 168 C94 175 92 182 92 188"
           fill="none"
@@ -243,23 +320,30 @@ function Collar({ id, palette, variant }: { id: string; palette: Palette; varian
   if (variant === 2) {
     return (
       <g>
-        <path d="M66 136 L80 148 L94 136 L92 152 L80 158 L68 152 Z" fill="#2f241a" stroke="#18110a" strokeWidth="1" />
+        {/* 深色内领完整包住颈根 */}
         <path
-          d="M63 143 L80 156 L74 180 L54 153 Z"
+          d="M59 128 C65 125 72 127 80 131 C88 127 95 125 101 128 L103 141 C96 138 88 140 80 146 C72 140 64 138 57 141 Z"
+          fill="#2f241a"
+          stroke="#18110a"
+          strokeWidth="1.1"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M62 140 L80 155 L74 180 L53 152 C54 146 57 142 62 140 Z"
           fill={p.uniform}
           stroke={p.uniformDark}
           strokeWidth="1.4"
           strokeLinejoin="round"
         />
         <path
-          d="M97 143 L80 156 L86 180 L106 153 Z"
+          d="M98 140 L80 155 L86 180 L107 152 C106 146 103 142 98 140 Z"
           fill={p.uniformLight}
           stroke={p.uniformDark}
           strokeWidth="1.4"
           strokeLinejoin="round"
         />
-        <path d="M64 128 L78 135 L80 143 L62 138 Z" fill={p.uniformLight} stroke={p.uniformDark} strokeWidth="1.1" />
-        <path d="M96 128 L82 135 L80 143 L98 138 Z" fill={p.uniformLight} stroke={p.uniformDark} strokeWidth="1.1" />
+        <path d="M63 141 L80 155" stroke={p.trim} strokeWidth="0.9" opacity="0.4" />
+        <path d="M97 141 L80 155" stroke={p.trim} strokeWidth="0.9" opacity="0.4" />
         <path d="M116 150 L58 198 L55 192 L113 145 Z" fill="#4b3521" stroke="#2a1c0e" strokeWidth="1.1" />
         <rect x="76" y="177" width="12" height="9" rx="1.5" fill="#c9a45a" stroke="#7d5f26" strokeWidth="0.9" transform="rotate(-38 82 181)" />
         <rect x="58" y="162" width="15" height="16" rx="1.5" fill={p.uniformLight} stroke={p.uniformDark} strokeWidth="0.9" />
@@ -275,45 +359,61 @@ function Collar({ id, palette, variant }: { id: string; palette: Palette; varian
   }
   return (
     <g>
+      {/* 深色内领与紫色立领衔接颈根 */}
       <path
-        d="M65 140 L80 154 L95 140 L92 156 L80 164 L68 156 Z"
-        fill={p.uniformLight}
+        d="M59 128 C66 125 73 127 80 133 C87 127 94 125 101 128 L99 136 C93 133 87 135 80 140 C73 135 67 133 61 136 Z"
+        fill="#3a2a4c"
+        stroke="#241733"
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M58 134 C64 131 72 132 79 137 L80 156 L68 161 L56 148 C55 142 55 137 58 134 Z"
+        fill={p.uniform}
         stroke={p.uniformDark}
         strokeWidth="1.2"
         strokeLinejoin="round"
       />
       <path
-        d="M63 144 L80 160 L76 220 L62 220 L56 158 Z"
-        fill={p.uniform}
+        d="M102 134 C96 131 88 132 81 137 L80 156 L92 161 L104 148 C105 142 105 137 102 134 Z"
+        fill={p.uniformLight}
         stroke={p.uniformDark}
         strokeWidth="1.2"
+        strokeLinejoin="round"
       />
-      <path
-        d="M97 144 L80 160 L84 220 L98 220 L104 158 Z"
-        fill={p.uniform}
-        stroke={p.uniformDark}
-        strokeWidth="1.2"
-      />
-      <path d="M80 160 L80 220" stroke="#241733" strokeWidth="2.2" />
-      <path d="M80 164 L80 214" stroke="#9a83bb" strokeWidth="0.9" strokeDasharray="2 2" opacity="0.8" />
+      <path d="M80 137 L80 156" stroke={p.uniformDark} strokeWidth="1" opacity="0.65" />
+      <path d="M80 139 L80 220" stroke="#241733" strokeWidth="2.2" />
+      <path d="M80 160 L80 214" stroke="#9a83bb" strokeWidth="0.9" strokeDasharray="2 2" opacity="0.8" />
       <path d="M66 178 L94 178" stroke="#3a2a4c" strokeWidth="3" />
       <rect x="74" y="174" width="12" height="8" rx="1.5" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.8" />
       <rect x="77.5" y="176" width="5" height="4" rx="0.8" fill="#4b3b60" />
       <path
-        d="M124 69 C122 92 116 120 106 146"
+        d="M124 69 C122 90 115 114 106 135"
         fill="none"
         stroke="#2a2033"
         strokeWidth="1.8"
         strokeLinecap="round"
         opacity="0.9"
       />
-      <path d="M108 152 L119 150 L120 160 L109 162 Z" fill="#8a72a8" stroke="#4a3964" strokeWidth="0.8" />
-      <path d="M112 154 L112 158 L116 156 L112 154 Z" fill="#f0d98e" />
+      <path d="M109 137 L120 135 L121 145 L110 147 Z" fill="#8a72a8" stroke="#4a3964" strokeWidth="0.8" />
+      <path d="M113 139 L113 143 L117 141 L113 139 Z" fill="#f0d98e" />
     </g>
   )
 }
 
-function Face({ id, palette, variant }: { id: string; palette: Palette; variant: number }) {
+function Face({
+  id,
+  palette,
+  variant,
+  emotion,
+  animate,
+}: {
+  id: string
+  palette: Palette
+  variant: number
+  emotion: AvatarEmotion
+  animate: boolean
+}) {
   const p = palette
   const facePath =
     variant === 1
@@ -321,6 +421,175 @@ function Face({ id, palette, variant }: { id: string; palette: Palette; variant:
       : variant === 2
         ? 'M40 47 C40 19 58 12 80 12 C102 12 120 19 120 47 C120 73 115 94 102 104 C94 110 87 112 80 112 C73 112 66 110 58 104 C45 94 40 73 40 47 Z'
         : 'M41 47 C41 20 59 13 80 13 C101 13 119 20 119 47 C119 72 113 92 100 102 C92 108 86 111 80 111 C74 111 68 108 60 102 C47 92 41 72 41 47 Z'
+  const browSpec = BROW_SPECS[variant] ?? BROW_SPECS[0]
+  const browShift = BROW_EMOTION[emotion]
+  const blink = animate && emotion !== 'victory' && emotion !== 'defeat'
+  const eyeTransform =
+    emotion === 'tense'
+      ? (cx: number) => `translate(${cx} 66) scale(1 0.82)`
+      : emotion === 'defeat'
+        ? (cx: number) => `translate(${cx} 67.4) scale(1 0.68)`
+        : (cx: number) => `translate(${cx} 66)`
+  const pupilDx = emotion === 'thinking' ? 1.6 : 0
+  const pupilDy = emotion === 'thinking' ? -0.2 : emotion === 'defeat' ? 0.9 : 0
+
+  const renderEye = (cx: number) => {
+    if (emotion === 'victory') {
+      return (
+        <g key={cx} transform={`translate(${cx} 66)`}>
+          <path
+            d="M-8.4 0.8 Q0 -6.4 8.4 0.8"
+            fill="none"
+            stroke={p.hairDark}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M-5.8 3.5 Q0 1.2 5.8 3.5"
+            fill="none"
+            stroke={p.skinShade}
+            strokeWidth="0.9"
+            strokeLinecap="round"
+            opacity="0.6"
+          />
+        </g>
+      )
+    }
+    return (
+      <g key={cx} transform={eyeTransform(cx)}>
+        <path
+          d="M-8.6 0 Q0 -7 8.6 0 Q0 6 -8.6 0 Z"
+          fill="#fffdf7"
+          stroke="#9b6b50"
+          strokeWidth="0.8"
+          strokeLinejoin="round"
+        />
+        <g transform={`translate(${pupilDx} ${pupilDy})`}>
+          <ellipse cx="0" cy="0.2" rx="3.5" ry="3.9" fill={p.eye} />
+          <ellipse cx="0" cy="0.6" rx="1.6" ry="2.3" fill="#241811" />
+          <circle cx="1.2" cy="-1.5" r="1.05" fill="#ffffff" opacity="0.95" />
+          <circle cx="-1.2" cy="1.4" r="0.55" fill="#ffffff" opacity="0.55" />
+        </g>
+        <path d="M-8.6 0 Q0 -7 8.6 0" fill="none" stroke={p.hairDark} strokeWidth="1.3" strokeLinecap="round" />
+        {variant === 1 && (
+          <path d="M-9.2 -1.4 L-7.6 -3.6" stroke={p.hairDark} strokeWidth="1" strokeLinecap="round" />
+        )}
+      </g>
+    )
+  }
+
+  const renderMouth = () => {
+    if (emotion !== 'idle') {
+      if (emotion === 'thinking') {
+        return (
+          <path
+            d="M73 89 C77 87.4 83 88 87 89.4"
+            fill="none"
+            stroke="#a65046"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        )
+      }
+      if (emotion === 'proud') {
+        return (
+          <>
+            <path
+              d="M69 85.4 C73 94.8 87 94.8 91 85.4"
+              fill="none"
+              stroke="#a65046"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+            <path
+              d="M75 91.4 C78 93.2 82 93.2 85 91.4"
+              fill="none"
+              stroke="#7d3a33"
+              strokeWidth="0.8"
+              strokeLinecap="round"
+              opacity="0.55"
+            />
+          </>
+        )
+      }
+      if (emotion === 'tense') {
+        return (
+          <path
+            d="M72 90 C75 88 77 91.6 80 89.8 C83 88 85 91.4 88 89.4"
+            fill="none"
+            stroke="#a65046"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )
+      }
+      if (emotion === 'victory') {
+        return (
+          <>
+            <path
+              d="M68 84 C73 84.8 87 84.8 92 84 C91 95 86 99.2 80 99.2 C74 99.2 69 95 68 84 Z"
+              fill="#b9544c"
+              stroke="#8f3e37"
+              strokeWidth="1"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M71.4 85.4 C76 86.8 84 86.8 88.6 85.4 L87.8 88.4 C83 89.4 77 89.4 72.2 88.4 Z"
+              fill="#fff8ee"
+              opacity="0.92"
+            />
+            <path
+              d="M74.4 93.4 C77 91.4 83 91.4 85.6 93.4 C84 96.6 76 96.6 74.4 93.4 Z"
+              fill="#e8847a"
+              opacity="0.9"
+            />
+          </>
+        )
+      }
+      return (
+        <>
+          <path
+            d="M71 93 C75 87.6 85 87.6 89 93"
+            fill="none"
+            stroke="#8c4a3e"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+          <path
+            d="M75 94.4 C78 92.8 82 92.8 85 94.4"
+            fill="none"
+            stroke="#7d3a33"
+            strokeWidth="0.8"
+            strokeLinecap="round"
+            opacity="0.5"
+          />
+        </>
+      )
+    }
+    return (
+      <>
+        {variant === 0 && (
+          <>
+            <path d="M72 88 C76 92 84 92 88 88" fill="none" stroke="#a65046" strokeWidth="1.8" strokeLinecap="round" />
+            <path d="M74 91 C77 93 83 93 86 91" fill="none" stroke="#7d3a33" strokeWidth="0.8" opacity="0.6" />
+          </>
+        )}
+        {variant === 1 && (
+          <>
+            <path d="M71 87 C75 84.4 85 84.4 89 87 C87 92.4 83 94.6 80 94.6 C77 94.6 73 92.4 71 87 Z" fill="#c76a62" />
+            <path d="M73 87.4 C77 85.4 83 85.4 87 87.4" fill="none" stroke="#9c4a45" strokeWidth="0.9" />
+            <path d="M76 91.6 C78 92.4 82 92.4 84 91.6" fill="none" stroke="#f3b0a6" strokeWidth="0.8" opacity="0.8" />
+          </>
+        )}
+        {variant === 2 && <path d="M72 90 C76 92 84 92 88 90" fill="none" stroke="#8c4a3e" strokeWidth="1.5" strokeLinecap="round" />}
+        {variant === 3 && (
+          <path d="M72 90 C76 94 84 93.4 88 87.8" fill="none" stroke="#a65046" strokeWidth="1.8" strokeLinecap="round" />
+        )}
+      </>
+    )
+  }
+
   return (
     <g>
       <path d={facePath} fill={`url(#skin-${id})`} stroke={p.skinShade} strokeWidth="1.4" />
@@ -344,68 +613,33 @@ function Face({ id, palette, variant }: { id: string; palette: Palette; variant:
         opacity="0.85"
       />
       <ellipse cx="84.4" cy="79.4" rx="1.5" ry="0.9" fill={p.skinShade} opacity="0.6" />
-      {/* 眉与眼 */}
-      {variant === 0 && (
-        <>
-          <path d="M52 55 C58 49 66 49 71 53" fill="none" stroke={p.hairDark} strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M89 53 C94 49 102 49 108 55" fill="none" stroke={p.hairDark} strokeWidth="2.4" strokeLinecap="round" />
-        </>
-      )}
-      {variant === 1 && (
-        <>
-          <path d="M53 54 C59 47 66 47 71 52" fill="none" stroke={p.hairDark} strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M89 52 C94 47 101 47 107 54" fill="none" stroke={p.hairDark} strokeWidth="1.8" strokeLinecap="round" />
-        </>
-      )}
-      {variant === 2 && (
-        <>
-          <path d="M50 55 C58 48 67 48 72 53" fill="none" stroke={p.hairDark} strokeWidth="3" strokeLinecap="round" />
-          <path d="M88 53 C93 48 102 48 110 55" fill="none" stroke={p.hairDark} strokeWidth="3" strokeLinecap="round" />
-        </>
-      )}
-      {variant === 3 && (
-        <>
-          <path d="M53 55 C59 49 66 49 71 53" fill="none" stroke={p.hairDark} strokeWidth="2.1" strokeLinecap="round" />
-          <path d="M89 51 C95 46 102 47 107 53" fill="none" stroke={p.hairDark} strokeWidth="2.1" strokeLinecap="round" />
-        </>
-      )}
-      {[61, 99].map((cx) => (
-        <g key={cx} transform={`translate(${cx} 66)`}>
-          <path
-            d="M-8.6 0 Q0 -7 8.6 0 Q0 6 -8.6 0 Z"
-            fill="#fffdf7"
-            stroke="#9b6b50"
-            strokeWidth="0.8"
-            strokeLinejoin="round"
-          />
-          <ellipse cx="0" cy="0.2" rx="3.5" ry="3.9" fill={p.eye} />
-          <ellipse cx="0" cy="0.6" rx="1.6" ry="2.3" fill="#241811" />
-          <circle cx="1.2" cy="-1.5" r="1.05" fill="#ffffff" opacity="0.95" />
-          <circle cx="-1.2" cy="1.4" r="0.55" fill="#ffffff" opacity="0.55" />
-          <path d="M-8.6 0 Q0 -7 8.6 0" fill="none" stroke={p.hairDark} strokeWidth="1.3" strokeLinecap="round" />
-          {variant === 1 && (
-            <path d="M-9.2 -1.4 L-7.6 -3.6" stroke={p.hairDark} strokeWidth="1" strokeLinecap="round" />
-          )}
-        </g>
-      ))}
+      {/* 眉与眼：只替换局部表情，常态路径保持原样 */}
+      <g transform={`rotate(${browShift.leftRotate} 61 52) translate(0 ${browShift.dy})`}>
+        <path
+          d={browSpec[0]}
+          fill="none"
+          stroke={p.hairDark}
+          strokeWidth={browSpec[2]}
+          strokeLinecap="round"
+        />
+      </g>
+      <g transform={`rotate(${browShift.rightRotate} 99 52) translate(0 ${browShift.dy})`}>
+        <path
+          d={browSpec[1]}
+          fill="none"
+          stroke={p.hairDark}
+          strokeWidth={browSpec[2]}
+          strokeLinecap="round"
+        />
+      </g>
+      <g
+        className={blink ? 'avatar-anim avatar-blink' : undefined}
+        style={blink ? { animationDelay: `-${variant * 1.35 + 0.6}s` } : undefined}
+      >
+        {[61, 99].map(renderEye)}
+      </g>
       {/* 嘴 */}
-      {variant === 0 && (
-        <>
-          <path d="M72 88 C76 92 84 92 88 88" fill="none" stroke="#a65046" strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M74 91 C77 93 83 93 86 91" fill="none" stroke="#7d3a33" strokeWidth="0.8" opacity="0.6" />
-        </>
-      )}
-      {variant === 1 && (
-        <>
-          <path d="M71 87 C75 84.4 85 84.4 89 87 C87 92.4 83 94.6 80 94.6 C77 94.6 73 92.4 71 87 Z" fill="#c76a62" />
-          <path d="M73 87.4 C77 85.4 83 85.4 87 87.4" fill="none" stroke="#9c4a45" strokeWidth="0.9" />
-          <path d="M76 91.6 C78 92.4 82 92.4 84 91.6" fill="none" stroke="#f3b0a6" strokeWidth="0.8" opacity="0.8" />
-        </>
-      )}
-      {variant === 2 && <path d="M72 90 C76 92 84 92 88 90" fill="none" stroke="#8c4a3e" strokeWidth="1.5" strokeLinecap="round" />}
-      {variant === 3 && (
-        <path d="M72 90 C76 94 84 93.4 88 87.8" fill="none" stroke="#a65046" strokeWidth="1.8" strokeLinecap="round" />
-      )}
+      {renderMouth()}
       {/* 胡须与伤疤 */}
       {variant === 2 && (
         <>
@@ -428,22 +662,37 @@ function HairBack({ id, palette, variant }: { id: string; palette: Palette; vari
   if (variant !== 1) return null
   return (
     <g>
+      {/* 耳后与颈后头发藏在脸与耳朵之后，长发自然垂到肩线 */}
       <path
-        d="M44 44 C33 66 32 100 40 126 C43 137 51 139 56 132 C48 110 49 84 55 66 Z"
+        d="M46 38 C35 49 30 68 32 88 C33 103 38 116 46 126 C50 132 56 130 57 123 C50 112 47 96 48 80 C49 65 53 53 60 45 Z"
         fill={p.hairDark}
       />
       <path
-        d="M116 44 C129 64 133 98 128 122 C125 133 117 136 112 129 C120 108 120 84 113 64 Z"
+        d="M113 40 C122 49 128 64 130 82 C131 97 128 110 122 121 C118 128 110 126 111 118 C118 106 121 90 118 73 C116 60 111 50 104 44 Z"
         fill={p.hair}
       />
+      {/* 侧马尾从后脑右上方束起，根部与头型相接并自然向右下收尖 */}
       <path
-        d="M102 30 C126 24 143 40 145 62 C147 82 140 101 130 113 C135 92 132 70 120 56 C114 48 108 38 102 30 Z"
+        d="M104 24 C119 18 135 26 141 43 C146 61 142 83 135 99 C130 111 124 121 117 128 C112 133 105 129 107 122 C114 110 122 95 127 79 C131 64 130 50 123 42 C117 36 109 35 101 38 Z"
         fill={`url(#hair-${id})`}
         stroke={p.hairDark}
         strokeWidth="1"
+        strokeLinejoin="round"
       />
-      <ellipse cx="126" cy="43" rx="5.2" ry="3.4" fill="#b9584e" transform="rotate(-28 126 43)" />
-      <circle cx="126" cy="43" r="1.4" fill="#e8b46a" />
+      <path
+        d="M120 38 C132 48 137 66 135 86 C134 99 130 111 125 120 C128 104 131 88 130 72 C129 58 125 47 118 41 Z"
+        fill={p.hairLight}
+        opacity="0.35"
+      />
+      <path d="M114 46 C122 58 125 74 124 91" fill="none" stroke={p.hairDark} strokeWidth="1.1" opacity="0.5" />
+      <path
+        d="M116 31 C123 30 130 34 134 41 L131 48 C127 42 121 38 114 39 Z"
+        fill="#b9584e"
+        stroke="#7e3a34"
+        strokeWidth="0.7"
+        strokeLinejoin="round"
+      />
+      <circle cx="125" cy="38" r="1.4" fill="#e8b46a" />
     </g>
   )
 }
@@ -453,16 +702,19 @@ function HairFront({ id, palette, variant }: { id: string; palette: Palette; var
   if (variant === 0) {
     return (
       <g>
+        {/* 发际线与颅骨轮廓贴合，鬓角自然收尖并留在耳前，不遮耳朵 */}
         <path
-          d="M39 55 C36 30 47 16 68 12 C90 8 110 16 118 34 C122 43 121 53 118 59 C116 40 107 31 94 28 C78 24 61 28 51 39 C45 45 43 52 44 59 C42 60 39 58 39 55 Z"
+          d="M38 55 C37 35 47 18 66 11 C78 6 97 7 110 16 C118 21 122 33 121 47 C121 54 120 59 117 64 C116 57 115 49 112 43 C105 33 92 27 77 28 C62 29 51 37 47 49 C45 55 45 61 44 66 C41 67 38 62 38 55 Z"
           fill={`url(#hair-${id})`}
           stroke={p.hairDark}
           strokeWidth="1.2"
+          strokeLinejoin="round"
         />
-        <path d="M48 38 C61 23 82 20 96 27 C81 27 69 34 61 45 C55 43 51 41 48 38 Z" fill={p.hairLight} opacity="0.55" />
-        <path d="M109 27 C117 35 119 46 118 57 C115 44 111 34 105 29 Z" fill={p.hairDark} opacity="0.4" />
-        <path d="M43 46 C40 58 42 69 46 76 C49 79 50 72 48 64 C47 57 48 50 49 45 Z" fill={p.hair} />
-        <path d="M117 46 C120 58 118 68 114 74 C111 77 110 70 112 62 C113 55 112 49 111 45 Z" fill={p.hair} />
+        <path d="M48 35 C57 22 73 16 90 18 C76 20 63 27 54 40 C51 38 49 36 48 35 Z" fill={p.hairLight} opacity="0.42" />
+        <path d="M58 19 C72 12 89 12 101 18 C88 16 73 18 62 23 Z" fill={p.hairLight} opacity="0.28" />
+        <path d="M112 29 C118 37 120 47 118 58 C116 46 112 37 105 31 Z" fill={p.hairDark} opacity="0.35" />
+        <path d="M57 25 C47 35 44 47 45 59" fill="none" stroke={p.hairLight} strokeWidth="1" opacity="0.32" />
+        <path d="M99 23 C108 29 113 38 114 50" fill="none" stroke={p.hairDark} strokeWidth="1" opacity="0.35" />
       </g>
     )
   }
@@ -470,16 +722,25 @@ function HairFront({ id, palette, variant }: { id: string; palette: Palette; var
     return (
       <g>
         <path
-          d="M42 54 C39 30 52 16 76 13 C101 11 118 24 119 45 C120 52 118 58 115 61 C112 39 100 30 82 29 C64 29 52 38 47 58 C45 61 43 58 42 54 Z"
+          d="M41 53 C38 35 48 19 68 13 C88 8 110 15 119 34 C123 43 122 53 117 60 C115 44 107 34 94 29 C78 23 60 27 51 40 C47 46 45 52 46 60 C43 62 41 58 41 53 Z"
           fill={`url(#hair-${id})`}
           stroke={p.hairDark}
-          strokeWidth="1.1"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
         />
-        <path d="M45 47 C51 29 68 21 88 24 C71 30 60 39 55 53 C51 52 48 50 45 47 Z" fill={p.hairLight} opacity="0.48" />
-        <path d="M106 25 C116 33 120 44 118 57 C115 44 110 34 103 29 Z" fill={p.hairLight} opacity="0.3" />
-        <path d="M44 52 C42 72 44 96 50 113 C52 121 59 121 60 113 C55 94 55 72 58 57 Z" fill={p.hair} />
-        <path d="M115 52 C120 76 119 101 112 119 C109 127 102 125 104 116 C111 98 112 76 110 59 Z" fill={p.hairDark} />
-        <path d="M45 52 C43 64 44 78 47 90" fill="none" stroke={p.hairLight} strokeWidth="1.4" opacity="0.45" />
+        {/* 侧分刘海从左侧发线扫向右额，压在发际线上 */}
+        <path
+          d="M59 19 C73 17 88 21 100 29 C108 34 113 41 116 50 C111 42 104 35 94 30 C82 24 68 25 56 32 C53 28 55 22 59 19 Z"
+          fill={p.hair}
+          stroke={p.hairDark}
+          strokeWidth="0.6"
+          strokeLinejoin="round"
+        />
+        <path d="M48 43 C54 29 67 21 82 21 C69 26 60 34 56 48 C53 47 50 45 48 43 Z" fill={p.hairLight} opacity="0.32" />
+        <path d="M105 24 C114 32 119 43 118 57 C115 44 110 34 102 28 Z" fill={p.hairLight} opacity="0.28" />
+        {/* 鬓角贴合颞部并收尖，耳钉与耳朵保持露出 */}
+        <path d="M45 45 C41 50 40 55 42 60 C44 62 46 60 46 57 C46 53 47 50 48 47 Z" fill={p.hair} />
+        <path d="M115 45 C119 50 120 56 118 62 C116 64 114 62 114 58 C114 54 113 50 112 47 Z" fill={p.hairDark} />
         <circle cx="40" cy="71" r="2.1" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.5" />
         <circle cx="119" cy="71" r="2.1" fill={`url(#metal-${id})`} stroke="#8a6a24" strokeWidth="0.5" />
       </g>
@@ -489,36 +750,41 @@ function HairFront({ id, palette, variant }: { id: string; palette: Palette; var
     return (
       <g>
         <path
-          d="M37 55 C34 26 48 12 73 9 C97 6 117 17 122 38 C125 48 123 57 118 61 C114 38 100 27 80 26 C58 25 46 36 44 59 C41 61 38 59 37 55 Z"
+          d="M39 54 C38 34 48 15 68 8 C82 4 101 6 112 17 C119 24 122 36 121 50 C121 56 120 61 117 65 C116 57 115 49 112 43 C104 33 92 27 78 28 C63 29 52 36 48 48 C46 54 45 60 44 66 C41 67 39 62 39 54 Z"
           fill={`url(#hair-${id})`}
           stroke={p.hairDark}
           strokeWidth="1.2"
+          strokeLinejoin="round"
         />
-        <path d="M42 42 C53 22 74 14 96 19 C79 24 64 32 56 45 C50 43 46 42 42 42 Z" fill="#d6cec0" opacity="0.62" />
-        <path d="M96 17 C110 21 118 30 121 45 C114 34 106 27 96 22 Z" fill="#d6cec0" opacity="0.42" />
-        <path d="M41 49 C38 61 40 72 45 81 C48 84 49 76 47 68 C46 61 46 55 47 49 Z" fill={p.hair} />
-        <path d="M119 49 C122 61 120 72 115 80 C112 83 111 75 113 67 C114 60 114 54 113 49 Z" fill={p.hair} />
-        <path d="M45 56 C46 66 48 74 51 80" fill="none" stroke="#c9c0b2" strokeWidth="1.1" opacity="0.55" />
+        {/* 灰白鬓发沿头型走向，短发轮廓干净，鬓角收尖不压耳朵 */}
+        <path d="M44 43 C46 32 53 22 64 16 C57 24 52 34 51 47 C48 46 46 45 44 43 Z" fill="#d6cec0" opacity="0.42" />
+        <path d="M60 17 C66 14 72 13 78 13 C69 18 61 25 56 34 C56 26 58 21 60 17 Z" fill="#d6cec0" opacity="0.26" />
+        <path d="M108 22 C116 30 120 41 119 56 C116 44 111 35 103 29 Z" fill={p.hairLight} opacity="0.35" />
+        <path d="M54 28 C47 38 45 49 45 60" fill="none" stroke={p.hairDark} strokeWidth="1" opacity="0.28" />
+        <path d="M99 23 C108 29 113 38 114 50" fill="none" stroke={p.hairDark} strokeWidth="1" opacity="0.35" />
       </g>
     )
   }
   return (
     <g>
       <path
-        d="M43 47 C42 29 52 19 71 14 C90 9 109 18 117 34 L114 48 C101 38 84 36 64 42 C55 45 48 50 44 56 Z"
+        d="M40 52 C39 35 48 21 65 15 C79 10 97 11 110 18 C118 24 121 35 120 49 C120 54 119 59 116 64 C115 56 114 49 111 44 C105 36 94 31 82 32 C67 32 55 39 49 50 C46 56 45 61 44 66 C41 67 40 61 40 52 Z"
         fill={`url(#hair-${id})`}
         stroke={p.hairDark}
         strokeWidth="1.1"
-      />
-      <path
-        d="M44 44 L49 27 L56 39 L63 22 L71 37 L80 20 L87 37 L96 23 L101 39 L110 28 L113 45 C97 38 78 37 60 44 Z"
-        fill={p.hair}
-        stroke={p.hairDark}
-        strokeWidth="0.9"
         strokeLinejoin="round"
       />
-      <path d="M47 46 C41 56 41 67 45 76 C48 79 49 71 48 63 C47 57 48 51 51 47 Z" fill={p.hairDark} />
-      <path d="M114 45 C119 55 119 66 115 74 C112 77 111 69 112 61 C113 55 113 49 112 46 Z" fill={p.hairDark} />
+      {/* 贝雷帽下露出的斜分刘海 */}
+      <path
+        d="M48 46 C58 37 72 34 86 35 C96 36 104 39 111 44 C100 42 88 42 78 44 C67 46 57 50 50 56 C48 53 47 49 48 46 Z"
+        fill={p.hair}
+        stroke={p.hairDark}
+        strokeWidth="0.7"
+        strokeLinejoin="round"
+      />
+      <path d="M53 42 C63 34 77 31 91 33 C79 34 66 38 57 46 C55 45 54 43 53 42 Z" fill={p.hairLight} opacity="0.38" />
+      <path d="M44 58 C45 53 47 49 50 46 C51 51 50 57 48 63 C46 65 44 62 44 58 Z" fill={p.hairDark} />
+      <path d="M115 47 C119 51 120 57 118 62 C116 64 114 62 114 58 C114 54 113 51 112 49 Z" fill={p.hairDark} />
     </g>
   )
 }
@@ -550,13 +816,113 @@ function Accessories({ id, palette, variant }: { id: string; palette: Palette; v
   return null
 }
 
-function AvatarBase({ variant, className }: AvatarProps) {
+function EmotionAccents({ emotion }: { emotion: AvatarEmotion }) {
+  if (emotion === 'idle') return null
+  if (emotion === 'thinking') {
+    return (
+      <g className="avatar-accents avatar-accents-thinking" aria-hidden="true">
+        <circle cx="132" cy="24" r="2.1" fill="#f6edd7" opacity="0.92" />
+        <circle cx="140" cy="18" r="2.8" fill="#f6edd7" opacity="0.88" />
+        <circle cx="149" cy="11" r="3.4" fill="#f6edd7" opacity="0.82" />
+      </g>
+    )
+  }
+  if (emotion === 'proud') {
+    return (
+      <g
+        className="avatar-accents avatar-accents-proud"
+        aria-hidden="true"
+        fill="#ffe28a"
+        stroke="#946a1e"
+        strokeWidth="0.5"
+      >
+        <path d="M128 16 l1.8 4.2 4.2 1.8 -4.2 1.8 -1.8 4.2 -1.8 -4.2 -4.2 -1.8 4.2 -1.8 z" />
+        <path d="M143 32 l1.3 3 3 1.3 -3 1.3 -1.3 3 -1.3 -3 -3 -1.3 3 -1.3 z" />
+        <path d="M121 36 l1 2.3 2.3 1 -2.3 1 -1 2.3 -1 -2.3 -2.3 -1 2.3 -1 z" opacity="0.85" />
+      </g>
+    )
+  }
+  if (emotion === 'tense') {
+    return (
+      <g className="avatar-accents avatar-accents-tense" aria-hidden="true">
+        <path
+          d="M131 38 C131 45 126.4 48 126.4 52.6 C126.4 56.3 129.2 58.6 132.4 58.6 C135.6 58.6 138.4 56.3 138.4 52.6 C138.4 48 134.4 45 131 38 Z"
+          fill="#b9e4f7"
+          stroke="#5b9dc2"
+          strokeWidth="1.2"
+        />
+        <path
+          d="M128.4 51.4 C128.4 53.6 129.8 55.2 131.8 55.4"
+          fill="none"
+          stroke="#ffffff"
+          strokeWidth="1"
+          strokeLinecap="round"
+          opacity="0.75"
+        />
+      </g>
+    )
+  }
+  if (emotion === 'victory') {
+    return (
+      <g className="avatar-accents avatar-accents-victory" aria-hidden="true">
+        <path
+          d="M80 2 L82.4 7.4 L88 8.6 L83.8 12.2 L84.8 18 L80 15 L75.2 18 L76.2 12.2 L72 8.6 L77.6 7.4 Z"
+          fill="#ffe289"
+          stroke="#9a6a1e"
+          strokeWidth="0.6"
+        />
+        <path
+          d="M126 20 l1.7 4 4 1.7 -4 1.7 -1.7 4 -1.7 -4 -4 -1.7 4 -1.7 z"
+          fill="#ffe9a6"
+          stroke="#9a6a1e"
+          strokeWidth="0.5"
+        />
+        <path
+          d="M32 26 l1.4 3.2 3.2 1.4 -3.2 1.4 -1.4 3.2 -1.4 -3.2 -3.2 -1.4 3.2 -1.4 z"
+          fill="#ffe9a6"
+          stroke="#9a6a1e"
+          strokeWidth="0.5"
+        />
+      </g>
+    )
+  }
+  return (
+    <g
+      className="avatar-accents avatar-accents-defeat"
+      aria-hidden="true"
+      stroke="#6c7680"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      opacity="0.55"
+    >
+      <path d="M126 24 L126 33" />
+      <path d="M133 20 L133 31" />
+      <path d="M140 25 L140 33" />
+    </g>
+  )
+}
+
+function AvatarBase({
+  variant,
+  className,
+  emotion = 'idle',
+  animate = true,
+}: AvatarProps) {
   const id = useId().replace(/[:]/g, '')
   const index = ((variant % PALETTES.length) + PALETTES.length) % PALETTES.length
   const p = PALETTES[index]
+  const classes = [className, 'avatar-emotion', `avatar-emotion-${emotion}`]
+    .filter(Boolean)
+    .join(' ')
 
   return (
-    <svg className={className} viewBox="0 0 160 220" role="img" aria-label="玩家角色立绘">
+    <svg
+      className={classes}
+      data-emotion={emotion}
+      viewBox="0 0 160 220"
+      role="img"
+      aria-label="玩家角色立绘"
+    >
       <defs>
         <linearGradient id={`skin-${id}`} x1="0.3" y1="0" x2="0.7" y2="1">
           <stop offset="0%" stopColor={p.skinLight} />
@@ -585,50 +951,70 @@ function AvatarBase({ variant, className }: AvatarProps) {
         </linearGradient>
       </defs>
 
-      <ellipse cx="80" cy="207" rx="34" ry="7" fill="rgba(0,0,0,0.22)" />
-      <HairBack id={id} palette={p} variant={index} />
-      <TorsoBase id={id} palette={p} />
+      <g
+        className={animate ? 'avatar-anim avatar-breathe' : undefined}
+        style={animate ? { animationDelay: `-${index * 0.9}s` } : undefined}
+      >
+        {emotion === 'victory' && (
+          <circle
+            className="avatar-halo"
+            cx="80"
+            cy="72"
+            r="59"
+            fill="none"
+            stroke="#ffe38a"
+            strokeWidth="1.6"
+            strokeDasharray="3 7"
+            strokeLinecap="round"
+            opacity="0.5"
+          />
+        )}
+        <ellipse cx="80" cy="207" rx="34" ry="7" fill="rgba(0,0,0,0.22)" />
+        <HairBack id={id} palette={p} variant={index} />
+        <TorsoBase id={id} palette={p} />
 
-      {index === 0 && (
-        <>
-          <Epaulette x={30} y={145} flip={false} palette={p} id={id} stars={1} />
-          <Epaulette x={130} y={145} flip palette={p} id={id} stars={1} />
-        </>
-      )}
-      {index === 1 && (
-        <>
-          <Epaulette x={29} y={145} flip={false} palette={p} id={id} stars={2} />
-          <Epaulette x={131} y={145} flip palette={p} id={id} stars={2} />
-        </>
-      )}
-      {index === 2 && (
-        <>
-          <path d="M28 146 L58 145 C63 146 65 151 62 156 L29 158 C24 156 23 150 28 146 Z" fill="#7a6a55" stroke="#4a3d2c" strokeWidth="1" />
-          <path d="M132 146 L102 145 C97 146 95 151 98 156 L131 158 C136 156 137 150 132 146 Z" fill="#7a6a55" stroke="#4a3d2c" strokeWidth="1" />
-          <circle cx="37" cy="151" r="1.4" fill="#3e3324" />
-          <circle cx="49" cy="151" r="1.4" fill="#3e3324" />
-          <circle cx="123" cy="151" r="1.4" fill="#3e3324" />
-          <circle cx="111" cy="151" r="1.4" fill="#3e3324" />
-        </>
-      )}
-      {index === 3 && (
-        <>
-          <path d="M30 148 L58 147 C62 149 63 154 60 158 L31 159 C27 156 26 151 30 148 Z" fill="#3a2a4c" stroke="#241733" strokeWidth="0.9" />
-          <path d="M130 148 L102 147 C98 149 97 154 100 158 L129 159 C133 156 134 151 130 148 Z" fill="#3a2a4c" stroke="#241733" strokeWidth="0.9" />
-        </>
-      )}
+        {index === 0 && (
+          <>
+            <Epaulette x={30} y={127} flip={false} palette={p} id={id} stars={1} />
+            <Epaulette x={130} y={127} flip palette={p} id={id} stars={1} />
+          </>
+        )}
+        {index === 1 && (
+          <>
+            <Epaulette x={29} y={127} flip={false} palette={p} id={id} stars={2} />
+            <Epaulette x={131} y={127} flip palette={p} id={id} stars={2} />
+          </>
+        )}
+        {index === 2 && (
+          <g transform="translate(0 -4)">
+            <path d="M28 133 L58 132 C63 133 65 138 62 143 L29 145 C24 143 23 137 28 133 Z" fill="#7a6a55" stroke="#4a3d2c" strokeWidth="1" />
+            <path d="M132 133 L102 132 C97 133 95 138 98 143 L131 145 C136 143 137 137 132 133 Z" fill="#7a6a55" stroke="#4a3d2c" strokeWidth="1" />
+            <circle cx="37" cy="138" r="1.4" fill="#3e3324" />
+            <circle cx="49" cy="138" r="1.4" fill="#3e3324" />
+            <circle cx="123" cy="138" r="1.4" fill="#3e3324" />
+            <circle cx="111" cy="138" r="1.4" fill="#3e3324" />
+          </g>
+        )}
+        {index === 3 && (
+          <g transform="translate(0 -4)">
+            <path d="M30 134 L58 133 C62 135 63 140 60 144 L31 145 C27 142 26 137 30 134 Z" fill="#3a2a4c" stroke="#241733" strokeWidth="0.9" />
+            <path d="M130 134 L102 133 C98 135 97 140 100 144 L129 145 C133 142 134 137 130 134 Z" fill="#3a2a4c" stroke="#241733" strokeWidth="0.9" />
+          </g>
+        )}
 
-      <Neck id={id} palette={p} />
-      <Collar id={id} palette={p} variant={index} />
+        <Neck id={id} palette={p} />
+        <Collar id={id} palette={p} variant={index} />
 
-      <ellipse cx={index === 1 ? 41 : 40} cy="64" rx="7" ry="10.4" fill={`url(#skin-${id})`} stroke={p.skinShade} strokeWidth="1.2" />
-      <ellipse cx={index === 1 ? 119 : 120} cy="64" rx="7" ry="10.4" fill={`url(#skin-${id})`} stroke={p.skinShade} strokeWidth="1.2" />
-      <path d="M37.5 59 C41 62 41 67 38 70" fill="none" stroke={p.skinShade} strokeWidth="1" opacity="0.75" />
-      <path d="M122.5 59 C119 62 119 67 122 70" fill="none" stroke={p.skinShade} strokeWidth="1" opacity="0.75" />
+        <ellipse cx={index === 1 ? 41 : 40} cy="64" rx="7" ry="10.4" fill={`url(#skin-${id})`} stroke={p.skinShade} strokeWidth="1.2" />
+        <ellipse cx={index === 1 ? 119 : 120} cy="64" rx="7" ry="10.4" fill={`url(#skin-${id})`} stroke={p.skinShade} strokeWidth="1.2" />
+        <path d="M37.5 59 C41 62 41 67 38 70" fill="none" stroke={p.skinShade} strokeWidth="1" opacity="0.75" />
+        <path d="M122.5 59 C119 62 119 67 122 70" fill="none" stroke={p.skinShade} strokeWidth="1" opacity="0.75" />
 
-      <Face id={id} palette={p} variant={index} />
-      <HairFront id={id} palette={p} variant={index} />
-      <Accessories id={id} palette={p} variant={index} />
+        <Face id={id} palette={p} variant={index} emotion={emotion} animate={animate} />
+        <HairFront id={id} palette={p} variant={index} />
+        <Accessories id={id} palette={p} variant={index} />
+        <EmotionAccents emotion={emotion} />
+      </g>
     </svg>
   )
 }

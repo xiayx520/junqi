@@ -490,6 +490,200 @@
   pointer-events: none;
 }
 
+/* 角色卡头像包裹层：承载离线扫描线、接管状态小标与头像本身 */
+.card-avatar-wrap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.card-avatar-wrap .card-avatar {
+  z-index: 0;
+}
+
+.player-card.offline-player .card-avatar-wrap::after,
+.player-card.takeover-active .card-avatar-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(255, 181, 114, 0.13) 0,
+    rgba(255, 181, 114, 0.13) 1px,
+    transparent 1px,
+    transparent 5px
+  );
+  animation: avatarScan 2.8s linear infinite;
+}
+
+.player-card.takeover-active .card-avatar-wrap::after {
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(124, 214, 255, 0.12) 0,
+    rgba(124, 214, 255, 0.12) 1px,
+    transparent 1px,
+    transparent 5px
+  );
+}
+
+@keyframes avatarScan {
+  from {
+    background-position-y: 0;
+  }
+  to {
+    background-position-y: 12px;
+  }
+}
+
+.avatar-status {
+  position: absolute;
+  left: 50%;
+  bottom: 36px;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+.avatar-status-offline {
+  color: #ffd4b0;
+  border: 1px solid rgba(244, 151, 88, 0.78);
+  background: rgba(62, 28, 12, 0.88);
+}
+
+.avatar-status-takeover {
+  color: #bfeeff;
+  border: 1px solid rgba(116, 208, 248, 0.82);
+  background: rgba(8, 38, 56, 0.9);
+  animation: takeoverGlow 2.4s ease-in-out infinite;
+}
+
+@keyframes takeoverGlow {
+  0%,
+  100% {
+    box-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.55),
+      0 0 0 rgba(120, 210, 255, 0);
+  }
+  50% {
+    box-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.55),
+      0 0 12px rgba(120, 210, 255, 0.55);
+  }
+}
+
+/* ---------------- 角色情绪与轻量动态 ---------------- */
+
+.avatar-anim {
+  transform-box: fill-box;
+}
+
+.avatar-breathe {
+  transform-origin: 50% 100%;
+  animation: avatarBreathe 4.8s ease-in-out infinite;
+}
+
+.avatar-blink {
+  transform-origin: 50% 50%;
+  animation: avatarBlink 6.4s ease-in-out infinite;
+}
+
+@keyframes avatarBreathe {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(1);
+  }
+  50% {
+    transform: translateY(-0.7px) scaleY(1.012);
+  }
+}
+
+@keyframes avatarBlink {
+  0%,
+  91%,
+  100% {
+    transform: scaleY(1);
+  }
+  94%,
+  96% {
+    transform: scaleY(0.08);
+  }
+}
+
+.avatar-halo {
+  filter: drop-shadow(0 0 6px rgba(255, 216, 120, 0.65));
+}
+
+.card-avatar.avatar-emotion-defeat {
+  filter:
+    saturate(0.48) brightness(0.88)
+    drop-shadow(0 9px 9px rgba(0, 0, 0, 0.48))
+    drop-shadow(0 0 14px var(--seat-glow));
+}
+
+.handoff-avatar .avatar-emotion-defeat,
+.info-avatar .avatar-emotion-defeat {
+  filter: saturate(0.48) brightness(0.88);
+}
+
+.card-avatar.avatar-emotion-victory {
+  filter:
+    drop-shadow(0 9px 9px rgba(0, 0, 0, 0.48))
+    drop-shadow(0 0 18px rgba(255, 215, 110, 0.62));
+}
+
+.info-avatar .avatar-emotion-victory {
+  filter: drop-shadow(0 0 5px rgba(255, 220, 130, 0.55));
+}
+
+.player-card.emotion-victory {
+  border-color: #f6d786;
+  box-shadow:
+    inset 0 0 26px rgba(255, 218, 130, 0.16),
+    0 0 0 1px rgba(246, 215, 134, 0.4),
+    0 0 22px rgba(246, 200, 96, 0.32),
+    0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.player-card.emotion-victory .card-aura {
+  background:
+    radial-gradient(ellipse at 50% 60%, rgba(255, 222, 130, 0.38), transparent 68%),
+    radial-gradient(ellipse at 50% 92%, rgba(0, 0, 0, 0.25), transparent 58%);
+  animation: victoryAura 3.2s ease-in-out infinite;
+}
+
+.player-card.emotion-victory .card-avatar {
+  transform: translateX(-50%) scale(1.025);
+}
+
+@keyframes victoryAura {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.player-card.takeover-active .acting-ribbon {
+  box-shadow:
+    inset 0 1px 0 rgba(235, 250, 255, 0.8),
+    0 1px 4px rgba(0, 0, 0, 0.45),
+    0 0 12px rgba(110, 205, 255, 0.45);
+}
+
 .alliance-emblem {
   position: absolute;
   left: 8px;
@@ -1011,6 +1205,40 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 250, 225, 0.8),
     0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.player-card.active .acting-ribbon,
+.player-card.setup-active .acting-ribbon {
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.player-card.active .acting-ribbon::after,
+.player-card.setup-active .acting-ribbon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.65) 48%,
+    transparent 76%
+  );
+  transform: translateX(-120%);
+  animation: ribbonFlow 2.6s ease-in-out infinite;
+}
+
+@keyframes ribbonFlow {
+  0%,
+  35% {
+    transform: translateX(-120%);
+  }
+  70%,
+  100% {
+    transform: translateX(120%);
+  }
 }
 
 .view-corner {
@@ -3799,7 +4027,8 @@ html[data-piece-skin='classic'] .piece-glyph {
 }
 
 .scene.mobile .card-aura,
-.scene.mobile .card-avatar {
+.scene.mobile .card-avatar,
+.scene.mobile .card-avatar-wrap {
   display: none;
 }
 
@@ -4792,7 +5021,14 @@ html[data-animation='reduced'] .piece.last-move-flash,
 html[data-animation='reduced'] .move-marker,
 html[data-animation='reduced'] .last-move-frame,
 html[data-animation='reduced'] .mobile-tool.has-unread,
-html[data-animation='reduced'] .battle-result-card {
+html[data-animation='reduced'] .battle-result-card,
+html[data-animation='reduced'] .avatar-anim,
+html[data-animation='reduced'] .player-card.emotion-victory .card-aura,
+html[data-animation='reduced'] .player-card.active .acting-ribbon::after,
+html[data-animation='reduced'] .player-card.setup-active .acting-ribbon::after,
+html[data-animation='reduced'] .avatar-status-takeover,
+html[data-animation='reduced'] .player-card.offline-player .card-avatar-wrap::after,
+html[data-animation='reduced'] .player-card.takeover-active .card-avatar-wrap::after {
   animation: none !important;
 }
 
@@ -4819,7 +5055,14 @@ html[data-animation='reduced'] .piece.last-move-flash {
   .move-marker,
   .last-move-frame,
   .mobile-tool.has-unread,
-  .battle-result-card {
+  .battle-result-card,
+  .avatar-anim,
+  .player-card.emotion-victory .card-aura,
+  .player-card.active .acting-ribbon::after,
+  .player-card.setup-active .acting-ribbon::after,
+  .avatar-status-takeover,
+  .player-card.offline-player .card-avatar-wrap::after,
+  .player-card.takeover-active .card-avatar-wrap::after {
     animation: none !important;
   }
 
@@ -4866,8 +5109,27 @@ html[data-low-performance='true'] .piece.last-move-flash,
 html[data-low-performance='true'] .move-marker,
 html[data-low-performance='true'] .last-move-frame,
 html[data-low-performance='true'] .mobile-tool.has-unread,
-html[data-low-performance='true'] .battle-result-card {
+html[data-low-performance='true'] .battle-result-card,
+html[data-low-performance='true'] .avatar-anim,
+html[data-low-performance='true'] .player-card.emotion-victory .card-aura,
+html[data-low-performance='true'] .player-card.active .acting-ribbon::after,
+html[data-low-performance='true'] .player-card.setup-active .acting-ribbon::after,
+html[data-low-performance='true'] .avatar-status-takeover,
+html[data-low-performance='true'] .player-card.offline-player .card-avatar-wrap::after,
+html[data-low-performance='true'] .player-card.takeover-active .card-avatar-wrap::after {
   animation: none !important;
+}
+
+html[data-low-performance='true'] .avatar-halo,
+html[data-low-performance='true'] .player-card.emotion-victory .card-aura,
+html[data-low-performance='true'] .player-card.offline-player .card-avatar-wrap::after,
+html[data-low-performance='true'] .player-card.takeover-active .card-avatar-wrap::after {
+  display: none;
+}
+
+html[data-low-performance='true'] .avatar-status {
+  backdrop-filter: none;
+  box-shadow: none;
 }
 
 html[data-low-performance='true'] .piece.selected {
@@ -5008,6 +5270,62 @@ html[data-low-performance='true'] .scene::after {
   border-radius: 4px;
   border: 1px solid rgba(255, 248, 220, 0.35);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.emotion-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.emotion-preview-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(150, 165, 94, 0.34);
+  background: rgba(20, 30, 11, 0.42);
+}
+
+.emotion-preview-avatar {
+  flex: none;
+  width: 40px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid rgba(167, 184, 104, 0.3);
+  background: radial-gradient(ellipse at 50% 40%, rgba(150, 175, 92, 0.34), rgba(14, 22, 8, 0.55));
+}
+
+.emotion-preview-avatar svg {
+  width: 100%;
+  height: 100%;
+}
+
+.emotion-preview-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.emotion-preview-text b {
+  font-size: 11.5px;
+  color: var(--color-accent-soft);
+}
+
+.emotion-preview-text span {
+  overflow: hidden;
+  font-size: 9.5px;
+  line-height: 1.3;
+  color: #9eab7f;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .range-row {
@@ -5391,7 +5709,8 @@ html[data-high-contrast='true'] .last-move-frame {
 html[data-high-contrast='true'] .option-card,
 html[data-high-contrast='true'] .segmented,
 html[data-high-contrast='true'] .toggle,
-html[data-high-contrast='true'] .theme-card {
+html[data-high-contrast='true'] .theme-card,
+html[data-high-contrast='true'] .emotion-preview-card {
   border-color: rgba(242, 220, 142, 0.8);
 }
 
@@ -5417,6 +5736,14 @@ html[data-high-contrast='true'] .segmented button.active {
 
 .scene.mobile .theme-grid {
   grid-template-columns: 1fr;
+}
+
+.scene.mobile .emotion-preview-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.scene.mobile .emotion-preview-text span {
+  white-space: normal;
 }
 
 .scene.mobile .theme-card:only-child {

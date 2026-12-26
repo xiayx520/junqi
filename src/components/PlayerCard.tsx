@@ -1,5 +1,6 @@
-import { memo } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
+import { deriveSeatEmotions } from '../game/emotions'
 import { SEAT_NAMES, teamOf } from '../game/pieces'
 import {
   SEAT_SHAPE_LABELS,
@@ -60,7 +61,11 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const mode = useJunqi((state) => state.settings.mode)
   const colorBlindAssist = useJunqi((state) => state.settings.colorBlindAssist)
   const avatarAnimate = useJunqi((state) => state.settings.avatarAnimate)
-  const gameTeams = useJunqi((state) => state.game?.teams)
+  const animationLevel = useJunqi((state) => state.settings.animationLevel)
+  const lowPerformanceMode = useJunqi((state) => state.settings.lowPerformanceMode)
+  const visibility = useJunqi((state) => state.settings.visibility)
+  const game = useJunqi((state) => state.game)
+  const gameTeams = game?.teams
   const online = mode === 'online'
   const seatInfo = useJunqi((state) => state.roomSeats[seat])
   const perspective = useJunqi((state) => state.perspective)
@@ -72,13 +77,14 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const onlineSwap = useJunqi((state) => state.onlineSwap)
   const stage = useJunqi((state) => state.stage)
   const replayIndex = useJunqi((state) => state.replayIndex)
-  const handoffActive = useJunqi((state) => state.handoff !== null)
-  const gameLive = useJunqi((state) => state.game?.winner == null)
-  const turnSeat = useJunqi((state) => state.game?.turn ?? null)
-  const eliminated = useJunqi((state) => Boolean(state.game?.eliminated[seat]))
-  const mySeatEliminated = useJunqi((state) =>
-    state.mySeat !== null ? Boolean(state.game?.eliminated[state.mySeat]) : false,
-  )
+  const handoff = useJunqi((state) => state.handoff)
+  const handoffActive = handoff !== null
+  const winner = game?.winner ?? null
+  const gameLive = winner == null
+  const turnSeat = game?.turn ?? null
+  const eliminatedMap = game?.eliminated
+  const eliminated = Boolean(eliminatedMap?.[seat])
+  const mySeatEliminated = mySeat !== null ? Boolean(eliminatedMap?.[mySeat]) : false
   const setupSeat = useJunqi((state) => state.setupSeat)
   const roomDuel = useJunqi((state) => state.roomDuel)
   const takeoverOn = useJunqi((state) => Boolean(state.takeover[seat]))
@@ -97,6 +103,60 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const relation = seatRelation(viewerSeat, seat, gameTeams)
   const team = gameTeams?.[seat] ?? teamOf(seat)
   const shape = seatShape(seat)
+
+  // 情绪只绑定公开事件；暗子可见性口径与棋盘、战斗结果卡保持一致
+  const visionViewerSeat: Seat | null =
+    stage === 'setup'
+      ? online && mySeat === null
+        ? null
+        : setupSeat
+      : replayIndex !== null || stage === 'end' || winner !== null
+        ? null
+        : mode === 'ai'
+          ? HUMAN_SEAT
+          : online
+            ? mySeat
+            : turnSeat
+  const publicOnly =
+    online && mySeat === null && stage === 'play' && replayIndex === null && winner === null
+  const seatEmotion = deriveSeatEmotions({
+    stage,
+    game,
+    handoff,
+    replayIndex,
+    viewerSeat: visionViewerSeat,
+    visibility,
+    eliminated: eliminatedMap,
+    teams: gameTeams,
+    lastMoveRecord: game?.record ?? null,
+    publicOnly,
+  })[seat]
+  const proudKey = seatEmotion.proudKey
+  const [proudWindow, setProudWindow] = useState<{ key: string | null; active: boolean }>({
+    key: null,
+    active: false,
+  })
+
+  // 渲染期同步“得意”计时窗口，保证键值变化的首帧就切到新表情
+  if (proudWindow.key !== proudKey) {
+    setProudWindow({ key: proudKey, active: proudKey !== null })
+  }
+  useEffect(() => {
+    if (!proudKey) return
+    const timer = window.setTimeout(() => {
+      setProudWindow((current) =>
+        current.key === proudKey ? { key: current.key, active: false } : current,
+      )
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [proudKey])
+  const emotion =
+    seatEmotion.emotion === 'proud' && proudKey
+      ? proudWindow.key === proudKey && proudWindow.active
+        ? 'proud'
+        : seatEmotion.baseEmotion
+      : seatEmotion.emotion
+  const avatarMotion = avatarAnimate && animationLevel !== 'reduced' && !lowPerformanceMode
 
   // 联机模式下空座位不显示本地默认昵称，用友好占位卡代替
   if (online && !seatInfo) {
@@ -199,13 +259,27 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
         eliminated ? 'eliminated' : '',
         currentView ? 'current-view' : '',
         disconnected ? 'offline-player' : '',
+        takeoverOn ? 'takeover-active' : '',
+        `emotion-${emotion}`,
       ]
         .filter(Boolean)
         .join(' ')}
     >
       <div className="card-aura" />
       <AllianceEmblem team={team} />
-      <Avatar variant={profile.avatar} className="card-avatar" animate={avatarAnimate} />
+      <div className="card-avatar-wrap">
+        <Avatar
+          variant={profile.avatar}
+          className="card-avatar"
+          emotion={emotion}
+          animate={avatarMotion}
+        />
+        {takeoverOn ? (
+          <span className="avatar-status avatar-status-takeover">无线电接管</span>
+        ) : disconnected ? (
+          <span className="avatar-status avatar-status-offline">通讯中断</span>
+        ) : null}
+      </div>
       {canToggleTakeover && (
         <button
           type="button"

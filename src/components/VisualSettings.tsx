@@ -1,3 +1,4 @@
+import type { AvatarEmotion } from '../game/emotions'
 import { DEFAULT_SETTINGS } from '../lib/storage'
 import { useJunqi } from '../store/gameStore'
 import { UI_SCALE_MAX, UI_SCALE_MIN } from '../theme/applyVisualSettings'
@@ -8,6 +9,16 @@ import type {
   ThemeId,
   VolumeSettings,
 } from '../game/types'
+import { Avatar } from './Avatar'
+
+const EMOTION_PREVIEWS: Array<{ id: AvatarEmotion; label: string; hint: string }> = [
+  { id: 'idle', label: '常态', hint: '等待与布阵' },
+  { id: 'thinking', label: '思考', hint: '轮到自己' },
+  { id: 'proud', label: '得意', hint: '公开可见的吃子' },
+  { id: 'tense', label: '紧张', hint: '亮旗或队友出局' },
+  { id: 'victory', label: '胜利', hint: '结算获胜' },
+  { id: 'defeat', label: '失败', hint: '结算落败' },
+]
 
 const FONT_SIZE_OPTIONS: Array<{ value: PieceFontSize; label: string }> = [
   { value: 'small', label: '小号' },
@@ -47,8 +58,12 @@ export function VisualSettings() {
   const settings = useJunqi((state) => state.settings)
   const setSettings = useJunqi((state) => state.setSettings)
   const showToast = useJunqi((state) => state.showToast)
+  const profiles = useJunqi((state) => state.profiles)
+  const perspective = useJunqi((state) => state.perspective)
   const activeTheme = getTheme(settings.theme)
   const skinOptions = getPieceSkinOptions(activeTheme.id)
+  const previewProfile = profiles.find((item) => item.seat === perspective) ?? profiles[0]
+  const previewVariant = previewProfile?.avatar ?? 0
 
   const updateVolume = (key: keyof VolumeSettings, value: number) => {
     setSettings({ volumes: { ...settings.volumes, [key]: value } })
@@ -142,8 +157,25 @@ export function VisualSettings() {
             动态立绘
           </button>
         </div>
+        <div className="emotion-preview-grid" aria-label="角色情绪预览">
+          {EMOTION_PREVIEWS.map((preview) => (
+            <div
+              className={`emotion-preview-card emotion-preview-${preview.id}`}
+              data-emotion={preview.id}
+              key={preview.id}
+            >
+              <div className="emotion-preview-avatar">
+                <Avatar variant={previewVariant} emotion={preview.id} animate={false} />
+              </div>
+              <div className="emotion-preview-text">
+                <b>{preview.label}</b>
+                <span>{preview.hint}</span>
+              </div>
+            </div>
+          ))}
+        </div>
         <p className="import-note">
-          动态立绘开关会保存并在角色情绪批次启用；关闭后角色立绘保持静态。
+          动态立绘控制眨眼与轻微呼吸；关闭后角色只保留静态表情。六种情绪只由当前视角可见的公开事件触发，暗子不可见时不会提前改变表情。
         </p>
       </section>
 

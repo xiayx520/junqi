@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { deriveSeatEmotions } from '../game/emotions'
 import { useJunqi } from '../store/gameStore'
 import { Avatar } from './Avatar'
 
@@ -7,6 +8,12 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
   const profiles = useJunqi((state) => state.profiles)
   const lastDispatchSeat = useJunqi((state) => state.lastDispatchSeat)
   const visibility = useJunqi((state) => state.settings.visibility)
+  const avatarAnimate = useJunqi((state) => state.settings.avatarAnimate)
+  const animationLevel = useJunqi((state) => state.settings.animationLevel)
+  const lowPerformanceMode = useJunqi((state) => state.settings.lowPerformanceMode)
+  const stage = useJunqi((state) => state.stage)
+  const game = useJunqi((state) => state.game)
+  const replayIndex = useJunqi((state) => state.replayIndex)
   const dismissHandoff = useJunqi((state) => state.dismissHandoff)
   const cancelDispatch = useJunqi((state) => state.cancelDispatch)
   if (!handoff) return null
@@ -15,6 +22,17 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
     handoff.kind === 'setup' && lastDispatchSeat !== null
       ? profiles.find((item) => item.seat === lastDispatchSeat)
       : null
+  const emotion = deriveSeatEmotions({
+    stage,
+    game,
+    // 交接幕布本身会遮住棋盘；允许轮到接手的座位显示“思考”，但不补弹得意
+    handoff: null,
+    replayIndex,
+    viewerSeat: handoff.seat,
+    visibility,
+    lastMoveRecord: null,
+  })[handoff.seat].emotion
+  const avatarMotion = avatarAnimate && animationLevel !== 'reduced' && !lowPerformanceMode
 
   return (
     <div className="handoff">
@@ -27,7 +45,7 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
         )}
         <h2>请将设备交给</h2>
         <div className="handoff-avatar">
-          <Avatar variant={profile?.avatar ?? 0} />
+          <Avatar variant={profile?.avatar ?? 0} emotion={emotion} animate={avatarMotion} />
         </div>
         <div className="handoff-name">{profile?.name ?? '玩家'}</div>
         <div className="handoff-role">
