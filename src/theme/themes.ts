@@ -34,6 +34,14 @@ export const THEMES: ThemeDefinition[] = [
     available: true,
     skins: CLASSIC_SKINS,
   },
+  {
+    id: 'chibiAcademy',
+    name: 'Q 版军校',
+    description: '圆角棋子、明快配色、Q 版角色与轻快战斗特效，轻松娱乐的军校主题。',
+    palette: ['#5ec8c8', '#ff8a5c', '#ffd166', '#79b8ff', '#ff9fc8'],
+    available: true,
+    skins: CLASSIC_SKINS,
+  },
 ]
 
 export const getTheme = (id: ThemeId | string | null | undefined): ThemeDefinition =>

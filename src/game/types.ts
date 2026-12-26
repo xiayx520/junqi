@@ -118,7 +118,7 @@ export type AnimationLevel = 'full' | 'reduced'
 
 export type BattleFxLevel = 'full' | 'simple'
 
-export type ThemeId = 'classic' | 'fieldHQ'
+export type ThemeId = 'classic' | 'fieldHQ' | 'chibiAcademy'
 
 export type PieceSkinId = 'theme' | 'classic'
 

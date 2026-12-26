@@ -58,7 +58,8 @@ test('视觉与体验设置即时生效、持久化且不改变棋盘几何', as
   )
   await expect(page.locator('.theme-card[data-theme-id="classic"]')).toContainText('经典军旅')
   await expect(page.locator('.theme-card[data-theme-id="fieldHQ"]')).toContainText('野战指挥所')
-  await expect(page.locator('.theme-palette span')).toHaveCount(10)
+  await expect(page.locator('.theme-card[data-theme-id="chibiAcademy"]')).toContainText('Q 版军校')
+  await expect(page.locator('.theme-palette span')).toHaveCount(15)
 
   const html = page.locator('html')
   await expect(html).toHaveAttribute('data-theme', 'classic')

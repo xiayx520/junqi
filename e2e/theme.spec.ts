@@ -26,7 +26,7 @@ async function closeSettings(page: Page) {
 test('野战指挥所主题即时生效、刷新保留，材质纹理与棋子皮肤开关可用', async ({ page }) => {
   await page.goto('/')
   await openVisualSettings(page)
-  await expect(page.locator('.theme-card')).toHaveCount(2)
+  await expect(page.locator('.theme-card')).toHaveCount(3)
   await page.locator('.theme-card[data-theme-id="fieldHQ"]').click()
   await closeSettings(page)
 
@@ -322,7 +322,7 @@ test.describe('移动端野战指挥所', () => {
     expect(metrics.board[3]).toBeLessThanOrEqual(metrics.scene[3] + 1)
 
     await openVisualSettings(page)
-    await expect(page.locator('.theme-card')).toHaveCount(2)
+    await expect(page.locator('.theme-card')).toHaveCount(3)
     await expect(page.locator('.theme-card[data-theme-id="fieldHQ"]')).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -339,4 +339,62 @@ test.describe('移动端野战指挥所', () => {
     })
     expect(overflow).toEqual([])
   })
+})
+
+test('Q 版军校主题即时生效并刷新保留：圆角棋子、明快棋盘与 Q 版角色', async ({ page }) => {
+    await page.goto('/')
+    await openVisualSettings(page)
+    await expect(page.locator('.theme-card')).toHaveCount(3)
+    await page.locator('.theme-card[data-theme-id="chibiAcademy"]').click()
+
+    const html = page.locator('html')
+    await expect(html).toHaveAttribute('data-theme', 'chibiAcademy')
+    await expect(page.locator('.theme-card[data-theme-id="chibiAcademy"]')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await expect(page.locator('.emotion-preview-card svg.avatar-chibi')).toHaveCount(6)
+    const modalOverflow = await page.evaluate(() => {
+      const modal = document.querySelector('.modal') as Element
+      const rect = modal.getBoundingClientRect()
+      return [...document.querySelectorAll('.modal-body button, .modal-body .theme-card, .modal-body .toggle')]
+        .filter((element) => {
+          const box = element.getBoundingClientRect()
+          return box.width > 0 && (box.left < rect.left - 1 || box.right > rect.right + 1)
+        })
+        .map((element) => element.className)
+    })
+    expect(modalOverflow).toEqual([])
+    await closeSettings(page)
+
+    await expect(page.locator('.decor-classic')).toHaveCSS('display', 'none')
+    await expect(page.locator('.decor-field')).toHaveCSS('display', 'none')
+    await expect(page.locator('.piece.face-up').first()).toHaveCSS('border-radius', '12px')
+    const pieceLabelStyle = await page
+      .locator('.piece.face-up .piece-label')
+      .first()
+      .evaluate((element) => {
+        const style = getComputedStyle(element)
+        return { fontFamily: style.fontFamily, fontSize: style.fontSize }
+      })
+    expect(pieceLabelStyle.fontFamily).toContain('KaiTi')
+    expect(pieceLabelStyle.fontSize).toBe('15px')
+    await expect(page.locator('.board-svg .rails path').first()).toHaveCSS('stroke', 'rgb(44, 142, 168)')
+    await expect(page.locator('.piece.face-down[class*="type-"]')).toHaveCount(0)
+    await expect(page.locator('.player-card svg.avatar-chibi')).toHaveCount(4)
+    await expect(page.locator('.player-card.pos-1')).toHaveCSS('width', '168px')
+    await expect(page.locator('.player-card.pos-3')).toHaveCSS('width', '162px')
+    await expect(page.locator('.alliance-emblem').first()).toHaveCSS('width', '32px')
+    await expect(page.locator('.alliance-emblem.team-1').first()).toHaveCSS(
+      'background-image',
+      'linear-gradient(rgb(91, 168, 239) 0%, rgb(45, 94, 174) 100%)',
+    )
+    await expect(page.locator('.player-card svg.avatar-chibi').first()).toHaveAttribute(
+      'data-avatar-style',
+      'chibi',
+    )
+
+    await page.reload()
+    await expect(html).toHaveAttribute('data-theme', 'chibiAcademy')
+    await expect(page.locator('.player-card svg.avatar-chibi')).toHaveCount(4)
 })

@@ -1,5 +1,8 @@
 import { memo, useId } from 'react'
 import type { AvatarEmotion } from '../game/emotions'
+import { useJunqi } from '../store/gameStore'
+import { normalizeThemeId } from '../theme/themes'
+import { ChibiAvatar } from './ChibiAvatar'
 
 interface AvatarProps {
   variant: number
@@ -909,6 +912,17 @@ function AvatarBase({
   animate = true,
 }: AvatarProps) {
   const id = useId().replace(/[:]/g, '')
+  const themeId = useJunqi((state) => state.settings.theme)
+  if (normalizeThemeId(themeId) === 'chibiAcademy') {
+    return (
+      <ChibiAvatar
+        variant={variant}
+        className={className}
+        emotion={emotion}
+        animate={animate}
+      />
+    )
+  }
   const index = ((variant % PALETTES.length) + PALETTES.length) % PALETTES.length
   const p = PALETTES[index]
   const classes = [className, 'avatar-emotion', `avatar-emotion-${emotion}`]

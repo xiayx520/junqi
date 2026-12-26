@@ -101,7 +101,7 @@ export function VisualSettings() {
           })}
         </div>
         <p className="import-note">
-          两套主题切换均即时生效，不会重开或中断当前对局；所选主题会随设置保存，刷新后保留。
+          主题切换均即时生效，不会重开或中断当前对局；所选主题会随设置保存，刷新后保留。
         </p>
       </section>
 
