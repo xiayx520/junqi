@@ -1,22 +1,44 @@
+import { memo } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { SEAT_NAMES } from '../game/pieces'
 import type { Seat } from '../game/types'
 import { useJunqi } from '../store/gameStore'
 import { Avatar } from './Avatar'
 
-export function PlayerCard({ seat }: { seat: Seat }) {
-  const state = useJunqi()
-  const profile = state.profiles.find((item) => item.seat === seat)
-  const online = state.settings.mode === 'online'
-  const seatInfo = online ? state.roomSeats[seat] : null
-  const displayPos = ((seat - state.perspective + 4) % 4) as Seat
+export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
+  const profile = useJunqi((state) => state.profiles.find((item) => item.seat === seat))
+  const mode = useJunqi((state) => state.settings.mode)
+  const online = mode === 'online'
+  const seatInfo = useJunqi((state) => state.roomSeats[seat])
+  const perspective = useJunqi((state) => state.perspective)
+  const displayPos = ((seat - perspective + 4) % 4) as Seat
+  const roomStatus = useJunqi((state) => state.roomStatus)
+  const spectating = useJunqi((state) => state.spectating)
+  const mySeat = useJunqi((state) => state.mySeat)
+  const swapIdle = useJunqi((state) => state.swapRequest === null)
+  const onlineSwap = useJunqi((state) => state.onlineSwap)
+  const stage = useJunqi((state) => state.stage)
+  const replayIndex = useJunqi((state) => state.replayIndex)
+  const handoffActive = useJunqi((state) => state.handoff !== null)
+  const gameLive = useJunqi((state) => state.game?.winner == null)
+  const turnSeat = useJunqi((state) => state.game?.turn ?? null)
+  const eliminated = useJunqi((state) => Boolean(state.game?.eliminated[seat]))
+  const mySeatEliminated = useJunqi((state) =>
+    state.mySeat !== null ? Boolean(state.game?.eliminated[state.mySeat]) : false,
+  )
+  const setupSeat = useJunqi((state) => state.setupSeat)
+  const roomDuel = useJunqi((state) => state.roomDuel)
+  const takeoverOn = useJunqi((state) => Boolean(state.takeover[seat]))
+  const restartVoted = useJunqi((state) => Boolean(state.restartVotes[seat]))
+  const onlineTakeover = useJunqi((state) => state.onlineTakeover)
+  const setPerspective = useJunqi((state) => state.setPerspective)
   const canSwapSeat =
     online &&
-    state.roomStatus === 'setup' &&
-    !state.spectating &&
-    state.mySeat !== null &&
-    seat !== state.mySeat &&
-    state.swapRequest === null
+    roomStatus === 'setup' &&
+    !spectating &&
+    mySeat !== null &&
+    seat !== mySeat &&
+    swapIdle
 
   // 联机模式下空座位不显示本地默认昵称，用友好占位卡代替
   if (online && !seatInfo) {
@@ -27,7 +49,7 @@ export function PlayerCard({ seat }: { seat: Seat }) {
           <button
             type="button"
             className="card-swap"
-            onClick={() => state.onlineSwap(seat)}
+            onClick={() => onlineSwap(seat)}
           >
             移到空位
           </button>
@@ -46,49 +68,48 @@ export function PlayerCard({ seat }: { seat: Seat }) {
   if (!profile) return null
 
   const active =
-    state.stage === 'play' &&
-    state.replayIndex === null &&
-    !state.handoff &&
-    state.game?.winner == null &&
-    state.game?.turn === seat
+    stage === 'play' &&
+    replayIndex === null &&
+    !handoffActive &&
+    gameLive &&
+    turnSeat === seat
   const setupActive =
     !online &&
-    state.stage === 'setup' &&
-    state.setupSeat === seat
-  const eliminated = Boolean(state.game?.eliminated[seat])
-  const currentView = state.perspective === seat
+    stage === 'setup' &&
+    setupSeat === seat
+  const currentView = perspective === seat
   // 单机模式下除玩家座位外的三家由电脑控制
-  const isAi = state.settings.mode === 'ai' && seat !== HUMAN_SEAT
-  const isSelf = online && state.mySeat === seat
+  const isAi = mode === 'ai' && seat !== HUMAN_SEAT
+  const isSelf = online && mySeat === seat
   const disconnected = online && seatInfo !== null && !seatInfo.connected
   const displayName = online ? (seatInfo?.name ?? profile.name) : profile.name
   const canToggleTakeover =
     online &&
-    state.roomStatus === 'play' &&
-    !state.spectating &&
-    state.mySeat !== null &&
+    roomStatus === 'play' &&
+    !spectating &&
+    mySeat !== null &&
     seatInfo !== null &&
-    seat !== state.mySeat &&
+    seat !== mySeat &&
     !seatInfo.connected &&
-    !state.game?.eliminated[seat] &&
-    !state.game?.eliminated[state.mySeat] &&
-    (state.roomDuel || seat % 2 === state.mySeat % 2)
+    !eliminated &&
+    !mySeatEliminated &&
+    (roomDuel || seat % 2 === mySeat % 2)
   const onlineStatus =
     online && seatInfo
-      ? state.roomStatus === 'setup'
+      ? roomStatus === 'setup'
         ? seatInfo.confirmed
           ? '已提交阵型'
           : '布阵中'
-        : state.roomStatus === 'play'
+        : roomStatus === 'play'
           ? eliminated
             ? null
-            : state.takeover[seat]
+            : takeoverOn
               ? 'AI 代管'
-              : state.game?.turn === seat
+              : turnSeat === seat
                 ? '行动中'
                 : '等待中'
-          : state.roomStatus === 'end'
-            ? state.restartVotes[seat]
+          : roomStatus === 'end'
+            ? restartVoted
               ? '已准备新局'
               : seatInfo.replaying
                 ? '复盘中'
@@ -127,18 +148,18 @@ export function PlayerCard({ seat }: { seat: Seat }) {
       {canToggleTakeover && (
         <button
           type="button"
-          className={`card-takeover ${state.takeover[seat] ? 'is-on' : ''}`}
-          onClick={() => state.onlineTakeover(seat, !state.takeover[seat])}
+          className={`card-takeover ${takeoverOn ? 'is-on' : ''}`}
+          onClick={() => onlineTakeover(seat, !takeoverOn)}
           title="队友掉线后可由队友或双人局对手开启 AI 代管"
         >
-          {state.takeover[seat] ? '取消代管' : 'AI 代管'}
+          {takeoverOn ? '取消代管' : 'AI 代管'}
         </button>
       )}
       {canSwapSeat && (
         <button
           type="button"
           className="card-swap"
-          onClick={() => state.onlineSwap(seat)}
+          onClick={() => onlineSwap(seat)}
           title="向该玩家发起换位请求"
         >
           请求换位
@@ -148,7 +169,7 @@ export function PlayerCard({ seat }: { seat: Seat }) {
         <button
           type="button"
           className="view-switch"
-          onClick={() => state.setPerspective(seat)}
+          onClick={() => setPerspective(seat)}
           title={`切换到 ${profile.name} 的视角`}
         >
           切换视角
@@ -177,4 +198,4 @@ export function PlayerCard({ seat }: { seat: Seat }) {
       {currentView && <div className="view-corner">当前视角</div>}
     </div>
   )
-}
+})

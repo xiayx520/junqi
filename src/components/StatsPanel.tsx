@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { gameCoins, levelForScore, winRate } from '../game/levels'
 import type { MoveRecord } from '../game/types'
@@ -10,96 +10,111 @@ type LogEntry =
   | { kind: 'record'; key: string; record: MoveRecord }
   | { kind: 'event'; key: string; event: ReplayEvent }
 
-export function StatsPanel() {
-  const state = useJunqi()
-  const profile =
-    state.profiles.find((item) => item.seat === state.perspective) ?? state.profiles[0]
-  const displayIndex = state.replayIndex ?? Math.max(0, state.timeline.length - 1)
+export const StatsPanel = memo(function StatsPanel() {
+  const profiles = useJunqi((state) => state.profiles)
+  const perspective = useJunqi((state) => state.perspective)
+  const replayIndex = useJunqi((state) => state.replayIndex)
+  const timeline = useJunqi((state) => state.timeline)
+  const stage = useJunqi((state) => state.stage)
+  const setupSeat = useJunqi((state) => state.setupSeat)
+  const mode = useJunqi((state) => state.settings.mode)
+  const visibility = useJunqi((state) => state.settings.visibility)
+  const mySeat = useJunqi((state) => state.mySeat)
+  const hasWinner = useJunqi((state) => state.game?.winner != null)
+  const turn = useJunqi((state) => state.game?.turn ?? null)
+  const eliminated = useJunqi((state) => state.game?.eliminated)
+  const teams = useJunqi((state) => state.game?.teams)
+  const systemLogs = useJunqi((state) => state.systemLogs)
+  const replayEvents = useJunqi((state) => state.replayEvents)
+  const roomId = useJunqi((state) => state.roomId)
+
+  const profile = profiles.find((item) => item.seat === perspective) ?? profiles[0]
+  const displayIndex = replayIndex ?? Math.max(0, timeline.length - 1)
   const viewer =
-    state.stage === 'setup'
-      ? state.setupSeat
-      : state.replayIndex !== null || state.stage === 'end' || state.game?.winner != null
+    stage === 'setup'
+      ? setupSeat
+      : replayIndex !== null || stage === 'end' || hasWinner
         ? null
-        : state.settings.mode === 'ai'
+        : mode === 'ai'
           ? HUMAN_SEAT
-          : state.settings.mode === 'online'
-            ? state.mySeat
-            : (state.game?.turn ?? null)
-  const names = state.profiles.map((item) => item.name)
+          : mode === 'online'
+            ? mySeat
+            : turn
+  const names = useMemo(() => profiles.map((item) => item.name), [profiles])
   const publicOnly =
-    state.settings.mode === 'online' &&
-    state.mySeat === null &&
-    state.stage === 'play' &&
-    state.replayIndex === null &&
-    state.game?.winner == null
+    mode === 'online' &&
+    mySeat === null &&
+    stage === 'play' &&
+    replayIndex === null &&
+    !hasWinner
   // 复盘时间线里超时、投降等非走子状态可能沿用上一步的 record，按步号去重后再展示
-  const seenRecords = new Set<number>()
-  const records = state.timeline
-    .slice(1, displayIndex + 1)
-    .map((snapshot) => snapshot.record)
-    .filter((record): record is NonNullable<typeof record> => {
-      if (!record || seenRecords.has(record.index)) return false
-      seenRecords.add(record.index)
-      return true
-    })
+  const records = useMemo(() => {
+    const seenRecords = new Set<number>()
+    return timeline
+      .slice(1, displayIndex + 1)
+      .map((snapshot) => snapshot.record)
+      .filter((record): record is NonNullable<typeof record> => {
+        if (!record || seenRecords.has(record.index)) return false
+        seenRecords.add(record.index)
+        return true
+      })
+  }, [timeline, displayIndex])
   // 复盘时把跳过/超时/投降/逃跑/求和等事件按步与走子记录交错展示；
   // 旧复盘文件没有事件数据时退回只展示走子记录
-  const replayEntries: LogEntry[] | null =
-    state.replayIndex !== null && state.replayEvents.length > 0
-      ? (() => {
-          const eventsByStep = new Map<number, ReplayEvent[]>()
-          for (const event of state.replayEvents) {
-            if (event.step > displayIndex) continue
-            const list = eventsByStep.get(event.step)
-            if (list) list.push(event)
-            else eventsByStep.set(event.step, [event])
-          }
-          const entries: LogEntry[] = []
-          const emitted = new Set<number>()
-          for (let step = 0; step <= displayIndex; step += 1) {
-            const record = state.timeline[step]?.record
-            if (record && !emitted.has(record.index)) {
-              emitted.add(record.index)
-              entries.push({
-                kind: 'record',
-                key: `rec-${record.index}-${record.pieceId}`,
-                record,
-              })
-            }
-            for (const event of eventsByStep.get(step) ?? []) {
-              entries.push({ kind: 'event', key: `evt-${event.id}`, event })
-            }
-          }
-          // 复盘事件里没有终局结果，走到最后一步时补上系统战报中的结算语句
-          if (displayIndex >= state.timeline.length - 1 && state.stage === 'end') {
-            const outcome = [...state.systemLogs]
-              .reverse()
-              .find(
-                (line) =>
-                  line.includes('本局和棋') ||
-                  line.includes('判和棋') ||
-                  line.includes('一方获胜'),
-              )
-            const duplicated =
-              outcome !== undefined &&
-              entries.some((entry) => entry.kind === 'event' && entry.event.text === outcome)
-            if (outcome !== undefined && !duplicated) {
-              entries.push({
-                kind: 'event',
-                key: 'evt-final-outcome',
-                event: { id: -1, step: displayIndex, text: outcome },
-              })
-            }
-          }
-          return entries
-        })()
-      : null
+  const replayEntries: LogEntry[] | null = useMemo(() => {
+    if (replayIndex === null || replayEvents.length === 0) return null
+    const eventsByStep = new Map<number, ReplayEvent[]>()
+    for (const event of replayEvents) {
+      if (event.step > displayIndex) continue
+      const list = eventsByStep.get(event.step)
+      if (list) list.push(event)
+      else eventsByStep.set(event.step, [event])
+    }
+    const entries: LogEntry[] = []
+    const emitted = new Set<number>()
+    for (let step = 0; step <= displayIndex; step += 1) {
+      const record = timeline[step]?.record
+      if (record && !emitted.has(record.index)) {
+        emitted.add(record.index)
+        entries.push({
+          kind: 'record',
+          key: `rec-${record.index}-${record.pieceId}`,
+          record,
+        })
+      }
+      for (const event of eventsByStep.get(step) ?? []) {
+        entries.push({ kind: 'event', key: `evt-${event.id}`, event })
+      }
+    }
+    // 复盘事件里没有终局结果，走到最后一步时补上系统战报中的结算语句
+    if (displayIndex >= timeline.length - 1 && stage === 'end') {
+      const outcome = [...systemLogs]
+        .reverse()
+        .find(
+          (line) =>
+            line.includes('本局和棋') ||
+            line.includes('判和棋') ||
+            line.includes('一方获胜'),
+        )
+      const duplicated =
+        outcome !== undefined &&
+        entries.some((entry) => entry.kind === 'event' && entry.event.text === outcome)
+      if (outcome !== undefined && !duplicated) {
+        entries.push({
+          kind: 'event',
+          key: 'evt-final-outcome',
+          event: { id: -1, step: displayIndex, text: outcome },
+        })
+      }
+    }
+    return entries
+  }, [replayIndex, replayEvents, displayIndex, timeline, stage, systemLogs])
   const logRef = useRef<HTMLDivElement>(null)
-  const onlineWaiting = state.settings.mode === 'online' && state.roomId === null
+  const onlineWaiting = mode === 'online' && roomId === null
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
-  }, [records.length, displayIndex, state.systemLogs.length, state.replayEvents.length])
+  }, [records.length, displayIndex, systemLogs.length, replayEvents.length])
 
   return (
     <div className="stats-panel">
@@ -144,7 +159,7 @@ export function StatsPanel() {
 
       <div className="log-head">
         <span>战报</span>
-        <span className="log-count">{state.replayIndex === null ? '实时' : `复盘 ${displayIndex}`}</span>
+        <span className="log-count">{replayIndex === null ? '实时' : `复盘 ${displayIndex}`}</span>
       </div>
       <div className="log-body" ref={logRef}>
         {replayEntries ? (
@@ -153,9 +168,9 @@ export function StatsPanel() {
               entry.kind === 'record' ? (
                 <div className="log-line" key={entry.key}>
                   <span className="log-bullet">·</span>
-                  {describeRecord(entry.record, viewer, state.settings.visibility, names, {
-                    eliminated: state.game?.eliminated,
-                    teams: state.game?.teams,
+                  {describeRecord(entry.record, viewer, visibility, names, {
+                    eliminated,
+                    teams,
                     publicOnly,
                   })}
                 </div>
@@ -170,7 +185,7 @@ export function StatsPanel() {
           </>
         ) : (
           <>
-            {state.systemLogs.map((line, index) => (
+            {systemLogs.map((line, index) => (
               <div className="log-line system" key={`sys-${index}`}>
                 <span className="log-bullet">◆</span>
                 {line}
@@ -179,14 +194,14 @@ export function StatsPanel() {
             {records.map((record) => (
               <div className="log-line" key={`rec-${record.index}-${record.pieceId}`}>
                 <span className="log-bullet">·</span>
-                {describeRecord(record, viewer, state.settings.visibility, names, {
-                  eliminated: state.game?.eliminated,
-                  teams: state.game?.teams,
+                {describeRecord(record, viewer, visibility, names, {
+                  eliminated,
+                  teams,
                   publicOnly,
                 })}
               </div>
             ))}
-            {records.length === 0 && state.stage !== 'setup' && (
+            {records.length === 0 && stage !== 'setup' && (
               <div className="log-line muted">等待行棋……</div>
             )}
           </>
@@ -195,4 +210,4 @@ export function StatsPanel() {
       <div className="panel-gem">▲</div>
     </div>
   )
-}
+})

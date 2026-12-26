@@ -1,14 +1,19 @@
+import { memo } from 'react'
 import { useJunqi } from '../store/gameStore'
 import { Avatar } from './Avatar'
 
-export function HandoffOverlay() {
-  const state = useJunqi()
-  const handoff = state.handoff
+export const HandoffOverlay = memo(function HandoffOverlay() {
+  const handoff = useJunqi((state) => state.handoff)
+  const profiles = useJunqi((state) => state.profiles)
+  const lastDispatchSeat = useJunqi((state) => state.lastDispatchSeat)
+  const visibility = useJunqi((state) => state.settings.visibility)
+  const dismissHandoff = useJunqi((state) => state.dismissHandoff)
+  const cancelDispatch = useJunqi((state) => state.cancelDispatch)
   if (!handoff) return null
-  const profile = state.profiles.find((item) => item.seat === handoff.seat)
+  const profile = profiles.find((item) => item.seat === handoff.seat)
   const dispatchedProfile =
-    handoff.kind === 'setup' && state.lastDispatchSeat !== null
-      ? state.profiles.find((item) => item.seat === state.lastDispatchSeat)
+    handoff.kind === 'setup' && lastDispatchSeat !== null
+      ? profiles.find((item) => item.seat === lastDispatchSeat)
       : null
 
   return (
@@ -31,18 +36,18 @@ export function HandoffOverlay() {
         <p className="handoff-tip">
           {handoff.kind === 'setup'
             ? '上一位玩家已完成调度，请下一位继续布阵。'
-            : state.settings.visibility === 'open'
+            : visibility === 'open'
               ? '当前为全明模式，四家棋子均可见。'
               : '棋盘已遮蔽，请勿偷看其他玩家的暗子。'}
         </p>
-        <button type="button" className="btn btn-orange handoff-btn" onClick={() => state.dismissHandoff()}>
+        <button type="button" className="btn btn-orange handoff-btn" onClick={() => dismissHandoff()}>
           我已准备好
         </button>
-        {handoff.kind === 'setup' && state.lastDispatchSeat !== null && (
+        {handoff.kind === 'setup' && lastDispatchSeat !== null && (
           <button
             type="button"
             className="btn btn-ghost handoff-cancel"
-            onClick={() => state.cancelDispatch()}
+            onClick={() => cancelDispatch()}
           >
             取消调度
           </button>
@@ -50,4 +55,4 @@ export function HandoffOverlay() {
       </div>
     </div>
   )
-}
+})

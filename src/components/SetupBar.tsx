@@ -1,39 +1,55 @@
+import { memo } from 'react'
 import { useJunqi } from '../store/gameStore'
 
-export function SetupBar() {
-  const state = useJunqi()
-  if (state.stage !== 'setup') return null
-  if (state.settings.mode === 'online' && state.spectating) {
+export const SetupBar = memo(function SetupBar() {
+  const stage = useJunqi((state) => state.stage)
+  const mode = useJunqi((state) => state.settings.mode)
+  const spectating = useJunqi((state) => state.spectating)
+  const roomId = useJunqi((state) => state.roomId)
+  const setupSeat = useJunqi((state) => state.setupSeat)
+  const profile = useJunqi((state) =>
+    state.profiles.find((item) => item.seat === state.setupSeat),
+  )
+  const hasError = useJunqi((state) => Boolean(state.setupErrors[0]))
+  const submitted = useJunqi(
+    (state) => state.mySeat !== null && Boolean(state.confirmed[state.mySeat]),
+  )
+  const submittedCount = useJunqi(
+    (state) => state.roomSeats.filter((info) => info?.confirmed).length,
+  )
+  const duelPair = useJunqi((state) => {
+    const occupied = state.roomSeats.filter((info) => info !== null)
+    return (
+      occupied.length === 2 &&
+      Math.abs((occupied[0]?.seat ?? 0) - (occupied[1]?.seat ?? 0)) === 2
+    )
+  })
+  const confirmed = useJunqi((state) => state.confirmed)
+
+  if (stage !== 'setup') return null
+  if (mode === 'online' && spectating) {
     return (
       <div className="setup-bar">
         <div className="setup-main">
           <span className="setup-tag">联机旁观</span>
-          <span className="setup-player">房间 {state.roomId ?? '未连接'}</span>
+          <span className="setup-player">房间 {roomId ?? '未连接'}</span>
           <span className="setup-valid good">旁观中</span>
           <span className="setup-hint">你正在旁观本局，进入复盘后可查看棋谱并发表评论</span>
         </div>
       </div>
     )
   }
-  const profile = state.profiles.find((item) => item.seat === state.setupSeat)
-  const error = state.setupErrors[0]
-  const online = state.settings.mode === 'online'
-  const submitted =
-    online && state.mySeat !== null ? Boolean(state.confirmed[state.mySeat]) : false
-  const submittedCount = state.roomSeats.filter((info) => info?.confirmed).length
-  const occupied = state.roomSeats.filter((info) => info !== null)
-  const duelPair =
-    occupied.length === 2 && Math.abs(occupied[0].seat - occupied[1].seat) === 2
+  const online = mode === 'online'
 
   return (
     <div className="setup-bar">
       <div className="setup-main">
         <span className="setup-tag">
-          {online ? '联机布阵' : state.settings.mode === 'ai' ? '单机布阵' : '布阵阶段'}
+          {online ? '联机布阵' : mode === 'ai' ? '单机布阵' : '布阵阶段'}
         </span>
-        <span className="setup-player">{online ? state.roomId ?? '未连接' : (profile?.name ?? '玩家')}</span>
-        <span className={`setup-valid ${error ? 'bad' : 'good'}`}>
-          {error ? '需调整' : submitted ? '已提交' : '阵型合规'}
+        <span className="setup-player">{online ? roomId ?? '未连接' : (profile?.name ?? '玩家')}</span>
+        <span className={`setup-valid ${hasError ? 'bad' : 'good'}`}>
+          {hasError ? '需调整' : submitted ? '已提交' : '阵型合规'}
         </span>
         <div className="setup-progress">
           {[0, 1, 2, 3].map((seat) => (
@@ -41,8 +57,8 @@ export function SetupBar() {
               key={seat}
               className={[
                 'setup-dot',
-                state.confirmed[seat as 0 | 1 | 2 | 3] ? 'done' : '',
-                state.setupSeat === seat ? 'current' : '',
+                confirmed[seat as 0 | 1 | 2 | 3] ? 'done' : '',
+                setupSeat === seat ? 'current' : '',
               ]
                 .filter(Boolean)
                 .join(' ')}
@@ -58,11 +74,11 @@ export function SetupBar() {
               : submitted
                 ? `已提交 ${submittedCount}/4，等待其他玩家完成调度`
                 : '进入房间即可布阵，点击两枚棋子交换位置，完成后点击完成调度'
-            : state.settings.mode === 'ai'
+            : mode === 'ai'
               ? '电脑已自动布阵，点击两枚棋子调整你的阵型'
               : '点击两枚棋子交换位置'}
         </span>
       </div>
     </div>
   )
-}
+})

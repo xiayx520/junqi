@@ -273,9 +273,12 @@ export default function App() {
   const stage = useJunqi((state) => state.stage)
   const mode = useJunqi((state) => state.settings.mode)
   const replaying = useJunqi((state) => state.replayIndex !== null)
-  const chatMessages = useJunqi((state) => state.chatMessages)
+  const latestChatId = useJunqi((state) =>
+    state.chatMessages.length > 0
+      ? state.chatMessages[state.chatMessages.length - 1].id
+      : 0,
+  )
   const chatRoomId = useJunqi((state) => state.roomId)
-  const mySeat = useJunqi((state) => state.mySeat)
   const [panel, setPanel] = useState<'none' | 'stats' | 'chat'>('none')
   const [boardZoom, setBoardZoom] = useState<MobileZoomState>(() => readMobileZoomState())
   const boardZoomed = boardZoom.scale > 1.05
@@ -293,7 +296,6 @@ export default function App() {
   useEffect(() => {
     writeMobileZoomState(boardZoom)
   }, [boardZoom])
-  const latestChatId = chatMessages.length > 0 ? chatMessages[chatMessages.length - 1].id : 0
   const [chatRead, setChatRead] = useState<{ roomId: string | null; readId: number }>({
     roomId: chatRoomId,
     readId: 0,
@@ -313,11 +315,12 @@ export default function App() {
   // 联机房间退出或复盘结束后，聊天面板不再存在，避免留下空抽屉
   const activePanel = panel === 'chat' && !showChat ? 'none' : panel
   // 移动端聊天是抽屉：关闭时统计他人发来的未读消息，在「聊天」按钮上显示
-  const unreadChat =
-    mobile && showChat && activePanel !== 'chat'
-      ? chatMessages.filter((message) => message.id > readChatId && message.seat !== mySeat)
-          .length
-      : 0
+  const unreadChat = useJunqi((state) => {
+    if (!mobile || !showChat || activePanel === 'chat') return 0
+    return state.chatMessages.filter(
+      (message) => message.id > readChatId && message.seat !== state.mySeat,
+    ).length
+  })
   const closePanel = () => {
     if (activePanel === 'chat') markChatRead()
     setPanel('none')

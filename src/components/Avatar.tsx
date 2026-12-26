@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { memo, useId } from 'react'
 
 interface AvatarProps {
   variant: number
@@ -548,7 +548,7 @@ function Accessories({ id, palette, variant }: { id: string; palette: Palette; v
   return null
 }
 
-export function Avatar({ variant, className }: AvatarProps) {
+function AvatarBase({ variant, className }: AvatarProps) {
   const id = useId().replace(/[:]/g, '')
   const index = ((variant % PALETTES.length) + PALETTES.length) % PALETTES.length
   const p = PALETTES[index]
@@ -630,3 +630,5 @@ export function Avatar({ variant, className }: AvatarProps) {
     </svg>
   )
 }
+
+export const Avatar = memo(AvatarBase)

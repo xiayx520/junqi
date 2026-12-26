@@ -1,10 +1,19 @@
+import { memo } from 'react'
 import { useJunqi } from '../store/gameStore'
 import { TurnClock } from './TurnClock'
 
 const visibilityLabel = { open: '全明', partner: '双明', dark: '四暗' } as const
 
-export function TopBar() {
-  const state = useJunqi()
+export const TopBar = memo(function TopBar() {
+  const visibility = useJunqi((state) => state.settings.visibility)
+  const mode = useJunqi((state) => state.settings.mode)
+  const spectating = useJunqi((state) => state.spectating)
+  const roomStatus = useJunqi((state) => state.roomStatus)
+  const roomDuel = useJunqi((state) => state.roomDuel)
+  const stage = useJunqi((state) => state.stage)
+  const replayIndex = useJunqi((state) => state.replayIndex)
+  const roomId = useJunqi((state) => state.roomId)
+  const openModal = useJunqi((state) => state.openModal)
 
   return (
     <div className="topbar">
@@ -23,52 +32,52 @@ export function TopBar() {
       </div>
 
       <div className="topbar-center">
-        <span className={`mode-chip mode-${state.settings.visibility}`}>
-          {visibilityLabel[state.settings.visibility]}
+        <span className={`mode-chip mode-${visibility}`}>
+          {visibilityLabel[visibility]}
         </span>
         <span className="mode-chip subtle">
-          {state.settings.mode === 'online'
-            ? state.spectating
+          {mode === 'online'
+            ? spectating
               ? '联机旁观'
-              : state.roomStatus === 'setup'
+              : roomStatus === 'setup'
                 ? '联机布阵'
-                : state.roomStatus === 'end'
+                : roomStatus === 'end'
                   ? '联机结算'
-                  : state.roomStatus === 'play'
-                    ? state.roomDuel
+                  : roomStatus === 'play'
+                    ? roomDuel
                       ? '联机双人'
                       : '联机对战'
                     : '联机未连接'
-            : state.stage === 'setup'
-              ? state.settings.mode === 'ai'
+            : stage === 'setup'
+              ? mode === 'ai'
                 ? '单机布阵'
                 : '布阵阶段'
-              : state.replayIndex !== null
+              : replayIndex !== null
                 ? '复盘'
-                : state.settings.mode === 'ai'
+                : mode === 'ai'
                   ? '单机对战'
                   : '本地四人'}
         </span>
-        {state.settings.mode === 'online' && state.roomId && (
-          <span className="mode-chip room-chip">房间 {state.roomId}</span>
+        {mode === 'online' && roomId && (
+          <span className="mode-chip room-chip">房间 {roomId}</span>
         )}
         <TurnClock />
       </div>
 
       <div className="topbar-actions">
-        <button type="button" className="top-btn" onClick={() => state.openModal('online')}>
-          {state.settings.mode === 'online' && state.roomId ? '联机房间' : '联机大厅'}
+        <button type="button" className="top-btn" onClick={() => openModal('online')}>
+          {mode === 'online' && roomId ? '联机房间' : '联机大厅'}
         </button>
-        <button type="button" className="top-btn" onClick={() => state.openModal('layouts')}>
+        <button type="button" className="top-btn" onClick={() => openModal('layouts')}>
           布局管理
         </button>
-        <button type="button" className="top-btn" onClick={() => state.openModal('settings')}>
+        <button type="button" className="top-btn" onClick={() => openModal('settings')}>
           设置
         </button>
-        <button type="button" className="top-btn" onClick={() => state.openModal('help')}>
+        <button type="button" className="top-btn" onClick={() => openModal('help')}>
           帮助
         </button>
       </div>
     </div>
   )
-}
+})

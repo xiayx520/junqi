@@ -1,76 +1,117 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { useJunqi } from '../store/gameStore'
 import { useIsMobile } from '../ui/responsive.ts'
 
-export function SideActions() {
-  const state = useJunqi()
+export const SideActions = memo(function SideActions() {
   const isMobile = useIsMobile()
   const markHint = isMobile ? '长按棋子背面可添加标记' : '右键棋子背面可添加标记'
   const [confirmSurrender, setConfirmSurrender] = useState(false)
 
+  const mode = useJunqi((state) => state.settings.mode)
+  const visibility = useJunqi((state) => state.settings.visibility)
+  const spectating = useJunqi((state) => state.spectating)
+  const stage = useJunqi((state) => state.stage)
+  const replayIndex = useJunqi((state) => state.replayIndex)
+  const autoPlay = useJunqi((state) => state.autoPlay)
+  const mySeat = useJunqi((state) => state.mySeat)
+  const roomId = useJunqi((state) => state.roomId)
+  const roomStatus = useJunqi((state) => state.roomStatus)
+  const roomDuel = useJunqi((state) => state.roomDuel)
+  const turnSeat = useJunqi((state) => state.game?.turn ?? null)
+  const gameSettled = useJunqi((state) => state.game?.winner != null)
+  const mySeatConfirmed = useJunqi(
+    (state) => state.mySeat !== null && Boolean(state.confirmed[state.mySeat]),
+  )
+  const mySeatEliminated = useJunqi((state) =>
+    state.mySeat !== null ? Boolean(state.game?.eliminated[state.mySeat]) : false,
+  )
+  const turnInfo = useJunqi((state) => (turnSeat === null ? null : state.roomSeats[turnSeat]))
+  const turnEliminated = useJunqi((state) =>
+    turnSeat !== null ? Boolean(state.game?.eliminated[turnSeat]) : false,
+  )
+  const turnTakeoverOn = useJunqi((state) =>
+    turnSeat !== null ? Boolean(state.takeover[turnSeat]) : false,
+  )
+  const restartVoted = useJunqi((state) =>
+    state.mySeat !== null && Boolean(state.restartVotes[state.mySeat]),
+  )
+  const handoffKind = useJunqi((state) => state.handoff?.kind ?? null)
+  const canReplayTimeline = useJunqi((state) => state.timeline.length > 1)
+
+  const cancelDispatch = useJunqi((state) => state.cancelDispatch)
+  const openModal = useJunqi((state) => state.openModal)
+  const completeSetup = useJunqi((state) => state.completeSetup)
+  const saveLayoutToFile = useJunqi((state) => state.saveLayoutToFile)
+  const onlineTakeover = useJunqi((state) => state.onlineTakeover)
+  const passTurn = useJunqi((state) => state.passTurn)
+  const requestDraw = useJunqi((state) => state.requestDraw)
+  const surrender = useJunqi((state) => state.surrender)
+  const toggleAutoPlay = useJunqi((state) => state.toggleAutoPlay)
+  const startReplay = useJunqi((state) => state.startReplay)
+  const onlineRestart = useJunqi((state) => state.onlineRestart)
+  const newGame = useJunqi((state) => state.newGame)
+
   // 回合或阶段变化时取消投降确认：渲染期按 key 重置，避免在 effect 中同步 setState
-  const confirmKey = `${state.stage}:${state.game?.turn ?? ''}`
+  const confirmKey = `${stage}:${turnSeat ?? ''}`
   const [lastConfirmKey, setLastConfirmKey] = useState(confirmKey)
   if (lastConfirmKey !== confirmKey) {
     setLastConfirmKey(confirmKey)
     setConfirmSurrender(false)
   }
 
-  if (state.settings.mode === 'online') {
+  if (mode === 'online') {
     // 旁观者不参与布阵、行棋与新局准备，但结算后仍可查看复盘
-    if (state.spectating && state.stage !== 'end') return null
-    if (state.stage === 'setup') {
-      if (state.mySeat !== null && state.confirmed[state.mySeat]) {
+    if (spectating && stage !== 'end') return null
+    if (stage === 'setup') {
+      if (mySeat !== null && mySeatConfirmed) {
         return (
           <div className="side-actions">
             <span className="online-wait-chip">已提交阵型，等待其他玩家…</span>
-            <button type="button" className="btn btn-orange" onClick={() => state.cancelDispatch()}>
+            <button type="button" className="btn btn-orange" onClick={() => cancelDispatch()}>
               取消调度
             </button>
-            <button type="button" className="btn btn-ghost" onClick={() => state.openModal('online')}>
-              房间 {state.roomId}
+            <button type="button" className="btn btn-ghost" onClick={() => openModal('online')}>
+              房间 {roomId}
             </button>
           </div>
         )
       }
       return (
         <div className="side-actions">
-          <button type="button" className="btn btn-orange" onClick={() => state.completeSetup()}>
+          <button type="button" className="btn btn-orange" onClick={() => completeSetup()}>
             完成调度
           </button>
           <button
             type="button"
             className="btn btn-orange"
-            onClick={() => state.openModal('importLayout')}
+            onClick={() => openModal('importLayout')}
           >
             调入布局
           </button>
-          <button type="button" className="btn btn-orange" onClick={() => state.saveLayoutToFile()}>
+          <button type="button" className="btn btn-orange" onClick={() => saveLayoutToFile()}>
             保存布局
           </button>
-          <button type="button" className="btn btn-ghost" onClick={() => state.openModal('online')}>
-            房间 {state.roomId}
+          <button type="button" className="btn btn-ghost" onClick={() => openModal('online')}>
+            房间 {roomId}
           </button>
         </div>
       )
     }
 
-    if (state.stage === 'play') {
-      if (state.roomStatus !== 'play' || state.mySeat === null || state.game?.winner != null) {
+    if (stage === 'play') {
+      if (roomStatus !== 'play' || mySeat === null || gameSettled) {
         return null
       }
-      const turnSeat = state.game?.turn ?? null
-      const turnInfo = turnSeat === null ? null : state.roomSeats[turnSeat]
       // 轮到他家行动时，如果对方掉线，直接给出 AI 代管入口
       if (
         turnSeat !== null &&
-        turnSeat !== state.mySeat &&
+        turnSeat !== mySeat &&
         turnInfo !== null &&
         !turnInfo.connected &&
-        !state.game?.eliminated[turnSeat] &&
-        !state.game?.eliminated[state.mySeat] &&
-        (state.roomDuel || turnSeat % 2 === state.mySeat % 2)
+        !turnEliminated &&
+        !mySeatEliminated &&
+        (roomDuel || turnSeat % 2 === mySeat % 2)
       ) {
         return (
           <div className="side-actions">
@@ -79,16 +120,16 @@ export function SideActions() {
             </span>
             <button
               type="button"
-              className={`btn ${state.takeover[turnSeat] ? 'btn-orange' : 'btn-green'}`}
-              onClick={() => state.onlineTakeover(turnSeat, !state.takeover[turnSeat])}
+              className={`btn ${turnTakeoverOn ? 'btn-orange' : 'btn-green'}`}
+              onClick={() => turnSeat !== null && onlineTakeover(turnSeat, !turnTakeoverOn)}
             >
-              {state.takeover[turnSeat] ? '取消 AI 代管' : '开启 AI 代管'}
+              {turnTakeoverOn ? '取消 AI 代管' : '开启 AI 代管'}
             </button>
           </div>
         )
       }
-      if (turnSeat !== state.mySeat) {
-        return state.settings.visibility !== 'open' ? (
+      if (turnSeat !== mySeat) {
+        return visibility !== 'open' ? (
           <div className="side-actions">
             <span className="mark-hint">{markHint}</span>
           </div>
@@ -96,10 +137,10 @@ export function SideActions() {
       }
       return (
         <div className="side-actions play-actions">
-          <button type="button" className="btn btn-gold" onClick={() => state.passTurn('skip')}>
+          <button type="button" className="btn btn-gold" onClick={() => passTurn('skip')}>
             跳过
           </button>
-          <button type="button" className="btn btn-green" onClick={() => state.requestDraw()}>
+          <button type="button" className="btn btn-green" onClick={() => requestDraw()}>
             求和
           </button>
           <button
@@ -110,49 +151,49 @@ export function SideActions() {
                 setConfirmSurrender(true)
                 return
               }
-              state.surrender()
+              surrender()
             }}
           >
             {confirmSurrender ? '确认投降' : '投降'}
           </button>
-          {state.settings.visibility !== 'open' && (
+          {visibility !== 'open' && (
             <span className="mark-hint">{markHint}</span>
           )}
         </div>
       )
     }
 
-    const replaying = state.replayIndex !== null
+    const replaying = replayIndex !== null
     return (
       <div className="side-actions">
-        <button type="button" className="btn btn-orange" onClick={() => state.openModal('online')}>
+        <button type="button" className="btn btn-orange" onClick={() => openModal('online')}>
           联机房间
         </button>
-        {!state.spectating && (
-          <button type="button" className="btn btn-orange" onClick={() => state.openModal('saveLayout')}>
+        {!spectating && (
+          <button type="button" className="btn btn-orange" onClick={() => openModal('saveLayout')}>
             保存布局
           </button>
         )}
         {replaying ? (
           <button
             type="button"
-            className={`btn btn-gold ${state.autoPlay ? 'is-on' : ''}`}
-            onClick={() => state.toggleAutoPlay()}
+            className={`btn btn-gold ${autoPlay ? 'is-on' : ''}`}
+            onClick={() => toggleAutoPlay()}
           >
-            {state.autoPlay ? '暂停播放' : '自动播放'}
+            {autoPlay ? '暂停播放' : '自动播放'}
           </button>
         ) : (
-          state.stage === 'end' && (
-            <button type="button" className="btn btn-green" onClick={() => state.startReplay()}>
+          stage === 'end' && (
+            <button type="button" className="btn btn-green" onClick={() => startReplay()}>
               查看复盘
             </button>
           )
         )}
-        {state.roomStatus === 'end' && state.mySeat !== null && (
-          state.restartVotes[state.mySeat] ? (
+        {roomStatus === 'end' && mySeat !== null && (
+          restartVoted ? (
             <span className="online-wait-chip">已准备新局，等待其他玩家…</span>
           ) : (
-            <button type="button" className="btn btn-green" onClick={() => state.onlineRestart()}>
+            <button type="button" className="btn btn-green" onClick={() => onlineRestart()}>
               准备新局
             </button>
           )
@@ -161,12 +202,12 @@ export function SideActions() {
     )
   }
 
-  if (state.stage === 'setup') {
+  if (stage === 'setup') {
     // 完成调度后进入交接等待，四个调度功能隐藏，只保留取消调度
-    if (state.handoff?.kind === 'setup') {
+    if (handoffKind === 'setup') {
       return (
         <div className="side-actions">
-          <button type="button" className="btn btn-orange" onClick={() => state.cancelDispatch()}>
+          <button type="button" className="btn btn-orange" onClick={() => cancelDispatch()}>
             取消调度
           </button>
         </div>
@@ -174,31 +215,31 @@ export function SideActions() {
     }
     return (
       <div className="side-actions">
-        <button type="button" className="btn btn-orange" onClick={() => state.completeSetup()}>
+        <button type="button" className="btn btn-orange" onClick={() => completeSetup()}>
           完成调度
         </button>
-        <button type="button" className="btn btn-orange" onClick={() => state.openModal('importLayout')}>
+        <button type="button" className="btn btn-orange" onClick={() => openModal('importLayout')}>
           调入布局
         </button>
-        <button type="button" className="btn btn-orange" onClick={() => state.saveLayoutToFile()}>
+        <button type="button" className="btn btn-orange" onClick={() => saveLayoutToFile()}>
           保存布局
         </button>
-        <button type="button" className="btn btn-orange" onClick={() => state.openModal('importReplay')}>
+        <button type="button" className="btn btn-orange" onClick={() => openModal('importReplay')}>
           调入复盘
         </button>
       </div>
     )
   }
 
-  if (state.stage === 'play') {
-    if (state.handoff || state.replayIndex !== null || state.game?.winner != null) return null
-    if (state.settings.mode === 'ai' && state.game?.turn !== HUMAN_SEAT) return null
+  if (stage === 'play') {
+    if (handoffKind !== null || replayIndex !== null || gameSettled) return null
+    if (mode === 'ai' && turnSeat !== HUMAN_SEAT) return null
     return (
       <div className="side-actions play-actions">
-        <button type="button" className="btn btn-gold" onClick={() => state.passTurn('skip')}>
+        <button type="button" className="btn btn-gold" onClick={() => passTurn('skip')}>
           跳过
         </button>
-        <button type="button" className="btn btn-green" onClick={() => state.requestDraw()}>
+        <button type="button" className="btn btn-green" onClick={() => requestDraw()}>
           求和
         </button>
         <button
@@ -209,45 +250,45 @@ export function SideActions() {
               setConfirmSurrender(true)
               return
             }
-            state.surrender()
+            surrender()
           }}
         >
           {confirmSurrender ? '确认投降' : '投降'}
         </button>
-        {state.settings.visibility !== 'open' && (
+        {visibility !== 'open' && (
           <span className="mark-hint">{markHint}</span>
         )}
       </div>
     )
   }
 
-  const canReplay = state.timeline.length > 1
-  const replaying = state.replayIndex !== null
+  const canReplay = canReplayTimeline
+  const replaying = replayIndex !== null
   return (
     <div className="side-actions">
-      <button type="button" className="btn btn-orange" onClick={() => state.openModal('importReplay')}>
+      <button type="button" className="btn btn-orange" onClick={() => openModal('importReplay')}>
         调入复盘
       </button>
-      <button type="button" className="btn btn-orange" onClick={() => state.openModal('saveLayout')}>
+      <button type="button" className="btn btn-orange" onClick={() => openModal('saveLayout')}>
         保存布局
       </button>
       {replaying ? (
         <button
           type="button"
-          className={`btn btn-gold ${state.autoPlay ? 'is-on' : ''} ${canReplay ? '' : 'is-disabled'}`}
-          onClick={() => state.toggleAutoPlay()}
+          className={`btn btn-gold ${autoPlay ? 'is-on' : ''} ${canReplay ? '' : 'is-disabled'}`}
+          onClick={() => toggleAutoPlay()}
           title={canReplay ? '自动播放复盘' : '暂无复盘记录'}
         >
-          {state.autoPlay ? '暂停播放' : '自动播放'}
+          {autoPlay ? '暂停播放' : '自动播放'}
         </button>
       ) : (
-        <button type="button" className="btn btn-green" onClick={() => state.startReplay()}>
+        <button type="button" className="btn btn-green" onClick={() => startReplay()}>
           查看复盘
         </button>
       )}
-      <button type="button" className="btn btn-green" onClick={() => state.newGame()}>
+      <button type="button" className="btn btn-green" onClick={() => newGame()}>
         {replaying ? '新开一局' : '再来一局'}
       </button>
     </div>
   )
-}
+})

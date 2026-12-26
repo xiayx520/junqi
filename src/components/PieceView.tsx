@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
 import { PIECE_DEFS } from '../game/pieces'
 import type { Piece, PieceMark, Vec } from '../game/types'
 import { PIECE_H, PIECE_W, travelDuration } from '../ui/constants'
@@ -32,7 +32,7 @@ interface PieceViewProps {
   hideAfterMs?: number
 }
 
-export function PieceView({
+function PieceViewBase({
   piece,
   nodeId,
   x,
@@ -67,7 +67,8 @@ export function PieceView({
     travelRef.current = travel ?? null
   }, [travel])
 
-  // 沿真实行走路径逐段播放动画，避免铁路弯道时从起点直线飞到终点而穿出地图
+  // 沿真实行走路径逐段播放动画，避免铁路弯道时从起点直线飞到终点而穿出地图。
+  // 动画只驱动 transform 位移（相对终点坐标），不改 left/top：轨迹完全相同，但不再逐帧触发布局。
   useLayoutEffect(() => {
     const element = elementRef.current
     const current = travelRef.current
@@ -81,12 +82,13 @@ export function PieceView({
     const points = current.points
     const segments = points.length - 1
     const duration = travelDuration(segments)
+    // 棋子的静态 left/top 已经是终点位置，首帧偏移量 = 路径点 - 终点
+    const destination = points[segments]
     element.style.transition = 'none'
     element.style.visibility = ''
     const animation = element.animate(
       points.map((point, index) => ({
-        left: `${point.x - width / 2}px`,
-        top: `${point.y - height / 2}px`,
+        transform: `translate(${point.x - destination.x}px, ${point.y - destination.y}px)`,
         offset: index / segments,
       })),
       { duration, easing: 'linear', fill: 'both' },
@@ -164,3 +166,38 @@ export function PieceView({
     </div>
   )
 }
+
+const arePieceViewPropsEqual = (prev: PieceViewProps, next: PieceViewProps): boolean => {
+  if (
+    prev.nodeId !== next.nodeId ||
+    prev.x !== next.x ||
+    prev.y !== next.y ||
+    prev.wordMode !== next.wordMode ||
+    prev.faceUp !== next.faceUp ||
+    prev.selected !== next.selected ||
+    prev.invalid !== next.invalid ||
+    prev.active !== next.active ||
+    prev.hovered !== next.hovered ||
+    prev.justMoved !== next.justMoved ||
+    prev.vertical !== next.vertical ||
+    prev.textRotation !== next.textRotation ||
+    prev.mark !== next.mark ||
+    prev.animateOnMount !== next.animateOnMount ||
+    prev.hideOnArrive !== next.hideOnArrive ||
+    prev.hideAfterMs !== next.hideAfterMs
+  ) {
+    return false
+  }
+  if (prev.travel !== next.travel) {
+    if (!prev.travel || !next.travel) return false
+    if (prev.travel.key !== next.travel.key || prev.travel.points !== next.travel.points) {
+      return false
+    }
+  }
+  // 每步走子后棋盘棋子会整体克隆成新对象，按 id/类型/归属比较即可判断实质未变
+  const a = prev.piece
+  const b = next.piece
+  return a === b || (a.id === b.id && a.type === b.type && a.owner === b.owner)
+}
+
+export const PieceView = memo(PieceViewBase, arePieceViewPropsEqual)
