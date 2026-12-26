@@ -12,7 +12,7 @@
 
 ## 快速开始
 
-推荐使用 Node.js 24 LTS；其他受支持版本以 `package.json` 的 `engines` 为准。
+推荐使用 Node.js 24 LTS；Node.js 22 需使用 22.13.0 或更高版本（22.13.0 起内置 `node:sqlite` 无需实验标志）；其他受支持版本以 `package.json` 的 `engines` 为准。
 
 ```bash
 npm install
@@ -32,15 +32,17 @@ npm run build   # 生产构建
 npm test        # 规则、AI 与联机测试
 npm run e2e     # Playwright 浏览器端到端测试（首次需 npx playwright install chromium）
 npm run lint    # oxlint 静态检查
-npm run selfplay -- --difficulty=heuristic --games=8 --maxMoves=240 --seed=1
-# 快速筛选权重候选：默认最高难度 mcts + 1600ms/步耗时很长，先用 heuristic 粗筛
-npm run selfplay -- --difficulty=mcts --visibility=dark --budget=1600 --maxMoves=320 --games=4 --jobs=8 --report=reports/mcts.json
-# 接近单机实战的 MCTS 复测：四暗 / 深思 1600ms / 320 步上限，多候选并行
-npm run selfplay -- --games=4 --apply --dry-run
+# 快速冒烟：只跑 baseline 8 局（不加 --only 会扫描全部默认候选，耗时很长）
+npm run selfplay -- --difficulty=heuristic --games=8 --maxMoves=240 --seed=1 --only=baseline
+# 快速筛选权重候选：默认最高难度 mcts + 1600ms/步耗时很长，先用 heuristic 配合 --only 粗筛
+npm run selfplay -- --difficulty=heuristic --visibility=dark --games=8 --maxMoves=240 --seed=1 --only=baseline,attack-strong,root-eval-mid --jobs=4
+# 接近单机实战的 MCTS 复测：四暗 / 深思 1600ms / 320 步上限，用 --only 指定候选并并行
+npm run selfplay -- --difficulty=mcts --visibility=dark --budget=1600 --maxMoves=320 --games=4 --jobs=8 --only=baseline,root-eval-mid --report=reports/mcts.json
 # 加 --apply 时，仅当候选配对置信下界通过门槛且相关逻辑确实触发才写回 src/game/aiTuning.ts；--dry-run 只预览
+npm run selfplay -- --games=4 --only=baseline,root-eval-mid --apply --dry-run
 ```
 
-> 离线自对弈调参的全部参数说明见[离线自对弈调参参数](#离线自对弈调参参数)。
+> 离线自对弈调参的全部参数说明见[离线自对弈调参参数](#离线自对弈调参参数)。脚本进度输出到 stderr，结果 JSON 输出到 stdout；通过 npm 调用并需要直接解析 stdout 时请使用 `npm run --silent selfplay -- ...`。
 
 ## 已实现功能
 
@@ -228,12 +230,14 @@ npm run selfplay -- --games=4 --apply --dry-run
 ### 离线自对弈调参参数
 
 ```bash
-# 快速筛选（启发式，适合调权重趋势）
-npm run selfplay -- --difficulty=heuristic --visibility=dark --games=8 --maxMoves=240 --seed=1
+# 冒烟 / 单候选基线（只跑 baseline，8 局约 1 分钟）
+npm run selfplay -- --difficulty=heuristic --visibility=dark --games=8 --maxMoves=240 --seed=1 --only=baseline
+# 快速筛选权重候选（启发式，适合调权重趋势；--only 指定候选，未指定会扫描全部默认候选）
+npm run selfplay -- --difficulty=heuristic --visibility=dark --games=8 --maxMoves=240 --seed=1 --only=baseline,attack-strong,root-eval-mid --jobs=4
 # 接近单机实战（深度搜索 + 深思 1600ms + 四暗；耗时很长，建议按物理核心数并发）
 npm run selfplay -- --difficulty=mcts --visibility=dark --budget=1600 --maxMoves=320 --games=4 --jobs=8 --only=baseline,root-eval-mid --report=reports/mcts.json
 # 固定搜索量可复现实验（只用于对比搜索参数，不代表接近实战的强度）
-npm run selfplay -- --difficulty=mcts --fixedIterations=20 --maxMoves=120 --seed=23 --games=2 --report=reports/mcts-fixed.json
+npm run selfplay -- --difficulty=mcts --fixedIterations=20 --maxMoves=120 --seed=23 --games=2 --only=baseline,root-eval-mid --report=reports/mcts-fixed.json
 ```
 
 #### 与单机实战设置的对应关系
@@ -242,6 +246,7 @@ npm run selfplay -- --difficulty=mcts --fixedIterations=20 --maxMoves=120 --seed
 - 自对弈仍由四个 AI 座位代走，玩家座位也由 AI 代走，用于近似单机环境，不是人机对局记录。
 - `--budget` 是每一步的墙上时间预算，不是整局预算。并行任务争抢 CPU 时，1600ms 内实际完成的 MCTS 迭代数会下降，因此用 `--jobs` 跑时间预算测试时并发数不要超过物理核心数。
 - `--jobs` 并行的是「不同候选的评估任务」：先顺序跑 baseline，再让多个 Worker 并行评估其余候选；单个候选内部的多局仍顺序执行，只有一个候选时增加 `--jobs` 不会加速该候选的各局。
+- 不指定 `--only` 时会评估 `DEFAULT_TUNING_CANDIDATES` 的全部候选（候选数 × 每候选局数）；只想快速冒烟验证请加 `--only=baseline`。运行进度按候选与局次实时输出到 stderr，最终结果 JSON 输出到 stdout，`--report` 文件不受影响。需要直接解析 stdout 时，请使用 `npm run --silent selfplay -- ...`（或直接执行 `node scripts/selfPlay.mjs ...`），否则 npm 自身会把两行命令横幅也写入 stdout。
 - `--fixedIterations` 只控制搜索迭代次数：MCTS 会取消时间预算（设为无限）并改用固定迭代次数，适合比较 `mctsC` / `mctsDepth` / `mctsWorlds` 等搜索参数；低迭代 + 低 `maxMoves` 会产生大量截断局，只能看相对趋势，不能当作接近实战的结论。
 - 固定 seed 可以降低随机性；`heuristic` / `random` / `--fixedIterations` 更接近可复现实验，而时间预算模式的 MCTS 仍会受机器负载影响。
 
@@ -249,10 +254,12 @@ npm run selfplay -- --difficulty=mcts --fixedIterations=20 --maxMoves=120 --seed
 
 | 目的 | 推荐配置 | 预期与注意 |
 | --- | --- | --- |
-| 快速筛选权重候选 | `--difficulty=heuristic --games=4~8 --maxMoves=160~260` | 每局秒级到十几秒；仍会有截断局，适合粗筛 |
-| 相对比较搜索参数 | `--difficulty=mcts --fixedIterations=20~200 --maxMoves=120~240` | 搜索量固定、可复现；只能判断参数相对趋势 |
-| 接近单机实战的 MCTS 复测 | `--difficulty=mcts --visibility=dark --budget=1600 --maxMoves=320 --games=4~8 --jobs=物理核心数` | 单步约 1.6 秒，单局常在数分钟量级；必须同时看 `truncatedRate` 与 `attackMetrics`，不能只看 `draws` |
+| 快速筛选权重候选 | `--difficulty=heuristic --games=4~8 --maxMoves=160~260 --only=<候选ID,...>` | 每局秒级到十几秒；仍会有截断局，适合粗筛；不加 `--only` 会遍历全部默认候选 |
+| 相对比较搜索参数 | `--difficulty=mcts --fixedIterations=20~200 --maxMoves=120~240 --only=<候选ID,...>` | 搜索量固定、可复现；只能判断参数相对趋势 |
+| 接近单机实战的 MCTS 复测 | `--difficulty=mcts --visibility=dark --budget=1600 --maxMoves=320 --games=4~8 --jobs=物理核心数 --only=<候选ID,...>` | 单步约 1.6 秒，单局常在数分钟量级；必须同时看 `truncatedRate` 与 `attackMetrics`，不能只看 `draws` |
 | 正式写回默认参数 | 在接近实战配置下增加 `--games`，配合 `--minGames` 与 `--report` 检查配对显著性 | 默认不写回，只有 `recommended` 不是 baseline 且 `deltaLower > minDelta` 才触发 |
+
+> 不带 `--only` 会跑默认候选全集（当前 21 个候选 × 每候选局数），不要把它当作冒烟命令；冒烟请至少加 `--only=baseline`。运行进度输出在 stderr，不会污染 stdout 的最终 JSON。
 
 #### 默认候选配置
 
@@ -477,7 +484,7 @@ npm run preview    # 本地预览生产构建（不作为公网生产部署方�
 
 ### 联机限制
 
-- 房间与积分默认保存在 `server/data/junqi.sqlite`（Node 内置 `node:sqlite`，WAL 模式，推荐 Node 24 LTS）；可通过 `JUNQI_DATA_DIR` 指定其他数据目录，默认数据目录已加入 `.gitignore`。保存时复用 prepared statements，在事务中仅 upsert / delete 有变化的房间与积分，无差异时不写库；失败保留脏快照并在下次 flush 重试。Playwright E2E 每轮使用独立临时目录与专用端口，不复用本机开发服务。
+- 房间与积分默认保存在 `server/data/junqi.sqlite`（Node 内置 `node:sqlite`，WAL 模式，推荐 Node 24 LTS，Node 22 需 ≥22.13.0）；可通过 `JUNQI_DATA_DIR` 指定其他数据目录，默认数据目录已加入 `.gitignore`。保存时复用 prepared statements，在事务中仅 upsert / delete 有变化的房间与积分，无差异时不写库；失败保留脏快照并在下次 flush 重试。Playwright E2E 每轮使用独立临时目录与专用端口，不复用本机开发服务。
 - 服务重启后自动恢复房间、座位令牌、战报与积分；恢复到房间的首位玩家进入后，当前回合重新获得 60 秒等待时间，行动玩家重连后恢复 30 秒。
 - 恢复的房间有 10 分钟重连宽限，超过后仍无人连接才会按空房间清理。
 - 持久化结构或联机规则版本变化时，旧房间不再恢复，联机积分保留。

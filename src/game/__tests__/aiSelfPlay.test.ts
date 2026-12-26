@@ -65,6 +65,36 @@ describe('离线自对弈调参', () => {
     }
   })
 
+  it('离线调参按候选与局次上报进度', () => {
+    const events: Array<{
+      candidateId: string
+      game: number
+      games: number
+      moves: number
+      durationMs: number
+    }> = []
+    runOfflineTuning({
+      seed: 3,
+      gamesPerCandidate: 2,
+      difficulty: 'random',
+      visibility: 'open',
+      maxMoves: 4,
+      candidates: [
+        { id: 'baseline', tuning: {} },
+        { id: 'copy', tuning: {} },
+      ],
+      onProgress: (progress) => events.push(progress),
+    })
+    expect(events).toHaveLength(4)
+    expect(events.map((event) => `${event.candidateId}:${event.game}/${event.games}`)).toEqual([
+      'baseline:1/2',
+      'baseline:2/2',
+      'copy:1/2',
+      'copy:2/2',
+    ])
+    expect(events.every((event) => event.moves >= 0 && event.durationMs >= 0)).toBe(true)
+  })
+
   it('自动写回仅在候选权重严格优于 baseline 时生效', () => {
     const candidate = (id: string, score: number, openingWeight: number) => ({
       id,

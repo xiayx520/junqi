@@ -55,13 +55,17 @@ export const applyBestTuningToFile = async (filePath, tuning, options = {}) => {
   return next.changed
 }
 
-const runWorkerBatch = (rootDir, candidates, options, baselineOutcomes) =>
+const runWorkerBatch = (rootDir, candidates, options, baselineOutcomes, onProgress) =>
   new Promise((resolvePromise, rejectPromise) => {
     const worker = new Worker(new URL('./selfPlayWorker.mjs', import.meta.url), {
       workerData: { root: rootDir, candidates, options, baselineOutcomes },
     })
     let settled = false
-    worker.once('message', (message) => {
+    worker.on('message', (message) => {
+      if (message.progress) {
+        onProgress?.(message.progress)
+        return
+      }
       settled = true
       if (message.error) rejectPromise(new Error(message.error))
       else resolvePromise(message.results ?? [])
@@ -74,13 +78,19 @@ const runWorkerBatch = (rootDir, candidates, options, baselineOutcomes) =>
     })
   })
 
-const evaluateCandidates = async (mod, candidates, options, jobs) => {
-  if (jobs <= 1) return mod.runOfflineTuning({ ...options, candidates })
+const logProgress = (progress) => {
+  process.stderr.write(
+    `[selfplay] ${progress.candidateId} ${progress.game}/${progress.games} 局完成：${progress.moves} 步，${(progress.durationMs / 1000).toFixed(1)}s\n`,
+  )
+}
+
+const evaluateCandidates = async (mod, candidates, options, jobs, onProgress) => {
+  if (jobs <= 1) return mod.runOfflineTuning({ ...options, candidates, onProgress })
   const baselineCandidate = candidates.find((candidate) => candidate.id === 'baseline') ?? {
     id: 'baseline',
     tuning: {},
   }
-  const prepared = mod.prepareBaselineEvaluation(baselineCandidate, options)
+  const prepared = mod.prepareBaselineEvaluation(baselineCandidate, { ...options, onProgress })
   const tasks = candidates.filter((candidate) => candidate.id !== 'baseline')
   if (tasks.length === 0) {
     return mod.finalizeOfflineTuning([prepared.result], { ...options, candidates })
@@ -91,7 +101,7 @@ const evaluateCandidates = async (mod, candidates, options, jobs) => {
   )
   const batches = await Promise.all(
     chunks.map((chunk) =>
-      runWorkerBatch(root, chunk, options, prepared.outcomes),
+      runWorkerBatch(root, chunk, options, prepared.outcomes, onProgress),
     ),
   )
   return mod.finalizeOfflineTuning([prepared.result, ...batches.flat()], {
@@ -157,18 +167,32 @@ const main = async () => {
       }
     }
 
-    let result
+    const startedAt = Date.now()
     const stage = args.get('stage')
+    const screenGames =
+      stage === 'auto'
+        ? Math.max(
+            1,
+            Math.floor(numberArg(args, 'screenGames', Math.min(4, baseOptions.gamesPerCandidate))),
+          )
+        : 0
     if (stage === 'auto') {
-      const screenGames = Math.max(
-        1,
-        Math.floor(numberArg(args, 'screenGames', Math.min(4, baseOptions.gamesPerCandidate))),
+      process.stderr.write(
+        `[selfplay] 开始：候选 ${candidates.length} 个，两阶段评估（初筛每候选 ${screenGames} 局；正式评估每候选 ${baseOptions.gamesPerCandidate} 局，实际局数取决于初筛存活候选数，最高 ${candidates.length * baseOptions.gamesPerCandidate} 局；difficulty=${baseOptions.difficulty}, jobs=${jobs}）；进度输出到 stderr，结果 JSON 输出到 stdout\n`,
       )
+    } else {
+      process.stderr.write(
+        `[selfplay] 开始：候选 ${candidates.length} 个，每候选 ${baseOptions.gamesPerCandidate} 局，共 ${candidates.length * baseOptions.gamesPerCandidate} 局（difficulty=${baseOptions.difficulty}, jobs=${jobs}）；进度输出到 stderr，结果 JSON 输出到 stdout\n`,
+      )
+    }
+    let result
+    if (stage === 'auto') {
       const screenResult = await evaluateCandidates(
         mod,
         candidates,
         { ...baseOptions, gamesPerCandidate: screenGames },
         jobs,
+        logProgress,
       )
       const survivorIds = new Set(['baseline'])
       for (const item of screenResult.results) {
@@ -181,7 +205,8 @@ const main = async () => {
       if (!survivors.some((candidate) => candidate.id === 'baseline')) {
         survivors.unshift({ id: 'baseline', tuning: {} })
       }
-      result = await evaluateCandidates(mod, survivors, baseOptions, jobs)
+      process.stderr.write(`[selfplay] 初筛完成：${survivors.length} 个候选进入正式评估\n`)
+      result = await evaluateCandidates(mod, survivors, baseOptions, jobs, logProgress)
       result.stage = {
         screenGames,
         finalGames: baseOptions.gamesPerCandidate,
@@ -195,8 +220,9 @@ const main = async () => {
         })),
       }
     } else {
-      result = await evaluateCandidates(mod, candidates, baseOptions, jobs)
+      result = await evaluateCandidates(mod, candidates, baseOptions, jobs, logProgress)
     }
+    process.stderr.write(`[selfplay] 全部完成，用时 ${((Date.now() - startedAt) / 1000).toFixed(1)}s\n`)
 
     if (apply) {
       const relativeFile = 'src/game/aiTuning.ts'

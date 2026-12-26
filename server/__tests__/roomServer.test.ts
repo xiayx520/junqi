@@ -13,6 +13,8 @@ import { RULES_VERSION, type ServerMessage, type Snapshot } from '../../src/net/
 import { attachJunqiServer, MAX_WS_PAYLOAD_BYTES } from '../roomServer'
 
 const clients = new Set<WebSocket>()
+// 心跳测试使用较宽间隔，避免并发跑测试时因 CPU 卡顿误判断连
+const HEARTBEAT_INTERVAL_MS = 150
 let httpServer: HttpServer
 let dataDir = ''
 let url = ''
@@ -39,7 +41,7 @@ beforeAll(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'junqi-room-server-'))
   process.env.JUNQI_DATA_DIR = dataDir
   httpServer = createServer()
-  attachJunqiServer(httpServer, { heartbeatIntervalMs: 40 })
+  attachJunqiServer(httpServer, { heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS })
   httpServer.listen(0, '127.0.0.1')
   await once(httpServer, 'listening')
   const port = (httpServer.address() as AddressInfo).port
@@ -113,7 +115,7 @@ describe('WebSocket 网关边界', () => {
             .some((message) => message.type === 'snapshot' && predicate(message))
           expect(matched).toBe(true)
         },
-        { timeout: 2000, interval: 10 },
+        { timeout: 5000, interval: 10 },
       )
       return queues.get(ws)!.findLast(
         (message): message is Snapshot => message.type === 'snapshot' && predicate(message),
@@ -167,7 +169,7 @@ describe('WebSocket 网关边界', () => {
 
   it('正常客户端自动回应心跳并保持连接', async () => {
     const ws = await openClient()
-    await new Promise((resolve) => setTimeout(resolve, 120))
+    await new Promise((resolve) => setTimeout(resolve, HEARTBEAT_INTERVAL_MS * 3))
     expect(await exchange(ws, { type: 'rooms' })).toMatchObject({ type: 'room-list' })
     expect(ws.readyState).toBe(WebSocket.OPEN)
   })

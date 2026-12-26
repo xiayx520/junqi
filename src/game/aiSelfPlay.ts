@@ -270,6 +270,14 @@ export interface OfflineTuningCandidate {
   tuning: Partial<AiTuning>
 }
 
+export interface OfflineTuningProgress {
+  candidateId: string
+  game: number
+  games: number
+  moves: number
+  durationMs: number
+}
+
 export interface OfflineTuningOptions {
   seed?: number
   gamesPerCandidate?: number
@@ -282,6 +290,7 @@ export interface OfflineTuningOptions {
   truncationScoring?: TruncationScoring
   minDelta?: number
   candidates?: OfflineTuningCandidate[]
+  onProgress?: (progress: OfflineTuningProgress) => void
 }
 
 export interface CandidateEvaluationContext {
@@ -585,6 +594,13 @@ const simulateSeries = (
     outcomes.push(outcome)
     totalMoves += result.moves
     totalDurationMs += result.durationMs
+    options.onProgress?.({
+      candidateId: candidate.id,
+      game: index + 1,
+      games,
+      moves: result.moves,
+      durationMs: result.durationMs,
+    })
   }
 
   return {

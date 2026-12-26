@@ -21,11 +21,19 @@ try {
 }
 
 try {
-  const results = workerData.candidates.map((candidate) =>
-    mod.evaluateTuningCandidate(candidate, workerData.options, {
-      baselineOutcomes: workerData.baselineOutcomes,
-    }),
-  )
+  const results = []
+  for (const candidate of workerData.candidates) {
+    results.push(
+      mod.evaluateTuningCandidate(
+        candidate,
+        {
+          ...workerData.options,
+          onProgress: (progress) => parentPort.postMessage({ progress }),
+        },
+        { baselineOutcomes: workerData.baselineOutcomes },
+      ),
+    )
+  }
   parentPort.postMessage({ results })
 } catch (error) {
   parentPort.postMessage({ error: String(error?.stack ?? error) })
