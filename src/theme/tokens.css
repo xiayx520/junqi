@@ -51,6 +51,18 @@
   --piece-radius: 4px;
   --piece-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -3px 5px rgba(0, 0, 0, 0.32),
     0 3px 5px rgba(0, 0, 0, 0.45);
+  --piece-glyph-rank: #ffd45e;
+  --piece-glyph-command: #ffe6a1;
+  --piece-glyph-engineer: #d7ecf5;
+  --piece-glyph-bomb: #ffbfa4;
+  --piece-glyph-mine: #ffe07d;
+  --piece-glyph-flag: #ffdc7d;
+  --piece-command-edge: #ffe09a;
+  --piece-bomb-edge: #ff9b70;
+
+  --board-ornament: #d8ca8c;
+  --board-decor-ink: #d8ca8c;
+  --board-stamp: #d8ca8c;
 
   --marker-empty: #ffd866;
   --marker-capture: #ff5c45;

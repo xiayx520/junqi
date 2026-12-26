@@ -59,6 +59,7 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const profile = useJunqi((state) => state.profiles.find((item) => item.seat === seat))
   const mode = useJunqi((state) => state.settings.mode)
   const colorBlindAssist = useJunqi((state) => state.settings.colorBlindAssist)
+  const avatarAnimate = useJunqi((state) => state.settings.avatarAnimate)
   const gameTeams = useJunqi((state) => state.game?.teams)
   const online = mode === 'online'
   const seatInfo = useJunqi((state) => state.roomSeats[seat])
@@ -204,7 +205,7 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
     >
       <div className="card-aura" />
       <AllianceEmblem team={team} />
-      <Avatar variant={profile.avatar} className="card-avatar" />
+      <Avatar variant={profile.avatar} className="card-avatar" animate={avatarAnimate} />
       {canToggleTakeover && (
         <button
           type="button"

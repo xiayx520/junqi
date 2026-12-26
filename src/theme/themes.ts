@@ -21,8 +21,16 @@ export const THEMES: ThemeDefinition[] = [
   {
     id: 'classic',
     name: '经典军旅',
-    description: '当前军绿色棋盘、暖金描边与角色立绘，默认保持原有视觉基线。',
+    description: '当前军绿色棋盘、暖金描边与角色立绘；开启材质纹理后增加轻量纸张、木纹与搪瓷质感。',
     palette: ['#6aa528', '#2a74b4', '#cd6c1d', '#8547b0', '#e3bd6a'],
+    available: true,
+    skins: CLASSIC_SKINS,
+  },
+  {
+    id: 'fieldHQ',
+    name: '野战指挥所',
+    description: '沙盘地图棋盘、铝板棋子与军用无线电面板，适合沉浸式指挥氛围。',
+    palette: ['#9a8a68', '#5d6a61', '#d19a3f', '#b65435', '#d9e2e0'],
     available: true,
     skins: CLASSIC_SKINS,
   },

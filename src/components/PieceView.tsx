@@ -4,6 +4,7 @@ import { seatShape } from '../game/relations'
 import type { Piece, PieceMark, Vec } from '../game/types'
 import { PIECE_H, PIECE_W, travelDuration } from '../ui/constants'
 import { PieceMarkBadge } from './PieceMark'
+import { PieceGlyph } from './PieceGlyph'
 import { SeatShapeIcon } from './SeatShapeIcon'
 
 export interface PieceTravel {
@@ -27,6 +28,8 @@ interface PieceViewProps {
   vertical: boolean
   textRotation: number
   mark: PieceMark | null
+  moved?: boolean
+  showMovedMarker?: boolean
   travel?: PieceTravel | null
   // 棋子在战斗后消失（被吃 / 同归于尽）时由补位棋子挂载即播放，并在抵达后隐藏
   animateOnMount?: boolean
@@ -51,6 +54,8 @@ function PieceViewBase({
   vertical,
   textRotation,
   mark,
+  moved = false,
+  showMovedMarker = false,
   travel,
   animateOnMount = false,
   hideOnArrive = false,
@@ -126,6 +131,7 @@ function PieceViewBase({
   const classes = [
     'piece',
     `owner-${piece.owner}`,
+    faceUp ? `type-${piece.type}` : '',
     vertical ? 'vertical' : 'horizontal',
     wordMode === 'one' ? 'one-word' : 'two-word',
     faceUp ? 'face-up' : 'face-down',
@@ -155,18 +161,25 @@ function PieceViewBase({
       title={faceUp ? `${def.name}（${['下方', '右方', '上方', '左方'][piece.owner]}）` : '未知棋子'}
     >
       {faceUp ? (
-        <span
-          className="piece-label"
-          style={textRotation ? { transform: `rotate(${textRotation}deg)` } : undefined}
-        >
-          {label}
-        </span>
-      ) : mark ? (
-        <PieceMarkBadge mark={mark} rotation={textRotation} />
+        <>
+          <PieceGlyph type={piece.type} wordMode={wordMode} rotation={textRotation} />
+          <span
+            className="piece-label"
+            style={textRotation ? { transform: `rotate(${textRotation}deg)` } : undefined}
+          >
+            {label}
+          </span>
+        </>
       ) : (
-        <span className="piece-back" aria-label="未知棋子">
-          ✦
-        </span>
+        <>
+          <span className="piece-back" aria-label="未知棋子">
+            <span className="piece-back-emblem" aria-hidden="true">
+              ✦
+            </span>
+          </span>
+          {moved && showMovedMarker && <span className="piece-moved-mark" aria-hidden="true" />}
+          {mark && <PieceMarkBadge mark={mark} rotation={textRotation} />}
+        </>
       )}
       <span className="piece-gloss" />
       {colorBlind && (
@@ -194,6 +207,8 @@ const arePieceViewPropsEqual = (prev: PieceViewProps, next: PieceViewProps): boo
     prev.vertical !== next.vertical ||
     prev.textRotation !== next.textRotation ||
     prev.mark !== next.mark ||
+    prev.moved !== next.moved ||
+    prev.showMovedMarker !== next.showMovedMarker ||
     prev.animateOnMount !== next.animateOnMount ||
     prev.hideOnArrive !== next.hideOnArrive ||
     prev.hideAfterMs !== next.hideAfterMs

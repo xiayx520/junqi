@@ -22,10 +22,11 @@ const createFakeRoot = () => {
 }
 
 describe('主题注册与视觉设置应用', () => {
-  it('本批只注册经典主题，未知主题回退 classic', () => {
-    expect(THEMES.map((theme) => theme.id)).toEqual(['classic'])
+  it('注册经典军旅与野战指挥所两套主题，未知主题回退 classic', () => {
+    expect(THEMES.map((theme) => theme.id)).toEqual(['classic', 'fieldHQ'])
     expect(getTheme('classic')).toMatchObject({ name: '经典军旅', available: true })
-    expect(normalizeThemeId('fieldHQ')).toBe('classic')
+    expect(getTheme('fieldHQ')).toMatchObject({ name: '野战指挥所', available: true })
+    expect(normalizeThemeId('fieldHQ')).toBe('fieldHQ')
     expect(normalizeThemeId('unknown')).toBe('classic')
     expect(normalizeThemeId(null)).toBe('classic')
   })
@@ -58,7 +59,7 @@ describe('主题注册与视觉设置应用', () => {
       root,
     )
     expect(dataset).toEqual({
-      theme: 'classic',
+      theme: 'fieldHQ',
       pieceSkin: 'classic',
       materialTexture: 'false',
       colorblind: 'true',

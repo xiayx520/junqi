@@ -44,6 +44,7 @@ describe('设置持久化与迁移', () => {
       pieceSkin: 'theme',
       materialTexture: true,
       avatarAnimate: true,
+      showMovedMarker: false,
       uiScale: 1,
       pieceFontSize: 'medium',
       highContrast: false,
@@ -95,18 +96,21 @@ describe('设置持久化与迁移', () => {
       highContrast: 'yes',
       materialTexture: false,
       avatarAnimate: false,
+      showMovedMarker: true,
       volumes: { move: -0.5, battle: 2, countdown: 'bad' },
     })
     expect(result).toMatchObject({
-      theme: 'classic',
+      theme: 'fieldHQ',
       pieceSkin: 'theme',
       pieceFontSize: 'medium',
       uiScale: 1.15,
       highContrast: false,
       materialTexture: false,
       avatarAnimate: false,
+      showMovedMarker: true,
       volumes: { music: 1, move: 0, battle: 1, countdown: 1 },
     })
+    expect(normalizeSettings({ theme: 'unknownTheme' }).theme).toBe('classic')
     expect(normalizeSettings({ uiScale: 0.5 }).uiScale).toBe(0.9)
     expect(normalizeSettings({ uiScale: 1.07 }).uiScale).toBe(1.07)
     expect(normalizeSettings({ pieceSkin: 'classic', pieceFontSize: 'large' })).toMatchObject({
@@ -118,20 +122,22 @@ describe('设置持久化与迁移', () => {
   it('保存批次 2 视觉与音量设置并可重新读取', () => {
     saveSettings({
       ...DEFAULT_SETTINGS,
-      theme: 'classic',
+      theme: 'fieldHQ',
       pieceSkin: 'classic',
       materialTexture: false,
       avatarAnimate: false,
+      showMovedMarker: true,
       uiScale: 1.1,
       pieceFontSize: 'large',
       highContrast: true,
       volumes: { music: 0.2, move: 0.5, battle: 0.25, countdown: 0.75 },
     })
     expect(loadSettings()).toMatchObject({
-      theme: 'classic',
+      theme: 'fieldHQ',
       pieceSkin: 'classic',
       materialTexture: false,
       avatarAnimate: false,
+      showMovedMarker: true,
       uiScale: 1.1,
       pieceFontSize: 'large',
       highContrast: true,

@@ -3,6 +3,8 @@ import { memo, useId } from 'react'
 interface AvatarProps {
   variant: number
   className?: string
+  // 批次 4 角色情绪系统启用动态立绘；当前先保留开关透传
+  animate?: boolean
 }
 
 interface Palette {

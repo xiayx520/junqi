@@ -1,0 +1,715 @@
+/* 野战指挥所：沙盘地图、铝板棋子与军用无线电面板 */
+html[data-theme='fieldHQ'] {
+  --color-bg: #232722;
+  --color-bg-deep: #121512;
+  --color-panel: #37423c;
+  --color-panel-deep: #1a211d;
+  --color-panel-edge: #7c8779;
+  --color-panel-edge-light: #c5ccb8;
+  --color-text: #ece5d2;
+  --color-text-strong: #fff2c8;
+  --color-text-muted: #c4c4ad;
+  --color-accent: #d9a441;
+  --color-accent-deep: #7d5a21;
+  --color-accent-soft: #f6dfaa;
+  --color-warn: #e89a3d;
+  --color-danger: #e86144;
+  --color-info: #8fc7d9;
+  --color-success: #93bf76;
+
+  --scene-bg:
+    radial-gradient(ellipse at 50% 46%, rgba(156, 137, 99, 0.78) 0%, rgba(112, 96, 70, 0.92) 36%, rgba(61, 57, 47, 0.98) 70%, #1d201d 100%),
+    #26251f;
+  --topbar-bg: linear-gradient(180deg, #4a564f 0%, #2a332e 52%, #171d1a 100%);
+  --player-card-bg: linear-gradient(180deg, rgba(50, 60, 54, 0.96), rgba(26, 33, 29, 0.97) 62%, rgba(14, 18, 16, 0.98));
+  --stats-panel-bg: linear-gradient(160deg, #445149 0%, #242d28 72%);
+  --step-panel-bg: linear-gradient(160deg, #414e47 0%, #202824 74%);
+  --modal-bg:
+    radial-gradient(ellipse at 50% 0%, rgba(132, 147, 123, 0.35), transparent 55%),
+    linear-gradient(160deg, #38433d 0%, #222a26 62%, #141916 100%);
+
+  --panel-edge: #7c8779;
+
+  --board-bg: #8e7c5c;
+  --board-line: #6f6048;
+  --board-rail-under: #242b27;
+  --board-rail-band: #83948a;
+  --board-rail-dash: #ead7a9;
+  --board-road-under: #3b3324;
+  --board-road: #c8b68a;
+  --board-slot-bg: rgba(40, 34, 25, 0.38);
+  --board-slot-outer: #393429;
+  --board-slot-inner: #b7a37b;
+  --board-hq-outer: #433524;
+  --board-hq-inner: #d0a455;
+  --board-camp-outer: #3a2c1d;
+  --board-camp-inner: #c78c4f;
+  --board-ornament: #d8ca8c;
+  --board-decor-ink: #4f3d28;
+  --board-stamp: #953020;
+
+  --piece-0-bg:
+    repeating-linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
+    linear-gradient(140deg, #899b7d 0%, #63765d 34%, #435446 66%, #74876d 100%);
+  --piece-0-border: #cde0b4;
+  --piece-1-bg:
+    repeating-linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
+    linear-gradient(140deg, #7897ad 0%, #527086 34%, #365064 66%, #688397 100%);
+  --piece-1-border: #bfdcf0;
+  --piece-2-bg:
+    repeating-linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
+    linear-gradient(140deg, #b18a69 0%, #866348 34%, #5f4532 66%, #997558 100%);
+  --piece-2-border: #f0cba4;
+  --piece-3-bg:
+    repeating-linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
+    linear-gradient(140deg, #9b83aa 0%, #735d83 34%, #4f3f5d 66%, #826b91 100%);
+  --piece-3-border: #e0c4f0;
+  --piece-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 2px 5px rgba(0, 0, 0, 0.55);
+  --piece-glyph-rank: #ffd86a;
+  --piece-glyph-command: #ffe39a;
+  --piece-glyph-engineer: #d7ecf5;
+  --piece-glyph-bomb: #ffbfa4;
+  --piece-glyph-mine: #ffe07d;
+  --piece-glyph-flag: #ffdc7d;
+  --piece-command-edge: #ffdf8e;
+  --piece-bomb-edge: #ff9764;
+
+  --marker-empty: #e8b15a;
+  --marker-capture: #ff6d4a;
+  --fx-capture: #ffd08b;
+  --fx-boom: #ff8b36;
+  --fx-flag: #ffd36f;
+}
+
+html[data-theme='fieldHQ'] .board {
+  border-radius: 10px;
+  background:
+    radial-gradient(ellipse at 32% 28%, rgba(214, 198, 162, 0.3), transparent 55%),
+    linear-gradient(160deg, #968461 0%, #806f52 55%, #6d5e47 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(244, 229, 190, 0.26),
+    inset 0 0 46px rgba(52, 38, 20, 0.42),
+    0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+html[data-theme='fieldHQ'] .scene {
+  border-color: #161a17;
+  box-shadow:
+    inset 0 0 130px rgba(0, 0, 0, 0.72),
+    inset 0 0 0 2px rgba(226, 210, 164, 0.16),
+    0 20px 60px rgba(0, 0, 0, 0.75);
+}
+
+html[data-theme='fieldHQ'] .scene::before {
+  opacity: 0.42;
+  mix-blend-mode: soft-light;
+}
+
+html[data-theme='fieldHQ'] .scene::after {
+  box-shadow: inset 0 0 110px rgba(20, 14, 7, 0.68);
+}
+
+html[data-theme='fieldHQ'] .rope {
+  background:
+    repeating-linear-gradient(
+      112deg,
+      #2f3732 0 7px,
+      #4e5a52 7px 13px,
+      #8d7c58 13px 16px,
+      #39423c 16px 23px
+    );
+  box-shadow:
+    inset 0 2px 2px rgba(255, 245, 214, 0.24),
+    inset 0 -3px 4px rgba(0, 0, 0, 0.65),
+    0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+html[data-theme='fieldHQ'] .board-svg .rails {
+  filter: drop-shadow(0 2px 2px rgba(20, 15, 7, 0.6));
+}
+
+html[data-theme='fieldHQ'] .board-svg .roads {
+  filter: drop-shadow(0 1px 1px rgba(20, 15, 7, 0.42));
+}
+
+html[data-theme='fieldHQ'] .board-svg .roads line[stroke='#25340f'] {
+  stroke: var(--board-road-under);
+}
+
+html[data-theme='fieldHQ'] .board-svg .roads line[stroke='#9ec473'] {
+  stroke: var(--board-road);
+  stroke-width: 1.9;
+}
+
+html[data-theme='fieldHQ'] .board-svg .rails path[stroke='#22343f'] {
+  stroke: var(--board-rail-under);
+}
+
+html[data-theme='fieldHQ'] .board-svg .rails path[stroke='#7d9fb5'] {
+  stroke: var(--board-rail-band);
+  stroke-width: 7;
+}
+
+html[data-theme='fieldHQ'] .board-svg .rails path[stroke='#f1faff'] {
+  stroke: var(--board-rail-dash);
+  stroke-width: 1.8;
+}
+
+html[data-theme='fieldHQ'] .board-svg .slots rect[fill='url(#slot-fill)'],
+html[data-theme='fieldHQ'] .board-svg .center-grid rect[fill='url(#slot-fill)'] {
+  fill: var(--board-slot-bg);
+}
+
+html[data-theme='fieldHQ'] .board-svg .slots rect[stroke='#20323e'],
+html[data-theme='fieldHQ'] .board-svg .center-grid rect[stroke='#20323e'] {
+  stroke: var(--board-slot-outer);
+}
+
+html[data-theme='fieldHQ'] .board-svg .slots rect[stroke='#93b5cc'],
+html[data-theme='fieldHQ'] .board-svg .center-grid rect[stroke='#93b5cc'] {
+  stroke: var(--board-slot-inner);
+}
+
+html[data-theme='fieldHQ'] .board-svg .hqs circle[fill='url(#ring-fill)'] {
+  fill: rgba(42, 32, 20, 0.52);
+}
+
+html[data-theme='fieldHQ'] .board-svg .hqs circle[stroke='#2c3d15'] {
+  stroke: var(--board-hq-outer);
+}
+
+html[data-theme='fieldHQ'] .board-svg .hqs circle[stroke='#a9c96d'] {
+  stroke: var(--board-hq-inner);
+}
+
+html[data-theme='fieldHQ'] .board-svg .camps circle[fill='url(#ring-fill)'] {
+  fill: rgba(48, 35, 21, 0.46);
+}
+
+html[data-theme='fieldHQ'] .board-svg .camps circle[stroke='#3d2812'] {
+  stroke: var(--board-camp-outer);
+}
+
+html[data-theme='fieldHQ'] .board-svg .camps circle[stroke='#e19f60'] {
+  stroke: var(--board-camp-inner);
+}
+
+html[data-theme='fieldHQ'] .board-emblem {
+  display: none;
+}
+
+html[data-theme='fieldHQ'] .board-vignette {
+  background: radial-gradient(ellipse at 50% 48%, rgba(35, 23, 10, 0.2), transparent 68%);
+}
+
+html[data-theme='fieldHQ'] .decor-classic {
+  display: none;
+}
+
+html[data-theme='fieldHQ'] .decor-field {
+  display: block;
+}
+
+/* 铝板棋子 */
+html[data-theme='fieldHQ'] .piece {
+  border-radius: 3px;
+  border-width: 1.5px;
+}
+
+html[data-theme='fieldHQ'] .piece::before {
+  left: 1px;
+  right: 1px;
+  top: 1px;
+  height: 44%;
+  border-radius: 2px 2px 6px 6px;
+  background:
+    repeating-linear-gradient(102deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0));
+}
+
+html[data-theme='fieldHQ'] .piece::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  z-index: 1;
+  border-radius: 2px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 1.5px 1.5px, rgba(255, 255, 255, 0.88) 0 1px, rgba(0, 0, 0, 0.42) 1.1px 1.9px, transparent 2px),
+    radial-gradient(circle at calc(100% - 1.5px) 1.5px, rgba(255, 255, 255, 0.88) 0 1px, rgba(0, 0, 0, 0.42) 1.1px 1.9px, transparent 2px),
+    radial-gradient(circle at 1.5px calc(100% - 1.5px), rgba(255, 255, 255, 0.88) 0 1px, rgba(0, 0, 0, 0.42) 1.1px 1.9px, transparent 2px),
+    radial-gradient(circle at calc(100% - 1.5px) calc(100% - 1.5px), rgba(255, 255, 255, 0.88) 0 1px, rgba(0, 0, 0, 0.42) 1.1px 1.9px, transparent 2px);
+}
+
+html[data-theme='fieldHQ'] .piece-gloss {
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.3),
+    inset 0 -3px 4px rgba(0, 0, 0, 0.34);
+}
+
+html[data-theme='fieldHQ'] .piece.face-down {
+  filter: saturate(0.86) brightness(0.78);
+}
+
+html[data-theme='fieldHQ'] .piece-back {
+  color: #d8dfd4;
+  text-shadow: 0 0 6px rgba(255, 233, 180, 0.28);
+}
+
+html[data-theme='fieldHQ'] .piece-back::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 2px;
+  pointer-events: none;
+  opacity: 0.62;
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-0 .piece-back::before {
+  background: repeating-linear-gradient(135deg, rgba(222, 239, 190, 0.42) 0 2px, transparent 2px 6px);
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-1 .piece-back::before {
+  background: repeating-linear-gradient(0deg, rgba(180, 218, 244, 0.42) 0 2px, transparent 2px 6px);
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-2 .piece-back::before {
+  background:
+    repeating-linear-gradient(45deg, rgba(248, 204, 156, 0.34) 0 2px, transparent 2px 6px),
+    repeating-linear-gradient(-45deg, rgba(248, 204, 156, 0.26) 0 2px, transparent 2px 6px);
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-3 .piece-back::before {
+  background: radial-gradient(circle, rgba(224, 193, 245, 0.46) 0 1.6px, transparent 1.9px);
+  background-size: 6px 6px;
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-0 .piece-back-emblem {
+  color: #d7e8b1;
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-1 .piece-back-emblem {
+  color: #b9d7ee;
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-2 .piece-back-emblem {
+  color: #f0c293;
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-3 .piece-back-emblem {
+  color: #dfc1f4;
+}
+
+html[data-theme='fieldHQ'] .piece-back::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 17px;
+  height: 17px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-0 .piece-back::after {
+  border: 1.6px solid currentColor;
+  border-radius: 50%;
+  color: #d7e8b1;
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-1 .piece-back::after {
+  border: 1.6px solid #b9d7ee;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-2 .piece-back::after {
+  border: 1.6px solid #f0c293;
+  border-radius: 2px;
+}
+
+html[data-theme='fieldHQ'] .piece.face-down.owner-3 .piece-back::after {
+  border: 1.6px solid #dfc1f4;
+  border-radius: 50%;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  border-radius: 0;
+}
+
+html[data-theme='fieldHQ'] .piece-moved-mark {
+  background: #2a2d25;
+  border-color: #f0c66c;
+  box-shadow: 0 0 5px rgba(240, 180, 70, 0.7);
+}
+
+html[data-theme='fieldHQ'] .piece-moved-mark::after {
+  background: #ffd36e;
+}
+
+html[data-theme='fieldHQ'] .move-marker.empty {
+  border-color: #ffe8b2;
+  background: radial-gradient(circle, #fff8dd 0%, #e6ae57 44%, rgba(177, 116, 36, 0.18) 72%);
+  box-shadow:
+    0 0 0 3px rgba(224, 172, 80, 0.2),
+    0 0 12px rgba(232, 177, 90, 0.9);
+}
+
+html[data-theme='fieldHQ'] .fx-capture .fx-core {
+  background: linear-gradient(90deg, transparent, #e8f5ff, #ffb35e, transparent);
+}
+
+html[data-theme='fieldHQ'] .fx-flag .fx-core {
+  border-color: #ffd36f;
+  box-shadow: 0 0 18px #ffad3f;
+}
+
+html[data-theme='fieldHQ'] .fx-boom .fx-core {
+  background: radial-gradient(circle, #fff8e3 0%, #ffd15a 30%, #ff6f24 58%, rgba(95, 26, 0, 0) 72%);
+}
+
+html[data-theme='fieldHQ'] .fx-particles i {
+  background: #ffcf78;
+  box-shadow: 0 0 6px rgba(255, 154, 58, 0.9);
+}
+
+/* 军用无线电面板 */
+html[data-theme='fieldHQ'] .topbar {
+  border-color: #7c8779;
+  background: var(--topbar-bg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 220, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.5),
+    0 4px 14px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme='fieldHQ'] .game-title {
+  color: #f7e5b0;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+}
+
+html[data-theme='fieldHQ'] .game-subtitle {
+  color: #c2c7ae;
+}
+
+html[data-theme='fieldHQ'] .mode-chip {
+  border-color: rgba(214, 178, 102, 0.55);
+  background: linear-gradient(180deg, rgba(72, 82, 74, 0.95), rgba(36, 44, 39, 0.95));
+  color: #f2dc9d;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+html[data-theme='fieldHQ'] .mode-chip.subtle {
+  color: #d2d5c1;
+}
+
+html[data-theme='fieldHQ'] .top-btn {
+  border-color: #7f8a7c;
+  background: linear-gradient(180deg, #59665d 0%, #36413a 58%, #252d28 100%);
+  color: #f0e7cc;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 2px 5px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='fieldHQ'] .top-btn:hover {
+  border-color: #d9ad57;
+  color: #fff1c7;
+}
+
+html[data-theme='fieldHQ'] .player-card {
+  border-color: rgba(147, 160, 142, 0.68);
+  background: var(--player-card-bg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.13),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.48),
+    inset 0 14px 30px rgba(0, 0, 0, 0.34),
+    0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='fieldHQ'] .player-card.relation-self {
+  border-color: rgba(224, 184, 102, 0.86);
+}
+
+html[data-theme='fieldHQ'] .player-card.relation-ally {
+  border-color: rgba(151, 190, 134, 0.78);
+}
+
+html[data-theme='fieldHQ'] .player-card.relation-enemy {
+  border-color: rgba(155, 149, 134, 0.6);
+}
+
+html[data-theme='fieldHQ'] .player-card.active,
+html[data-theme='fieldHQ'] .player-card.setup-active {
+  border-color: #e8b95c;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.16),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(232, 185, 92, 0.45),
+    0 0 18px rgba(226, 166, 72, 0.32),
+    0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='fieldHQ'] .card-footer {
+  border-top-color: rgba(178, 178, 150, 0.24);
+}
+
+html[data-theme='fieldHQ'] .acting-ribbon {
+  border-color: rgba(226, 182, 96, 0.7);
+  background: linear-gradient(180deg, #8c6526, #5c3e15);
+  color: #ffe9b8;
+}
+
+html[data-theme='fieldHQ'] .view-corner {
+  border-color: rgba(232, 198, 128, 0.65);
+  background: rgba(24, 30, 26, 0.82);
+  color: #f5e3b6;
+}
+
+html[data-theme='fieldHQ'] .view-switch {
+  border-color: #817966;
+  background: linear-gradient(180deg, #5a6358, #343c35);
+  color: #efe6ca;
+}
+
+html[data-theme='fieldHQ'] .stats-panel,
+html[data-theme='fieldHQ'] .step-panel {
+  border-color: #7c8779;
+  background:
+    radial-gradient(circle at 7px 7px, #d2b16b 0 1.4px, transparent 1.9px),
+    radial-gradient(circle at calc(100% - 7px) 7px, #d2b16b 0 1.4px, transparent 1.9px),
+    var(--stats-panel-bg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.12),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35),
+    0 5px 16px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='fieldHQ'] .step-panel {
+  background:
+    radial-gradient(circle at 7px 7px, #d2b16b 0 1.4px, transparent 1.9px),
+    radial-gradient(circle at calc(100% - 7px) 7px, #d2b16b 0 1.4px, transparent 1.9px),
+    var(--step-panel-bg);
+}
+
+html[data-theme='fieldHQ'] .panel-strip,
+html[data-theme='fieldHQ'] .log-head {
+  color: #f0dfb2;
+  border-bottom-color: rgba(194, 180, 140, 0.28);
+}
+
+html[data-theme='fieldHQ'] .log-head::after {
+  color: #c6aa6d;
+}
+
+html[data-theme='fieldHQ'] .info-fields {
+  color: #d9d8c3;
+}
+
+html[data-theme='fieldHQ'] .info-fields b {
+  color: #fff0c4;
+}
+
+html[data-theme='fieldHQ'] .step-label {
+  color: #f3e2b5;
+}
+
+html[data-theme='fieldHQ'] .step-count {
+  color: #c9c2a6;
+}
+
+html[data-theme='fieldHQ'] .quick-chat-panel,
+html[data-theme='fieldHQ'] .comment-box {
+  border-color: #7c8779;
+  background: linear-gradient(160deg, #3f4b44 0%, #232b27 74%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.1),
+    0 6px 18px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='fieldHQ'] .quick-chat-toggle {
+  border-color: #8a927f;
+  background: linear-gradient(180deg, #59665d, #333d36);
+  color: #f2e7c8;
+}
+
+html[data-theme='fieldHQ'] .quick-chat-head {
+  border-bottom-color: rgba(194, 180, 140, 0.24);
+  color: #f0dfb2;
+}
+
+html[data-theme='fieldHQ'] .btn-orange,
+html[data-theme='fieldHQ'] .btn-green,
+html[data-theme='fieldHQ'] .btn-gold {
+  border-color: #c69a52;
+  background: linear-gradient(180deg, #8a6528 0%, #5b3e16 62%, #3d2a0f 100%);
+  color: #ffedc2;
+}
+
+html[data-theme='fieldHQ'] .btn-orange {
+  border-color: #c97943;
+  background: linear-gradient(180deg, #995325 0%, #6b3618 62%, #49240f 100%);
+  color: #ffe6cf;
+}
+
+html[data-theme='fieldHQ'] .btn-green {
+  border-color: #8b9e77;
+  background: linear-gradient(180deg, #5c6d50 0%, #3f4d38 62%, #2b3527 100%);
+  color: #edf0dc;
+}
+
+html[data-theme='fieldHQ'] .btn-ghost {
+  border-color: #7f8878;
+  background: rgba(25, 32, 28, 0.65);
+  color: #dfdcc8;
+}
+
+html[data-theme='fieldHQ'] .btn {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.14),
+    0 2px 6px rgba(0, 0, 0, 0.42);
+}
+
+html[data-theme='fieldHQ'] .score-banner,
+html[data-theme='fieldHQ'] .setup-bar {
+  border-color: #7c8779;
+  background: linear-gradient(160deg, rgba(66, 78, 69, 0.96), rgba(33, 41, 36, 0.97));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.12),
+    0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme='fieldHQ'] .toast {
+  border-color: #c5a46a;
+  background: linear-gradient(180deg, rgba(58, 68, 60, 0.96), rgba(26, 32, 28, 0.96));
+  color: #f6e9c5;
+}
+
+html[data-theme='fieldHQ'] .modal {
+  border-color: #a68a55;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 235, 180, 0.12),
+    inset 0 0 40px rgba(0, 0, 0, 0.42),
+    0 24px 70px rgba(0, 0, 0, 0.74);
+}
+
+html[data-theme='fieldHQ'] .modal-head {
+  border-bottom-color: rgba(190, 176, 134, 0.3);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), transparent);
+}
+
+html[data-theme='fieldHQ'] .modal-head h2 {
+  color: #f7e7b8;
+}
+
+html[data-theme='fieldHQ'] .modal-head p {
+  color: #c6c7ae;
+}
+
+html[data-theme='fieldHQ'] .modal-close {
+  border-color: rgba(190, 175, 130, 0.45);
+  background: rgba(26, 33, 28, 0.65);
+  color: #efe3bd;
+}
+
+html[data-theme='fieldHQ'] .settings-tabs {
+  border-bottom-color: rgba(190, 176, 134, 0.3);
+  background: rgba(12, 16, 13, 0.42);
+}
+
+html[data-theme='fieldHQ'] .settings-tab {
+  color: #b9bfa8;
+}
+
+html[data-theme='fieldHQ'] .settings-tab.active {
+  color: #ffe3a0;
+  border-bottom-color: #e0a63c;
+}
+
+html[data-theme='fieldHQ'] .settings-section h3,
+html[data-theme='fieldHQ'] .help-grid h3 {
+  color: #e5cd92;
+}
+
+html[data-theme='fieldHQ'] .option-card,
+html[data-theme='fieldHQ'] .theme-card,
+html[data-theme='fieldHQ'] .segmented,
+html[data-theme='fieldHQ'] .toggle {
+  border-color: rgba(160, 162, 130, 0.5);
+  background-color: rgba(20, 27, 23, 0.55);
+}
+
+html[data-theme='fieldHQ'] .option-card {
+  color: #d6d6c0;
+}
+
+html[data-theme='fieldHQ'] .option-card.active,
+html[data-theme='fieldHQ'] .theme-card.active {
+  border-color: #d8a94a;
+  background: linear-gradient(160deg, rgba(112, 102, 67, 0.58), rgba(48, 55, 44, 0.76));
+}
+
+html[data-theme='fieldHQ'] .segmented button {
+  color: #cfd0b9;
+}
+
+html[data-theme='fieldHQ'] .segmented button.active {
+  background: linear-gradient(180deg, #8d7135, #59431c);
+  color: #fff0c8;
+}
+
+html[data-theme='fieldHQ'] .toggle {
+  color: #d7d6bf;
+}
+
+html[data-theme='fieldHQ'] .toggle.on {
+  border-color: #d3a64a;
+  background: linear-gradient(180deg, rgba(118, 91, 36, 0.72), rgba(62, 48, 22, 0.72));
+}
+
+html[data-theme='fieldHQ'] .name-editor input,
+html[data-theme='fieldHQ'] .layout-toolbar input {
+  border-color: rgba(160, 162, 130, 0.55);
+  background: rgba(16, 22, 18, 0.65);
+  color: #f0e9d2;
+}
+
+html[data-theme='fieldHQ'] .battle-result-card {
+  background: linear-gradient(180deg, rgba(72, 82, 73, 0.97), rgba(28, 35, 31, 0.97));
+}
+
+html[data-theme='fieldHQ'] .handoff {
+  background: rgba(22, 27, 23, 0.88);
+}
+
+html[data-theme='fieldHQ'] .handoff-panel {
+  border-color: #9b8658;
+  background: linear-gradient(160deg, #3d4841, #202722 72%);
+}
+
+html[data-theme='fieldHQ'] .acting-arrow {
+  filter: drop-shadow(0 0 6px rgba(232, 180, 80, 0.65));
+}
+
+html[data-theme='fieldHQ'] .acting-arrow path {
+  fill: #f0ba58;
+}
+
+/* 移动端与低性能降级 */
+html[data-theme='fieldHQ'] .scene.mobile .board-decor .decor-detail {
+  display: none;
+}
+
+html[data-theme='fieldHQ'] .scene.mobile .scene::before {
+  opacity: 0.24;
+}
+
+html[data-low-performance='true'] .board-decor .decor-detail,
+html[data-low-performance='true'] .board-decor .decor-contours {
+  display: none;
+}
+
+html[data-low-performance='true'] .board-vignette {
+  filter: none;
+}

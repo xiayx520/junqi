@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pieceSkin: 'theme',
   materialTexture: true,
   avatarAnimate: true,
+  showMovedMarker: false,
   uiScale: 1,
   pieceFontSize: 'medium',
   highContrast: false,
@@ -141,6 +142,7 @@ export const normalizeSettings = (raw: unknown): Settings => {
     pieceSkin: oneOf('pieceSkin', ['theme', 'classic'] as const, DEFAULT_SETTINGS.pieceSkin),
     materialTexture: bool('materialTexture', DEFAULT_SETTINGS.materialTexture),
     avatarAnimate: bool('avatarAnimate', DEFAULT_SETTINGS.avatarAnimate),
+    showMovedMarker: bool('showMovedMarker', DEFAULT_SETTINGS.showMovedMarker),
     uiScale,
     pieceFontSize: oneOf<PieceFontSize>(
       'pieceFontSize',

@@ -28,6 +28,7 @@ const VISUAL_RESET_PATCH = {
   pieceSkin: 'theme' as PieceSkinId,
   materialTexture: true,
   avatarAnimate: true,
+  showMovedMarker: false,
   uiScale: 1,
   pieceFontSize: 'medium' as PieceFontSize,
   highContrast: false,
@@ -84,7 +85,7 @@ export function VisualSettings() {
           })}
         </div>
         <p className="import-note">
-          主题切换即时生效，不会重开或中断当前对局；后续主题会继续加入这里。
+          两套主题切换均即时生效，不会重开或中断当前对局；所选主题会随设置保存，刷新后保留。
         </p>
       </section>
 
@@ -115,9 +116,17 @@ export function VisualSettings() {
             <span className="knob" />
             材质纹理
           </button>
+          <button
+            type="button"
+            className={`toggle ${settings.showMovedMarker ? 'on' : ''}`}
+            onClick={() => setSettings({ showMovedMarker: !settings.showMovedMarker })}
+          >
+            <span className="knob" />
+            已机动标记
+          </button>
         </div>
         <p className="import-note">
-          材质纹理与主题皮肤开关会立即保存；新主题的纹理细节将随主题皮肤在后续批次启用。
+          材质纹理控制纸纹 / 木纹 / 金属拉丝等质感层；已机动标记只在暗棋背面显示公开的走子记录小点，不暴露棋种。
         </p>
       </section>
 

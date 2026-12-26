@@ -57,7 +57,8 @@ test('视觉与体验设置即时生效、持久化且不改变棋盘几何', as
     'true',
   )
   await expect(page.locator('.theme-card[data-theme-id="classic"]')).toContainText('经典军旅')
-  await expect(page.locator('.theme-palette span')).toHaveCount(5)
+  await expect(page.locator('.theme-card[data-theme-id="fieldHQ"]')).toContainText('野战指挥所')
+  await expect(page.locator('.theme-palette span')).toHaveCount(10)
 
   const html = page.locator('html')
   await expect(html).toHaveAttribute('data-theme', 'classic')
@@ -65,7 +66,7 @@ test('视觉与体验设置即时生效、持久化且不改变棋盘几何', as
   await expect(html).toHaveAttribute('data-material-texture', 'true')
   await expect(html).toHaveAttribute('data-high-contrast', 'false')
 
-  await page.getByRole('button', { name: '材质纹理' }).click()
+  await page.getByRole('button', { name: '材质纹理', exact: true }).click()
   await expect(html).toHaveAttribute('data-material-texture', 'false')
 
   await page.getByRole('button', { name: '高对比度' }).click()
@@ -190,6 +191,7 @@ test('恢复默认视觉设置只重置视觉字段并保留对局设置', async
     pieceSkin: 'theme',
     materialTexture: true,
     avatarAnimate: true,
+    showMovedMarker: false,
     uiScale: 1,
     pieceFontSize: 'medium',
     highContrast: false,
@@ -262,13 +264,13 @@ test('切换主题不会中断正在进行的对局', async ({ page }) => {
   await expect(page.locator('.piece.selected')).toHaveCount(1)
 
   await openVisualSettings(page)
-  await page.locator('.theme-card[data-theme-id="classic"]').click()
+  await page.locator('.theme-card[data-theme-id="fieldHQ"]').click()
   await page.getByRole('button', { name: '关闭' }).click()
 
   await expect(page.locator('.mode-chip', { hasText: '本地四人' })).toBeVisible()
   await expect(page.locator('.move-marker').first()).toBeVisible()
   await expect(page.locator('.piece.selected')).toHaveCount(1)
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'classic')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'fieldHQ')
 })
 
 test.describe('移动端视觉设置页', () => {

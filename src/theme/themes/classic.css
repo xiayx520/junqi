@@ -44,6 +44,18 @@ html[data-theme='classic'] {
   --piece-radius: 4px;
   --piece-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -3px 5px rgba(0, 0, 0, 0.32),
     0 3px 5px rgba(0, 0, 0, 0.45);
+  --piece-glyph-rank: #ffd45e;
+  --piece-glyph-command: #ffe6a1;
+  --piece-glyph-engineer: #d7ecf5;
+  --piece-glyph-bomb: #ffbfa4;
+  --piece-glyph-mine: #ffe07d;
+  --piece-glyph-flag: #ffdc7d;
+  --piece-command-edge: #ffe09a;
+  --piece-bomb-edge: #ff9b70;
+
+  --board-ornament: #d8ca8c;
+  --board-decor-ink: #d8ca8c;
+  --board-stamp: #d8ca8c;
 
   --marker-empty: #ffd866;
   --marker-capture: #ff5c45;
@@ -70,4 +82,37 @@ html[data-theme='classic'] {
   --step-panel-bg: linear-gradient(160deg, rgba(89, 105, 48, 0.94), rgba(43, 55, 25, 0.97));
   --modal-bg: radial-gradient(ellipse at 50% 0%, rgba(116, 134, 68, 0.5), transparent 55%),
     linear-gradient(160deg, #4f612c 0%, #2b3818 62%, #202b11 100%);
+}
+
+/* 经典军旅材质整理：仅做轻量纸纹、木纹与搪瓷高光，不改默认构图与配色 */
+html[data-theme='classic'][data-material-texture='true'] .scene::before {
+  opacity: 0.55;
+}
+
+html[data-theme='classic'][data-material-texture='true'] .board-svg .rails {
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.55))
+    drop-shadow(0 0 1px rgba(255, 248, 214, 0.18));
+}
+
+html[data-theme='classic'][data-material-texture='true'] .scene {
+  border-color: #2a1d0e;
+}
+
+html[data-theme='classic'][data-material-texture='true'] .board-svg .slots rect {
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.06));
+}
+
+html[data-theme='classic'][data-material-texture='true'] .piece.face-up::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 3px;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 28% 16%, rgba(255, 255, 255, 0.34), transparent 58%);
+  opacity: 0.55;
+}
+
+html[data-theme='classic'] .piece-moved-mark {
+  box-shadow: 0 0 5px rgba(255, 208, 110, 0.7);
 }

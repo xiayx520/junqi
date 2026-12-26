@@ -1,5 +1,6 @@
 @import './theme/tokens.css';
 @import './theme/themes/classic.css';
+@import './theme/themes/fieldHQ.css';
 
 :root {
   --gold: #e3bd6a;
@@ -1076,6 +1077,73 @@
   pointer-events: none;
 }
 
+.board-decor {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  color: var(--board-ornament);
+  pointer-events: none;
+}
+
+.decor-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.decor-classic {
+  opacity: 0.42;
+}
+
+.decor-field {
+  display: none;
+  color: var(--board-decor-ink);
+  font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.decor-contours {
+  opacity: 0.4;
+}
+
+.decor-ticks {
+  opacity: 0.7;
+}
+
+.decor-compass {
+  opacity: 0.74;
+  font-size: 18px;
+}
+
+.decor-stamp {
+  color: var(--board-stamp);
+  opacity: 0.5;
+  font-family: 'STKaiti', 'KaiTi', serif;
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.decor-stamp-sub {
+  font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  font-size: 10px;
+  letter-spacing: 2px;
+}
+
+html[data-material-texture='false'] .scene::before,
+html[data-material-texture='false'] .decor-contours {
+  display: none;
+}
+
+.scene.mobile .board-decor .decor-detail,
+html[data-low-performance='true'] .board-decor .decor-detail {
+  display: none;
+}
+
 .board-svg {
   position: absolute;
   inset: 0;
@@ -1149,11 +1217,136 @@
 .piece-gloss {
   position: absolute;
   inset: 0;
+  z-index: 3;
   border-radius: 3px;
   box-shadow:
     inset 0 0 0 1px rgba(0, 0, 0, 0.18),
     inset 0 -3px 4px rgba(0, 0, 0, 0.28);
   pointer-events: none;
+}
+
+.piece-glyph {
+  --glyph-outset: 4px;
+  position: absolute;
+  top: calc(var(--glyph-outset) * -1);
+  right: calc(var(--glyph-outset) * -1);
+  z-index: 4;
+  width: 14px;
+  height: 14px;
+  color: var(--piece-glyph-rank, #ffd45e);
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.65));
+  pointer-events: none;
+}
+
+/* 随文字视角定位到对应物理角落，图标本身同步旋转，避免左右家标记悬浮到棋子外侧 */
+.piece-glyph.rot-90 {
+  top: auto;
+  bottom: calc(var(--glyph-outset) * -1);
+}
+
+.piece-glyph.rot-neg90 {
+  right: auto;
+  left: calc(var(--glyph-outset) * -1);
+}
+
+.piece-glyph.rot-180 {
+  top: auto;
+  right: auto;
+  bottom: calc(var(--glyph-outset) * -1);
+  left: calc(var(--glyph-outset) * -1);
+}
+
+.piece-glyph svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: currentColor;
+}
+
+/* 大子与功能子使用高对比圆章，普通军衔只保留小星 / 横杠，避免满盘角标干扰文字 */
+.piece-glyph.glyph-commander,
+.piece-glyph.glyph-armyCommander,
+.piece-glyph.glyph-engineer,
+.piece-glyph.glyph-bomb,
+.piece-glyph.glyph-mine,
+.piece-glyph.glyph-flag {
+  --glyph-outset: 5px;
+  box-sizing: border-box;
+  padding: 2px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 34% 28%,
+    var(--glyph-bg-light, #45443c),
+    var(--glyph-bg-dark, #171815) 74%
+  );
+  box-shadow:
+    0 0 0 1.5px var(--glyph-ring, #d8b46a),
+    0 1px 3px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  filter: none;
+}
+
+.piece-glyph.glyph-commander svg,
+.piece-glyph.glyph-armyCommander svg,
+.piece-glyph.glyph-engineer svg,
+.piece-glyph.glyph-bomb svg,
+.piece-glyph.glyph-mine svg,
+.piece-glyph.glyph-flag svg {
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.75));
+}
+
+.piece-glyph.glyph-commander,
+.piece-glyph.glyph-armyCommander {
+  --glyph-bg-light: #625022;
+  --glyph-bg-dark: #1b160b;
+  --glyph-ring: #e8bd63;
+  color: var(--piece-glyph-command, #ffe6a1);
+}
+
+.piece-glyph.glyph-engineer {
+  --glyph-bg-light: #344952;
+  --glyph-bg-dark: #10191e;
+  --glyph-ring: #8fbfd4;
+  color: var(--piece-glyph-engineer, #d7ecf5);
+}
+
+.piece-glyph.glyph-bomb {
+  --glyph-bg-light: #642e1b;
+  --glyph-bg-dark: #1c0d08;
+  --glyph-ring: #ea8558;
+  color: var(--piece-glyph-bomb, #ffbfa4);
+}
+
+.piece-glyph.glyph-mine {
+  --glyph-bg-light: #564419;
+  --glyph-bg-dark: #191409;
+  --glyph-ring: #d8ae4a;
+  color: var(--piece-glyph-mine, #ffe07d);
+}
+
+.piece-glyph.glyph-flag {
+  --glyph-bg-light: #5a2c1c;
+  --glyph-bg-dark: #1a0d09;
+  --glyph-ring: #dc9d55;
+  color: var(--piece-glyph-flag, #ffdc7d);
+}
+
+.piece.face-up.type-commander,
+.piece.face-up.type-armyCommander {
+  box-shadow:
+    inset 0 0 0 1.5px var(--piece-command-edge, #ffe09a),
+    var(--piece-shadow);
+}
+
+.piece.face-up.type-bomb {
+  box-shadow:
+    inset 0 0 0 1.5px var(--piece-bomb-edge, #ff9b70),
+    var(--piece-shadow);
+}
+
+html[data-piece-skin='classic'] .piece-glyph {
+  display: none;
 }
 
 .piece.owner-0 {
@@ -1182,7 +1375,7 @@
 
 .piece-label {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   color: #fffdf4;
   font-family: 'STKaiti', 'KaiTi', 'Kaiti SC', 'FangSong', serif;
   font-size: var(--piece-font-size);
@@ -1205,12 +1398,44 @@
 }
 
 .piece-back {
-  position: relative;
+  position: absolute;
+  inset: 0;
   z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   color: #c9a44e;
   font-size: 14px;
   text-shadow: 0 0 6px rgba(255, 210, 110, 0.35);
   opacity: 0.9;
+}
+
+.piece-back-emblem {
+  display: block;
+  line-height: 1;
+}
+
+.piece-moved-mark {
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  z-index: 4;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid #ffe2a0;
+  background: #3a2a0d;
+  box-shadow: 0 0 5px rgba(255, 208, 110, 0.7);
+  pointer-events: none;
+}
+
+.piece-moved-mark::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: #ffd56e;
 }
 
 .seat-shape-icon {
@@ -1224,7 +1449,7 @@
   position: absolute;
   right: -3px;
   bottom: -3px;
-  z-index: 3;
+  z-index: 4;
   box-sizing: border-box;
   width: 13px;
   height: 13px;
@@ -1242,7 +1467,7 @@
 
 .piece-mark {
   position: relative;
-  z-index: 1;
+  z-index: 5;
   display: flex;
   align-items: center;
   justify-content: center;

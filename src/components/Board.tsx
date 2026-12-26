@@ -32,6 +32,7 @@ import {
 } from '../ui/constants'
 import { useIsMobile } from '../ui/responsive.ts'
 import { MarkPicker } from './PieceMark'
+import { BoardDecor } from './BoardDecor'
 import { PieceView } from './PieceView'
 
 const RAIL_UNDER = '#22343f'
@@ -514,6 +515,19 @@ export const Board = memo(function Board() {
     () => (stage === 'setup' ? boardFromLayouts(layouts) : (displayGame?.board ?? EMPTY_BOARD)),
     [stage, layouts, displayGame],
   )
+  // “已机动”只依据公开走子记录里的 pieceId，按当前显示步数截断，不区分棋种
+  const displayRecord = displayGame?.record ?? null
+  const movedPieceIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (stage === 'setup') return ids
+    const endIndex = replayIndex !== null ? replayIndex : timeline.length - 1
+    for (let index = 1; index <= endIndex; index += 1) {
+      const record = timeline[index]?.record
+      if (record) ids.add(record.pieceId)
+    }
+    if (replayIndex === null && displayRecord) ids.add(displayRecord.pieceId)
+    return ids
+  }, [stage, replayIndex, timeline, displayRecord])
   const revealedFlags = displayGame?.revealedFlags ?? { 0: false, 1: false, 2: false, 3: false }
   const aiMode = settings.mode === 'ai'
   const onlineMode = settings.mode === 'online'
@@ -892,6 +906,7 @@ export const Board = memo(function Board() {
         </svg>
       </div>
       <div className="board-vignette" />
+      <BoardDecor />
       <BoardLines
         perspective={perspective}
         board={displayBoard}
@@ -1009,6 +1024,8 @@ export const Board = memo(function Board() {
             vertical={vertical}
             textRotation={textRotation}
             mark={marks[piece.id] ?? null}
+            moved={movedPieceIds.has(piece.id)}
+            showMovedMarker={settings.showMovedMarker}
             travel={travel}
           />
         )
