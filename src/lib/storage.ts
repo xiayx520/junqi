@@ -3,13 +3,14 @@ import type {
   BattleFxLevel,
   PieceFontSize,
   PlayerProfile,
-  Seat,
   Settings,
   VolumeSettings,
 } from '../game/types'
-import type { RelativeLayout } from '../game/setup'
 import { normalizeThemeId } from '../theme/themes'
 import { emptyProgress, normalizeProgress, type PlayerProgress } from './progress'
+import { normalizeSavedLayouts, type SavedLayout } from './layoutLibrary'
+
+export type { SavedLayout } from './layoutLibrary'
 
 const SETTINGS_KEY_V2 = 'junqi.settings.v2'
 const SETTINGS_KEY_V1 = 'junqi.settings.v1'
@@ -202,16 +203,8 @@ export const resetProgress = (): PlayerProgress => {
   return fresh
 }
 
-export interface SavedLayout {
-  id: string
-  name: string
-  seat: Seat
-  createdAt: number
-  cells: RelativeLayout
-}
-
 export const loadSavedLayouts = (): SavedLayout[] =>
-  readJson<SavedLayout[]>(LAYOUTS_KEY, [])
+  normalizeSavedLayouts(readJson<unknown>(LAYOUTS_KEY, []))
 
 export const saveSavedLayouts = (layouts: SavedLayout[]) => writeJson(LAYOUTS_KEY, layouts)
 

@@ -21,6 +21,8 @@ interface PieceViewProps {
   faceUp: boolean
   selected: boolean
   invalid: boolean
+  focused?: boolean
+  dragging?: boolean
   active: boolean
   hovered: boolean
   lastMoveState: 'flash' | 'settled' | null
@@ -47,6 +49,8 @@ function PieceViewBase({
   faceUp,
   selected,
   invalid,
+  focused = false,
+  dragging = false,
   active,
   hovered,
   lastMoveState,
@@ -137,6 +141,8 @@ function PieceViewBase({
     faceUp ? 'face-up' : 'face-down',
     selected ? 'selected' : '',
     invalid ? 'invalid' : '',
+    focused ? 'setup-focus' : '',
+    dragging ? 'drag-source' : '',
     active ? 'active-piece' : '',
     hovered ? 'hovered' : '',
     lastMoveState === 'flash' ? 'last-move-flash' : '',
@@ -213,6 +219,8 @@ const arePieceViewPropsEqual = (prev: PieceViewProps, next: PieceViewProps): boo
     prev.faceUp !== next.faceUp ||
     prev.selected !== next.selected ||
     prev.invalid !== next.invalid ||
+    prev.focused !== next.focused ||
+    prev.dragging !== next.dragging ||
     prev.active !== next.active ||
     prev.hovered !== next.hovered ||
     prev.lastMoveState !== next.lastMoveState ||

@@ -16,13 +16,23 @@ import { teamOf } from '../game/pieces'
 import {
   createRandomLayout,
   createRandomLayouts,
+  evaluateLayoutRisks,
   fromRelativeLayout,
   layoutErrorsForNodes,
   swapLayoutPieces,
   toRelativeLayout,
   validateLayout,
+  type LayoutRisk,
   type RelativeLayout,
 } from '../game/setup'
+import {
+  emptySetupHistory,
+  layoutsEqual,
+  pushSetupHistory,
+  redoSetupHistory,
+  undoSetupHistory,
+  type SetupHistory,
+} from '../game/setupEditing'
 import type {
   GameState,
   Layout,
@@ -43,6 +53,13 @@ import {
   type LocalAutosave,
   type LocalAutosaveDraft,
 } from '../lib/autosave'
+import {
+  createSavedLayoutEntry,
+  LAYOUT_LIBRARY_LIMIT,
+  overwriteSavedLayoutEntry,
+  renameSavedLayoutEntry,
+  touchSavedLayoutUsage,
+} from '../lib/layoutLibrary'
 import {
   downloadJson,
   loadProgress,
@@ -133,6 +150,11 @@ interface JunqiStore {
   setupSeat: Seat
   setupSelected: string | null
   setupErrors: SetupValidationError[]
+  // 当前布阵方的撤销 / 重做栈、进入布阵时的基线与校验 / 风险聚焦节点
+  setupHistory: SetupHistory
+  setupBaseline: Layout | null
+  setupFocusNode: string | null
+  setupRisks: LayoutRisk[]
   lastDispatchSeat: Seat | null
   game: GameState | null
   timeline: GameState[]
@@ -191,6 +213,11 @@ interface JunqiStore {
   randomizeSetup: () => void
   randomizeAllAndStart: () => void
   selectSetupNode: (nodeId: string) => void
+  swapSetupNodes: (from: string, to: string) => void
+  undoSetup: () => void
+  redoSetup: () => void
+  restoreSetupBaseline: () => void
+  focusNextSetupIssue: () => void
   completeSetup: () => void
   cancelDispatch: () => void
   selectBoardNode: (nodeId: string) => void
@@ -220,6 +247,8 @@ interface JunqiStore {
   saveLayoutToFile: (seat?: Seat) => void
   saveLayoutToLibrary: (name: string) => void
   applySavedLayout: (id: string) => void
+  renameSavedLayout: (id: string, name: string) => void
+  overwriteSavedLayout: (id: string) => void
   deleteSavedLayout: (id: string) => void
   importFile: (file: File, mode?: 'layout' | 'replay') => Promise<void>
   exportReplay: () => void
@@ -258,6 +287,86 @@ const setupConfirmedFor = (settings: Settings): Record<Seat, boolean> =>
   settings.mode === 'ai'
     ? { 0: false, 1: true, 2: true, 3: true }
     : emptyConfirmed()
+
+const setupSessionFor = (seat: Seat, layout: Layout | undefined) => ({
+  setupHistory: emptySetupHistory(),
+  setupBaseline: layout ? { ...layout } : null,
+  setupFocusNode: null as string | null,
+  setupRisks: layout ? evaluateLayoutRisks(seat, layout) : ([] as LayoutRisk[]),
+})
+
+const isSetupEditable = (
+  state: Pick<
+    JunqiStore,
+    'stage' | 'settings' | 'handoff' | 'roomStatus' | 'mySeat' | 'setupSeat' | 'confirmed'
+  >,
+): boolean => {
+  if (state.stage !== 'setup' || state.handoff) return false
+  if (state.settings.mode === 'ai') return state.setupSeat === HUMAN_SEAT
+  if (state.settings.mode === 'online') {
+    return (
+      state.roomStatus === 'setup' &&
+      state.mySeat !== null &&
+      state.mySeat === state.setupSeat &&
+      !state.confirmed[state.mySeat]
+    )
+  }
+  return true
+}
+
+export interface SetupIssue {
+  nodeId: string
+  message: string
+}
+
+// 校验错误与阵型风险共享同一套定位列表：有硬性错误时只定位错误，否则定位风险
+export const collectSetupIssues = (
+  errors: SetupValidationError[],
+  risks: LayoutRisk[],
+): SetupIssue[] => {
+  const source = errors.length > 0
+    ? errors.map((error) => ({ message: error.message, nodeIds: error.nodeIds }))
+    : risks.map((risk) => ({ message: risk.message, nodeIds: risk.nodeIds }))
+  const seen = new Set<string>()
+  const issues: SetupIssue[] = []
+  for (const item of source) {
+    for (const nodeId of item.nodeIds) {
+      if (seen.has(nodeId)) continue
+      seen.add(nodeId)
+      issues.push({ nodeId, message: item.message })
+    }
+  }
+  return issues
+}
+
+const firstErrorWithNodes = (errors: SetupValidationError[]) =>
+  errors.find((error) => error.nodeIds.length > 0) ?? null
+
+const setupLayoutUpdate = (
+  state: JunqiStore,
+  seat: Seat,
+  nextLayout: Layout,
+  history: SetupHistory,
+) => ({
+  layouts: { ...state.layouts, [seat]: nextLayout },
+  setupHistory: history,
+  setupErrors: validateLayout(seat, nextLayout),
+  setupRisks: evaluateLayoutRisks(seat, nextLayout),
+  setupSelected: null as string | null,
+  setupFocusNode: null as string | null,
+})
+
+const commitSetupLayout = (state: JunqiStore, nextLayout: Layout) => {
+  const seat = state.setupSeat
+  const history = pushSetupHistory(state.setupHistory, state.layouts[seat], nextLayout)
+  const patch = setupLayoutUpdate(state, seat, nextLayout, history)
+  // 修改后若产生硬性校验错误，立即把关注点落到第一处问题棋子
+  const first = firstErrorWithNodes(patch.setupErrors)
+  return {
+    ...patch,
+    setupFocusNode: first?.nodeIds[0] ?? null,
+  }
+}
 
 const seatName = (profiles: PlayerProfile[], seat: Seat) =>
   profiles.find((profile) => profile.seat === seat)?.name ?? `玩家${seat + 1}`
@@ -494,6 +603,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   setupSeat: 0,
   setupSelected: null,
   setupErrors: [],
+  ...setupSessionFor(0, initialLayouts[0]),
   lastDispatchSeat: null,
   game: null,
   timeline: [],
@@ -559,6 +669,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       setupSeat: HUMAN_SEAT,
       setupSelected: null,
       setupErrors: [],
+      ...setupSessionFor(HUMAN_SEAT, layouts[HUMAN_SEAT]),
       lastDispatchSeat: null,
       game: null,
       timeline: [],
@@ -677,17 +788,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   randomizeSetup: () => {
-    const { setupSeat, layouts, settings, mySeat, roomStatus, confirmed } = get()
-    if (settings.mode === 'online') {
-      if (roomStatus !== 'setup' || mySeat === null || mySeat !== setupSeat || confirmed[mySeat]) {
-        return
-      }
-    }
-    set({
-      layouts: { ...layouts, [setupSeat]: createRandomLayout(setupSeat) },
-      setupSelected: null,
-      setupErrors: [],
-    })
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const { setupSeat, settings } = state
+    const nextLayout = createRandomLayout(setupSeat)
+    set(commitSetupLayout(state, nextLayout))
     playSound('move', settings)
   },
 
@@ -703,24 +808,20 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   selectSetupNode: (nodeId) => {
-    const { setupSeat, layouts, setupSelected, settings } = get()
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const { setupSeat, layouts, setupSelected, settings } = state
     const node = nodesById[nodeId]
     if (!node || node.seat !== setupSeat) return
-    // 单机模式下只允许调整玩家自己的阵型
-    if (settings.mode === 'ai' && setupSeat !== HUMAN_SEAT) return
-    if (settings.mode === 'online') {
-      const online = get()
-      if (
-        online.roomStatus !== 'setup' ||
-        online.mySeat === null ||
-        online.mySeat !== setupSeat ||
-        online.confirmed[online.mySeat]
-      ) {
-        return
-      }
-    }
     const layout = layouts[setupSeat]
     if (!layout[nodeId]) return
+    const matchedError = state.setupErrors.find((error) => error.nodeIds.includes(nodeId))
+    if (matchedError) {
+      set({ setupFocusNode: nodeId })
+      get().showToast(matchedError.message)
+    } else if (state.setupFocusNode && state.setupFocusNode !== setupSelected) {
+      set({ setupFocusNode: null })
+    }
     if (!setupSelected) {
       set({ setupSelected: nodeId })
       playSound('select', settings)
@@ -730,15 +831,73 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       set({ setupSelected: null })
       return
     }
-    const nextLayout = swapLayoutPieces(layout, setupSelected, nodeId)
-    const errors = validateLayout(setupSeat, nextLayout)
-    set({
-      layouts: { ...layouts, [setupSeat]: nextLayout },
-      setupSelected: null,
-      setupErrors: errors,
-    })
+    get().swapSetupNodes(setupSelected, nodeId)
+  },
+
+  swapSetupNodes: (from, to) => {
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const { setupSeat, layouts, settings } = state
+    const fromNode = nodesById[from]
+    const toNode = nodesById[to]
+    if (!fromNode || !toNode || fromNode.seat !== setupSeat || toNode.seat !== setupSeat) return
+    const layout = layouts[setupSeat]
+    if (!layout[from] || !layout[to]) return
+    const nextLayout = swapLayoutPieces(layout, from, to)
+    if (layoutsEqual(layout, nextLayout)) {
+      set({ setupSelected: null })
+      return
+    }
+    set(commitSetupLayout(state, nextLayout))
     playSound('move', settings)
+    const errors = get().setupErrors
     if (errors.length) get().showToast(errors[0].message)
+  },
+
+  undoSetup: () => {
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const currentLayout = state.layouts[state.setupSeat]
+    const result = undoSetupHistory(state.setupHistory, currentLayout)
+    if (!result) return
+    set(setupLayoutUpdate(state, state.setupSeat, result.layout, result.history))
+    playSound('select', state.settings)
+    get().showToast('已撤销上一步布阵')
+  },
+
+  redoSetup: () => {
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const currentLayout = state.layouts[state.setupSeat]
+    const result = redoSetupHistory(state.setupHistory, currentLayout)
+    if (!result) return
+    set(setupLayoutUpdate(state, state.setupSeat, result.layout, result.history))
+    playSound('select', state.settings)
+    get().showToast('已重做布阵')
+  },
+
+  restoreSetupBaseline: () => {
+    const state = get()
+    if (!isSetupEditable(state) || !state.setupBaseline) return
+    const currentLayout = state.layouts[state.setupSeat]
+    if (layoutsEqual(currentLayout, state.setupBaseline)) return
+    set(commitSetupLayout(state, { ...state.setupBaseline }))
+    playSound('move', state.settings)
+    get().showToast('已恢复进入布阵时的阵型')
+  },
+
+  focusNextSetupIssue: () => {
+    const state = get()
+    if (state.stage !== 'setup' || state.handoff) return
+    const issues = collectSetupIssues(state.setupErrors, state.setupRisks)
+    if (issues.length === 0) {
+      if (state.setupErrors.length > 0) get().showToast(state.setupErrors[0].message)
+      return
+    }
+    const currentIndex = issues.findIndex((issue) => issue.nodeId === state.setupFocusNode)
+    const next = issues[(currentIndex + 1) % issues.length]
+    set({ setupFocusNode: next.nodeId })
+    get().showToast(next.message)
   },
 
   completeSetup: () => {
@@ -748,34 +907,48 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       if (roomStatus !== 'setup' || mySeat === null || confirmed[mySeat]) return
       const onlineErrors = validateLayout(mySeat, layouts[mySeat])
       if (onlineErrors.length) {
-        set({ setupErrors: onlineErrors })
-        get().showToast(onlineErrors[0].message)
+        const first = firstErrorWithNodes(onlineErrors)
+        set({ setupErrors: onlineErrors, setupFocusNode: first?.nodeIds[0] ?? null })
+        get().showToast(first?.message ?? onlineErrors[0].message)
         return
       }
+      const risks = evaluateLayoutRisks(mySeat, layouts[mySeat])
       sendNet({ type: 'layout', layout: layouts[mySeat] })
       set({
         confirmed: { ...confirmed, [mySeat]: true },
         setupSelected: null,
         setupErrors: [],
+        setupHistory: emptySetupHistory(),
+        setupBaseline: null,
+        setupFocusNode: null,
+        setupRisks: [],
       })
       playSound('dispatch', current.settings)
-      get().showToast('阵型已提交，等待其他玩家')
+      get().showToast(
+        risks.length > 0
+          ? `存在 ${risks.length} 项阵型风险，已提交阵型`
+          : '阵型已提交，等待其他玩家',
+      )
       return
     }
+    if (!isSetupEditable(current)) return
     const { setupSeat, layouts, confirmed, settings, profiles, systemLogs, perspective } = current
-    if (settings.mode === 'ai' && setupSeat !== HUMAN_SEAT) return
     const errors = validateLayout(setupSeat, layouts[setupSeat])
     if (errors.length) {
-      set({ setupErrors: errors })
-      get().showToast(errors[0].message)
+      const first = firstErrorWithNodes(errors)
+      set({ setupErrors: errors, setupFocusNode: first?.nodeIds[0] ?? null })
+      get().showToast(first?.message ?? errors[0].message)
       return
     }
+    const risks = evaluateLayoutRisks(setupSeat, layouts[setupSeat])
+    const riskToast = risks.length > 0 ? `存在 ${risks.length} 项阵型风险，已继续调度` : ''
     const nextConfirmed = { ...confirmed, [setupSeat]: true }
     const logLine = `${seatName(profiles, setupSeat)} 完成布阵`
     playSound('dispatch', settings)
 
     if (allConfirmed(nextConfirmed)) {
       set(startPartial(layouts, settings, profiles, [...systemLogs, logLine]))
+      if (riskToast) get().showToast(riskToast)
       window.setTimeout(() => playSound('begin', settings), 320)
       return
     }
@@ -784,6 +957,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({
       confirmed: nextConfirmed,
       setupSeat: nextSeat,
+      ...setupSessionFor(nextSeat, layouts[nextSeat]),
       lastDispatchSeat: setupSeat,
       setupSelected: null,
       setupErrors: [],
@@ -791,6 +965,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       perspective: settings.autoRotate ? nextSeat : perspective,
       systemLogs: [...systemLogs, logLine],
     })
+    if (riskToast) get().showToast(riskToast)
   },
 
   cancelDispatch: () => {
@@ -806,12 +981,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'cancel-layout' })
       return
     }
-    const { stage, lastDispatchSeat, confirmed, settings, perspective, profiles, systemLogs } = current
+    const { stage, lastDispatchSeat, confirmed, settings, perspective, profiles, systemLogs, layouts } = current
     if (stage !== 'setup' || lastDispatchSeat === null) return
     const seat = lastDispatchSeat
     set({
       confirmed: { ...confirmed, [seat]: false },
       setupSeat: seat,
+      ...setupSessionFor(seat, layouts[seat]),
       lastDispatchSeat: null,
       handoff: null,
       setupSelected: null,
@@ -1620,6 +1796,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         setupSeat: HUMAN_SEAT,
         setupSelected: null,
         setupErrors: [],
+        ...setupSessionFor(HUMAN_SEAT, layouts[HUMAN_SEAT]),
         lastDispatchSeat: null,
         game: null,
         timeline: [],
@@ -1688,6 +1865,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
 
     // 切换对战模式时重置布阵进度：单机模式由电脑接管其余三家
+    const nextSetupLayouts =
+      modeChanged && stage === 'setup' && next.mode === 'ai'
+        ? replaceAiSeats(current.layouts)
+        : current.layouts
     const setupPatch =
       modeChanged && stage === 'setup'
         ? {
@@ -1695,7 +1876,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             setupSeat: HUMAN_SEAT,
             setupSelected: null,
             setupErrors: [] as SetupValidationError[],
-            ...(next.mode === 'ai' ? { layouts: replaceAiSeats(current.layouts) } : {}),
+            ...setupSessionFor(HUMAN_SEAT, nextSetupLayouts[HUMAN_SEAT]),
+            ...(next.mode === 'ai' ? { layouts: nextSetupLayouts } : {}),
           }
         : {}
 
@@ -1775,14 +1957,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       seat,
       cells,
     })
-    const saved: SavedLayout = {
-      id: `${Date.now().toString(36)}-${seat}`,
-      name: `${name}的布阵`,
+    const saved = createSavedLayoutEntry(
+      state.savedLayouts,
       seat,
-      createdAt: Date.now(),
+      `${name}的布阵`,
       cells,
-    }
-    const nextSaved = [saved, ...state.savedLayouts].slice(0, 30)
+      Date.now(),
+    )
+    const nextSaved = [saved, ...state.savedLayouts].slice(0, LAYOUT_LIBRARY_LIMIT)
     saveSavedLayouts(nextSaved)
     set({ savedLayouts: nextSaved })
     get().showToast('布局已导出并存入布局库')
@@ -1792,14 +1974,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const state = get()
     const seat = state.stage === 'setup' ? state.setupSeat : (state.game?.turn ?? state.perspective)
     const cells = toRelativeLayout(seat, state.layouts[seat])
-    const saved: SavedLayout = {
-      id: `${Date.now().toString(36)}-${seat}`,
-      name: name.trim() || `${seatName(state.profiles, seat)}的布阵`,
+    const saved = createSavedLayoutEntry(
+      state.savedLayouts,
       seat,
-      createdAt: Date.now(),
+      name.trim() || `${seatName(state.profiles, seat)}的布阵`,
       cells,
-    }
-    const nextSaved = [saved, ...state.savedLayouts].slice(0, 30)
+      Date.now(),
+    )
+    const nextSaved = [saved, ...state.savedLayouts].slice(0, LAYOUT_LIBRARY_LIMIT)
     saveSavedLayouts(nextSaved)
     set({ savedLayouts: nextSaved })
     get().showToast('布阵已保存到布局库')
@@ -1811,15 +1993,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       get().showToast('请在布阵阶段应用布局')
       return
     }
-    if (state.settings.mode === 'online') {
-      if (
-        state.roomStatus !== 'setup' ||
-        state.mySeat === null ||
-        state.confirmed[state.mySeat]
-      ) {
-        get().showToast('阵型已提交，不能继续修改')
-        return
+    if (!isSetupEditable(state)) {
+      if (state.settings.mode === 'online') get().showToast('阵型已提交，不能继续修改')
+      else if (state.settings.mode !== 'ai' || state.setupSeat === HUMAN_SEAT) {
+        get().showToast('当前阵型不可修改')
       }
+      return
     }
     const saved = state.savedLayouts.find((item) => item.id === id)
     if (!saved) return
@@ -1829,13 +2008,57 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       get().showToast(errors[0].message)
       return
     }
+    const nextSaved = touchSavedLayoutUsage(state.savedLayouts, id, Date.now())
+    saveSavedLayouts(nextSaved)
     set({
-      layouts: { ...state.layouts, [state.setupSeat]: layout },
-      setupSelected: null,
-      setupErrors: [],
+      ...commitSetupLayout(state, layout),
       modal: 'none',
+      savedLayouts: nextSaved,
     })
     get().showToast(`已应用「${saved.name}」`)
+  },
+
+  renameSavedLayout: (id, name) => {
+    const state = get()
+    const trimmed = name.trim()
+    if (!trimmed) {
+      get().showToast('布局名称不能为空')
+      return
+    }
+    const nextSaved = renameSavedLayoutEntry(state.savedLayouts, id, trimmed)
+    if (nextSaved === state.savedLayouts) return
+    saveSavedLayouts(nextSaved)
+    set({ savedLayouts: nextSaved })
+    get().showToast('布局已重命名')
+  },
+
+  overwriteSavedLayout: (id) => {
+    const state = get()
+    if (state.stage !== 'setup' || !isSetupEditable(state)) {
+      get().showToast('请在可编辑的布阵阶段覆盖布局')
+      return
+    }
+    const saved = state.savedLayouts.find((item) => item.id === id)
+    if (!saved) return
+    const layout = state.layouts[state.setupSeat]
+    const errors = validateLayout(state.setupSeat, layout)
+    if (errors.length) {
+      get().showToast('当前阵型尚不合规，不能覆盖布局')
+      return
+    }
+    const cells = toRelativeLayout(state.setupSeat, layout)
+    const nextSaved = overwriteSavedLayoutEntry(
+      state.savedLayouts,
+      id,
+      state.setupSeat,
+      cells,
+      Date.now(),
+    )
+    if (nextSaved === state.savedLayouts) return
+    const bounded = nextSaved.slice(0, LAYOUT_LIBRARY_LIMIT)
+    saveSavedLayouts(bounded)
+    set({ savedLayouts: bounded })
+    get().showToast(`已用当前阵型覆盖「${saved.name}」`)
   },
 
   deleteSavedLayout: (id) => {
@@ -1860,6 +2083,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           get().showToast('请在布阵阶段调入布局')
           return
         }
+        if (!isSetupEditable(state)) {
+          get().showToast('当前阵型不可修改')
+          return
+        }
         const cells = data.cells as RelativeLayout | undefined
         if (!cells) {
           get().showToast('布局文件格式不正确')
@@ -1872,9 +2099,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           return
         }
         set({
-          layouts: { ...state.layouts, [state.setupSeat]: layout },
-          setupSelected: null,
-          setupErrors: [],
+          ...commitSetupLayout(state, layout),
           modal: 'none',
         })
         get().showToast('布局调入成功')
@@ -2107,6 +2332,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       setupSeat: 0,
       setupSelected: null,
       setupErrors: [],
+      ...setupSessionFor(0, layouts[0]),
       lastDispatchSeat: null,
       game: null,
       timeline: [],
@@ -2251,6 +2477,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           confirmed: snapshot.confirmed,
           setupSelected: null,
           setupErrors: [],
+          setupHistory: emptySetupHistory(),
+          setupBaseline: null,
+          setupFocusNode: null,
+          setupRisks: [],
           lastDispatchSeat: null,
           game: null,
           timeline: [],
@@ -2290,14 +2520,36 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         : state.modal === 'swap' || state.modal === 'result' || state.modal === 'draw'
           ? 'none'
           : state.modal
+      const sameEditingSession =
+        state.roomId === snapshot.roomId &&
+        state.mySeat === you &&
+        state.roomStatus === 'setup' &&
+        state.stage === 'setup' &&
+        state.settings.mode === 'online' &&
+        !state.confirmed[you]
+      const setupPatch = snapshot.confirmed[you]
+        ? {
+            setupHistory: emptySetupHistory(),
+            setupBaseline: null,
+            setupFocusNode: null,
+            setupRisks: [] as LayoutRisk[],
+            setupErrors: [] as SetupValidationError[],
+            setupSelected: null,
+          }
+        : sameEditingSession
+          ? { setupSelected: null }
+          : {
+              ...setupSessionFor(you, mine),
+              setupErrors: [] as SetupValidationError[],
+              setupSelected: null,
+            }
       set({
         ...base,
         stage: 'setup',
         layouts,
         confirmed: snapshot.confirmed,
         setupSeat: you,
-        setupSelected: null,
-        setupErrors: [],
+        ...setupPatch,
         lastDispatchSeat: null,
         game: null,
         timeline: [],

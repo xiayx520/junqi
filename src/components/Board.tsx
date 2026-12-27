@@ -395,11 +395,38 @@ const isPieceFaceUpInState = (state: StoreSnapshot, piece: Piece): boolean => {
   })
 }
 
+const canEditSetupInState = (state: StoreSnapshot): boolean => {
+  if (state.stage !== 'setup' || state.handoff) return false
+  const mode = state.settings.mode
+  if (mode === 'ai') return state.setupSeat === HUMAN_SEAT
+  if (mode === 'online') {
+    return (
+      state.roomStatus === 'setup' &&
+      state.mySeat !== null &&
+      state.mySeat === state.setupSeat &&
+      !state.confirmed[state.mySeat]
+    )
+  }
+  return true
+}
+
+const setupDragTargetAt = (clientX: number, clientY: number, from: string): string | null => {
+  const element = document.elementFromPoint(clientX, clientY)
+  const hit = element?.closest('.node-hit') as HTMLElement | null
+  const nodeId = hit?.dataset.node ?? null
+  if (!nodeId || nodeId === from) return null
+  const state = useJunqi.getState()
+  const seat = state.setupSeat
+  const node = nodesById[nodeId]
+  if (!node || node.seat !== seat || node.kind === 'camp') return null
+  return state.layouts[seat][nodeId] ? nodeId : null
+}
+
 interface NodeHitHandlers {
   onClick: (nodeId: string) => void
   onPointerDown: (nodeId: string, event: PointerEvent<HTMLButtonElement>) => void
   onPointerMove: (event: PointerEvent<HTMLButtonElement>) => void
-  onPointerUp: () => void
+  onPointerUp: (event: PointerEvent<HTMLButtonElement>) => void
   onPointerLeave: () => void
   onPointerCancel: () => void
   onContextMenu: (event: MouseEvent<HTMLButtonElement>, nodeId: string) => void
@@ -491,6 +518,7 @@ export const Board = memo(function Board() {
   const paused = useJunqi((state) => state.paused)
   const setupErrors = useJunqi((state) => state.setupErrors)
   const setupSelected = useJunqi((state) => state.setupSelected)
+  const setupFocusNode = useJunqi((state) => state.setupFocusNode)
   const selected = useJunqi((state) => state.selected)
   const legalTargetsState = useJunqi((state) => state.legalTargets)
   const marks = useJunqi((state) => state.marks)
@@ -564,10 +592,25 @@ export const Board = memo(function Board() {
   )
   const [markTarget, setMarkTarget] = useState<{ nodeId: string; pieceId: string } | null>(null)
   const [hoveredNode, setHoveredNode] = useState<string | null>(null)
+  const [setupDrag, setSetupDrag] = useState<{
+    from: string
+    x: number
+    y: number
+    target: string | null
+  } | null>(null)
   const isMobile = useIsMobile()
+  const boardRef = useRef<HTMLDivElement>(null)
   const longPressTimer = useRef<number | null>(null)
   const longPressFired = useRef(false)
   const pressOrigin = useRef<{ x: number; y: number } | null>(null)
+  const pendingSetupDrag = useRef<{
+    from: string
+    x: number
+    y: number
+    pointerId: number
+  } | null>(null)
+  const draggingSetupRef = useRef(false)
+  const suppressSetupClickRef = useRef(false)
 
   useEffect(
     () => () => {
@@ -575,6 +618,38 @@ export const Board = memo(function Board() {
     },
     [],
   )
+
+  // 校验 / 风险聚焦时把焦点落到问题棋子；移动端同时把棋子滚动进棋盘可视区
+  useEffect(() => {
+    if (stage !== 'setup' || !setupFocusNode) return
+    const board = boardRef.current
+    if (!board) return
+    const hit = board.querySelector(
+      `.node-hit[data-node="${setupFocusNode}"]`,
+    ) as HTMLElement | null
+    hit?.focus({ preventScroll: true })
+    if (isMobile) {
+      const piece = board.querySelector(
+        `.piece[data-node="${setupFocusNode}"]`,
+      ) as HTMLElement | null
+      if (piece) {
+        const reduced =
+          settings.animationLevel === 'reduced' || settings.lowPerformanceMode
+        piece.scrollIntoView({
+          block: 'center',
+          inline: 'center',
+          behavior: reduced ? 'auto' : 'smooth',
+        })
+      }
+    }
+  }, [
+    setupFocusNode,
+    setupSeat,
+    stage,
+    isMobile,
+    settings.animationLevel,
+    settings.lowPerformanceMode,
+  ])
 
   // 局面切换时关闭标记面板：渲染期按 key 变化重置，避免在 effect 中同步 setState
   const markResetKey = [
@@ -656,16 +731,99 @@ export const Board = memo(function Board() {
     [isMobile, clearLongPress],
   )
 
-  const handlePointerMove = useCallback(
+  const handleNodePointerDown = useCallback(
+    (nodeId: string, event: PointerEvent<HTMLButtonElement>) => {
+      startLongPress(nodeId, event)
+      const current = useJunqi.getState()
+      if (!canEditSetupInState(current)) return
+      if (event.pointerType === 'mouse' && event.button !== 0) return
+      if (!current.layouts[current.setupSeat]?.[nodeId]) return
+      if (
+        pendingSetupDrag.current &&
+        pendingSetupDrag.current.pointerId !== event.pointerId
+      ) {
+        pendingSetupDrag.current = null
+        draggingSetupRef.current = false
+        setSetupDrag(null)
+        return
+      }
+      pendingSetupDrag.current = {
+        from: nodeId,
+        x: event.clientX,
+        y: event.clientY,
+        pointerId: event.pointerId,
+      }
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      } catch {
+        // 某些浏览器在指针已释放时会抛错，忽略即可，仍可依靠节点内事件完成交换
+      }
+    },
+    [startLongPress],
+  )
+
+  const handlePointerMove = useCallback((event: PointerEvent<HTMLButtonElement>) => {
+    const origin = pressOrigin.current
+    if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 10) {
+      clearLongPress()
+    }
+    const pending = pendingSetupDrag.current
+    if (!pending || event.pointerId !== pending.pointerId) return
+    const distance = Math.hypot(event.clientX - pending.x, event.clientY - pending.y)
+    if (!draggingSetupRef.current) {
+      if (distance <= 8) return
+      const state = useJunqi.getState()
+      if (!canEditSetupInState(state) || !state.layouts[state.setupSeat]?.[pending.from]) {
+        pendingSetupDrag.current = null
+        setSetupDrag(null)
+        return
+      }
+      draggingSetupRef.current = true
+      if (state.setupSelected) useJunqi.setState({ setupSelected: null })
+    }
+    const board = boardRef.current
+    const rect = board?.getBoundingClientRect()
+    if (!rect || rect.width === 0) return
+    const x = ((event.clientX - rect.left) / rect.width) * BOARD_SIZE
+    const y = ((event.clientY - rect.top) / rect.height) * BOARD_SIZE
+    const target = setupDragTargetAt(event.clientX, event.clientY, pending.from)
+    setSetupDrag({ from: pending.from, x, y, target })
+  }, [clearLongPress])
+
+  const handleNodePointerUp = useCallback(
     (event: PointerEvent<HTMLButtonElement>) => {
-      const origin = pressOrigin.current
-      if (!origin) return
-      if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 10) clearLongPress()
+      clearLongPress()
+      const pending = pendingSetupDrag.current
+      if (!pending || event.pointerId !== pending.pointerId) return
+      pendingSetupDrag.current = null
+      if (!draggingSetupRef.current) return
+      draggingSetupRef.current = false
+      const target = setupDragTargetAt(event.clientX, event.clientY, pending.from)
+      setSetupDrag(null)
+      // 拖拽结束后浏览器可能补发一次 click，压掉它避免额外选中 / 交换
+      suppressSetupClickRef.current = true
+      window.setTimeout(() => {
+        suppressSetupClickRef.current = false
+      }, 0)
+      if (target && target !== pending.from) {
+        useJunqi.getState().swapSetupNodes(pending.from, target)
+      }
     },
     [clearLongPress],
   )
 
+  const handleNodePointerCancel = useCallback(() => {
+    clearLongPress()
+    pendingSetupDrag.current = null
+    draggingSetupRef.current = false
+    setSetupDrag(null)
+  }, [clearLongPress])
+
   const handleNodeClick = useCallback((nodeId: string) => {
+    if (suppressSetupClickRef.current) {
+      suppressSetupClickRef.current = false
+      return
+    }
     // 长按已经打开标记面板时，抬手不再触发选子
     if (longPressFired.current) {
       longPressFired.current = false
@@ -709,20 +867,22 @@ export const Board = memo(function Board() {
   const nodeHitHandlers = useMemo<NodeHitHandlers>(
     () => ({
       onClick: handleNodeClick,
-      onPointerDown: startLongPress,
+      onPointerDown: handleNodePointerDown,
       onPointerMove: handlePointerMove,
-      onPointerUp: clearLongPress,
+      onPointerUp: handleNodePointerUp,
       onPointerLeave: clearLongPress,
-      onPointerCancel: clearLongPress,
+      onPointerCancel: handleNodePointerCancel,
       onContextMenu: handleContextMenu,
       onMouseEnter: handleNodeEnter,
       onMouseLeave: handleNodeLeave,
     }),
     [
       handleNodeClick,
-      startLongPress,
+      handleNodePointerDown,
       handlePointerMove,
+      handleNodePointerUp,
       clearLongPress,
+      handleNodePointerCancel,
       handleContextMenu,
       handleNodeEnter,
       handleNodeLeave,
@@ -876,9 +1036,10 @@ export const Board = memo(function Board() {
   return (
     <>
       <div
+        ref={boardRef}
         className={`board stage-${stage}${handoff ? ' is-handoff' : ''}${
           replayBackward ? ' is-replay-back' : ''
-        }`}
+        }${setupDrag ? ' is-setup-dragging' : ''}`}
         style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}
       >
       <div className="board-emblem" aria-hidden="true">
@@ -1013,6 +1174,8 @@ export const Board = memo(function Board() {
             faceUp={faceUp}
             selected={selectedNode === nodeId}
             invalid={setupInvalid.has(nodeId)}
+            focused={stage === 'setup' && setupFocusNode === nodeId}
+            dragging={setupDrag?.from === nodeId}
             active={live && piece.owner === turnSeat}
             hovered={
               live &&
@@ -1083,6 +1246,55 @@ export const Board = memo(function Board() {
           hideOnArrive
         />
       )}
+
+      {setupDrag?.target && positions[setupDrag.target] && (
+        <span
+          className={`setup-drop-target${
+            isVerticalNode(setupDrag.target) ? ' vertical' : ''
+          }`}
+          style={{
+            left: positions[setupDrag.target].x,
+            top: positions[setupDrag.target].y,
+          }}
+          aria-hidden="true"
+        />
+      )}
+
+      {setupDrag &&
+        (() => {
+          const piece = displayBoard[setupDrag.from]
+          const territory = nodesById[setupDrag.from]?.seat ?? null
+          if (!piece) return null
+          const vertical = territory !== null && seatIsVertical(territory, perspective)
+          const tilt = territory !== null ? seatTilt(territory, perspective) : 0
+          return (
+            <div
+              className="setup-drag-ghost"
+              style={{ left: setupDrag.x, top: setupDrag.y }}
+              aria-hidden="true"
+            >
+              <PieceView
+                piece={piece}
+                nodeId={setupDrag.from}
+                x={0}
+                y={0}
+                wordMode={settings.wordMode}
+                faceUp
+                selected={false}
+                invalid={false}
+                focused={false}
+                dragging={false}
+                active={false}
+                hovered={false}
+                lastMoveState={null}
+                colorBlind={settings.colorBlindAssist}
+                vertical={vertical}
+                textRotation={tilt === -1 ? 90 : tilt === 1 ? -90 : 0}
+                mark={null}
+              />
+            </div>
+          )
+        })()}
 
       <BoardFx
         perspective={perspective}

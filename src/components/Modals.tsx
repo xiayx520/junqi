@@ -6,7 +6,12 @@ import type { Seat, VisibilityMode } from '../game/types'
 import { getOnlineName, setOnlineName } from '../net/client'
 import { DRAW_SECONDS } from '../net/protocol'
 import { useJunqi } from '../store/gameStore'
+import {
+  LAYOUT_NAME_MAX_LENGTH,
+  sortLayoutsByRecent,
+} from '../lib/layoutLibrary'
 import { CharacterSettings } from './CharacterSettings'
+import { LayoutThumbnail } from './LayoutThumbnail'
 import { VisualSettings } from './VisualSettings'
 function ModalShell({
   title,
@@ -428,9 +433,39 @@ export function HelpModal() {
   )
 }
 
+const formatLayoutTime = (value: number) => (value > 0 ? new Date(value).toLocaleString() : '')
+
 export function LayoutsModal() {
   const state = useJunqi()
   const [name, setName] = useState('')
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [confirmOverwriteId, setConfirmOverwriteId] = useState<string | null>(null)
+  const sortedLayouts = sortLayoutsByRecent(state.savedLayouts)
+  const canEditCurrent =
+    state.stage === 'setup' &&
+    !state.handoff &&
+    (state.settings.mode === 'online'
+      ? state.roomStatus === 'setup' &&
+        state.mySeat !== null &&
+        state.mySeat === state.setupSeat &&
+        !state.confirmed[state.mySeat]
+      : state.settings.mode !== 'ai' || state.setupSeat === HUMAN_SEAT)
+
+  const beginRename = (id: string, currentName: string) => {
+    setRenamingId(id)
+    setRenameValue(currentName)
+    setConfirmOverwriteId(null)
+  }
+  const submitRename = (id: string) => {
+    if (!renameValue.trim()) {
+      state.showToast('布局名称不能为空')
+      return
+    }
+    state.renameSavedLayout(id, renameValue)
+    setRenamingId(null)
+    setRenameValue('')
+  }
 
   return (
     <ModalShell
@@ -444,7 +479,7 @@ export function LayoutsModal() {
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="给当前阵型起个名字"
-          maxLength={12}
+          maxLength={LAYOUT_NAME_MAX_LENGTH}
         />
         <button
           type="button"
@@ -472,33 +507,117 @@ export function LayoutsModal() {
       </div>
 
       <div className="layout-list">
-        {state.savedLayouts.length === 0 && (
+        {sortedLayouts.length === 0 && (
           <div className="empty-state">还没有保存的阵型。布阵时点击“保存当前布阵”即可收录。</div>
         )}
-        {state.savedLayouts.map((saved) => (
-          <div className="layout-row" key={saved.id}>
+        {sortedLayouts.map((saved) => (
+          <div className="layout-row" key={saved.id} data-layout-id={saved.id}>
+            <LayoutThumbnail cells={saved.cells} label={`${saved.name} 缩略图`} />
             <div className="layout-info">
-              <b>{saved.name}</b>
+              {renamingId === saved.id ? (
+                <div className="layout-rename">
+                  <input
+                    value={renameValue}
+                    onChange={(event) => setRenameValue(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') submitRename(saved.id)
+                      if (event.key === 'Escape') setRenamingId(null)
+                    }}
+                    maxLength={LAYOUT_NAME_MAX_LENGTH}
+                    aria-label="布局名称"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-green"
+                    onClick={() => submitRename(saved.id)}
+                  >
+                    保存
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => setRenamingId(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <b>{saved.name}</b>
+              )}
               <span>
-                {SEAT_NAMES[saved.seat]} · {new Date(saved.createdAt).toLocaleString()}
+                {SEAT_NAMES[saved.seat]} · 保存于 {formatLayoutTime(saved.createdAt)}
+                {saved.updatedAt !== saved.createdAt
+                  ? ` · 更新于 ${formatLayoutTime(saved.updatedAt)}`
+                  : ''}
               </span>
+              <span className="layout-last-used">
+                {saved.lastUsedAt > 0
+                  ? `最近使用 ${formatLayoutTime(saved.lastUsedAt)}`
+                  : '最近使用：尚未使用'}
+              </span>
+              {confirmOverwriteId === saved.id && (
+                <span className="layout-confirm-text">用当前阵型覆盖「{saved.name}」？</span>
+              )}
             </div>
             <div className="layout-actions">
-              <button
-                type="button"
-                className="btn btn-mini btn-green"
-                disabled={state.stage !== 'setup'}
-                onClick={() => state.applySavedLayout(saved.id)}
-              >
-                应用
-              </button>
-              <button
-                type="button"
-                className="btn btn-mini btn-ghost"
-                onClick={() => state.deleteSavedLayout(saved.id)}
-              >
-                删除
-              </button>
+              {confirmOverwriteId === saved.id ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-orange"
+                    onClick={() => {
+                      state.overwriteSavedLayout(saved.id)
+                      setConfirmOverwriteId(null)
+                    }}
+                  >
+                    确认覆盖
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => setConfirmOverwriteId(null)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-green"
+                    disabled={!canEditCurrent}
+                    onClick={() => state.applySavedLayout(saved.id)}
+                  >
+                    应用
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => beginRename(saved.id, saved.name)}
+                  >
+                    重命名
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    disabled={!canEditCurrent}
+                    onClick={() => {
+                      setConfirmOverwriteId(saved.id)
+                      setRenamingId(null)
+                    }}
+                  >
+                    覆盖保存
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => state.deleteSavedLayout(saved.id)}
+                  >
+                    删除
+                  </button>
+                </>
+              )}
             </div>
           </div>
         ))}
