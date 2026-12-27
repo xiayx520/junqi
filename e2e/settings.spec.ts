@@ -59,7 +59,8 @@ test('视觉与体验设置即时生效、持久化且不改变棋盘几何', as
   await expect(page.locator('.theme-card[data-theme-id="classic"]')).toContainText('经典军旅')
   await expect(page.locator('.theme-card[data-theme-id="fieldHQ"]')).toContainText('野战指挥所')
   await expect(page.locator('.theme-card[data-theme-id="chibiAcademy"]')).toContainText('Q 版军校')
-  await expect(page.locator('.theme-palette span')).toHaveCount(15)
+  await expect(page.locator('.theme-card[data-theme-id="inkLegion"]')).toContainText('水墨军阵')
+  await expect(page.locator('.theme-palette span')).toHaveCount(20)
 
   const html = page.locator('html')
   await expect(html).toHaveAttribute('data-theme', 'classic')
@@ -114,6 +115,8 @@ test('视觉与体验设置即时生效、持久化且不改变棋盘几何', as
   await page.locator('input[aria-label="走子音量"]').fill('0.5')
   await page.locator('input[aria-label="战斗音量"]').fill('0.25')
   await page.locator('input[aria-label="倒计时音量"]').fill('0.5')
+  await expect(page.locator('input[aria-label="音乐音量"]')).toHaveCount(0)
+  await expect(page.locator('.volume-list .range-row')).toHaveCount(3)
 
   await page.getByRole('button', { name: '关闭' }).click()
   await page.reload()
@@ -139,6 +142,7 @@ test('视觉与体验设置即时生效、持久化且不改变棋盘几何', as
     pieceFontSize: 'large',
     volumes: { move: 0.5, battle: 0.25, countdown: 0.5 },
   })
+  expect(stored.volumes).not.toHaveProperty('music')
 })
 
 test('恢复默认视觉设置只重置视觉字段并保留对局设置', async ({ page }) => {
@@ -166,7 +170,7 @@ test('恢复默认视觉设置只重置视觉字段并保留对局设置', async
         uiScale: 1.15,
         pieceFontSize: 'large',
         highContrast: true,
-        volumes: { music: 0.2, move: 0.4, battle: 0.3, countdown: 0.5 },
+        volumes: { move: 0.4, battle: 0.3, countdown: 0.5 },
       }),
     )
   })
@@ -202,7 +206,7 @@ test('恢复默认视觉设置只重置视觉字段并保留对局设置', async
     lowPerformanceMode: false,
     battleResultCard: true,
     battleRuleHints: false,
-    volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+    volumes: { move: 1, battle: 1, countdown: 1 },
   })
   const html = page.locator('html')
   await expect(html).toHaveAttribute('data-high-contrast', 'false')

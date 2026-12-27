@@ -26,7 +26,7 @@ async function closeSettings(page: Page) {
 test('野战指挥所主题即时生效、刷新保留，材质纹理与棋子皮肤开关可用', async ({ page }) => {
   await page.goto('/')
   await openVisualSettings(page)
-  await expect(page.locator('.theme-card')).toHaveCount(3)
+  await expect(page.locator('.theme-card')).toHaveCount(4)
   await page.locator('.theme-card[data-theme-id="fieldHQ"]').click()
   await closeSettings(page)
 
@@ -109,7 +109,7 @@ test('暗棋背面四座位纹样一致且不泄露棋种，已机动标记只�
         uiScale: 1,
         pieceFontSize: 'medium',
         highContrast: false,
-        volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+        volumes: { move: 1, battle: 1, countdown: 1 },
       }),
     )
   })
@@ -193,7 +193,7 @@ test('暗棋背面四座位纹样一致且不泄露棋种，已机动标记只�
   expect(layers.mark).toBeGreaterThan(layers.moved)
 })
 
-test('左右两家明棋徽记随视角旋转，停在各自视角的右上角', async ({ page }) => {
+test('左右两家明棋徽记与色弱辅助随视角定位到右上角与右下角', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem(
       'junqi.settings.v2',
@@ -205,7 +205,7 @@ test('左右两家明棋徽记随视角旋转，停在各自视角的右上角',
         autoRotate: false,
         aiDifficulty: 'heuristic',
         aiTimeBudgetMs: 800,
-        colorBlindAssist: false,
+        colorBlindAssist: true,
         animationLevel: 'full',
         battleFxLevel: 'full',
         lowPerformanceMode: false,
@@ -219,7 +219,7 @@ test('左右两家明棋徽记随视角旋转，停在各自视角的右上角',
         uiScale: 1,
         pieceFontSize: 'medium',
         highContrast: false,
-        volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+        volumes: { move: 1, battle: 1, countdown: 1 },
       }),
     )
   })
@@ -232,27 +232,48 @@ test('左右两家明棋徽记随视角旋转，停在各自视角的右上角',
     const read = (selector: string) => {
       const piece = document.querySelector(selector) as Element
       const glyph = piece.querySelector('.piece-glyph') as Element
+      const seat = piece.querySelector('.piece-seat-shape') as Element
       const p = piece.getBoundingClientRect()
-      const g = glyph.getBoundingClientRect()
+      const position = (el: Element) => {
+        const rect = el.getBoundingClientRect()
+        return {
+          dx: (rect.left + rect.right) / 2 - (p.left + p.right) / 2,
+          dy: (rect.top + rect.bottom) / 2 - (p.top + p.bottom) / 2,
+        }
+      }
       return {
-        dx: (g.left + g.right) / 2 - (p.left + p.right) / 2,
-        dy: (g.top + g.bottom) / 2 - (p.top + p.bottom) / 2,
-        transform: getComputedStyle(glyph).transform,
+        glyph: { ...position(glyph), transform: getComputedStyle(glyph).transform },
+        seat: { ...position(seat), transform: getComputedStyle(seat).transform },
       }
     }
     return {
+      bottom: read('.piece.owner-0.face-up'),
       left: read('.piece.owner-3.face-up'),
       right: read('.piece.owner-1.face-up'),
     }
   })
 
-  // 左家视角的右上角 = 屏幕右下角，文字顺时针旋转；右家视角的右上角 = 屏幕左上角，文字逆时针旋转
-  expect(marks.left.dx).toBeGreaterThan(0)
-  expect(marks.left.dy).toBeGreaterThan(0)
-  expect(marks.left.transform).not.toBe('none')
-  expect(marks.right.dx).toBeLessThan(0)
-  expect(marks.right.dy).toBeLessThan(0)
-  expect(marks.right.transform).not.toBe('none')
+  // 下方视角：军徽在右上角，色弱辅助在右下角
+  expect(marks.bottom.glyph.dx).toBeGreaterThan(0)
+  expect(marks.bottom.glyph.dy).toBeLessThan(0)
+  expect(marks.bottom.seat.dx).toBeGreaterThan(0)
+  expect(marks.bottom.seat.dy).toBeGreaterThan(0)
+  expect(marks.bottom.glyph.transform).toBe('none')
+  expect(marks.bottom.seat.transform).toBe('none')
+  // 左家视角的右上角 = 屏幕右下角、右下角 = 屏幕左下角，文字顺时针旋转
+  expect(marks.left.glyph.dx).toBeGreaterThan(0)
+  expect(marks.left.glyph.dy).toBeGreaterThan(0)
+  expect(marks.left.seat.dx).toBeLessThan(0)
+  expect(marks.left.seat.dy).toBeGreaterThan(0)
+  expect(marks.left.glyph.transform).not.toBe('none')
+  expect(marks.left.seat.transform).not.toBe('none')
+  // 右家视角的右上角 = 屏幕左上角、右下角 = 屏幕右上角，文字逆时针旋转
+  expect(marks.right.glyph.dx).toBeLessThan(0)
+  expect(marks.right.glyph.dy).toBeLessThan(0)
+  expect(marks.right.seat.dx).toBeGreaterThan(0)
+  expect(marks.right.seat.dy).toBeLessThan(0)
+  expect(marks.right.glyph.transform).not.toBe('none')
+  expect(marks.right.seat.transform).not.toBe('none')
 })
 
 test.describe('移动端野战指挥所', () => {
@@ -262,7 +283,7 @@ test.describe('移动端野战指挥所', () => {
     isMobile: true,
   })
 
-  test('主题生效时棋盘不横向溢出，移动端装饰降级且设置页两张主题卡可读', async ({ page }) => {
+  test('主题生效时棋盘不横向溢出，移动端装饰降级且设置页主题卡可读', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem(
         'junqi.settings.v2',
@@ -288,7 +309,7 @@ test.describe('移动端野战指挥所', () => {
           uiScale: 1,
           pieceFontSize: 'medium',
           highContrast: false,
-          volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+          volumes: { move: 1, battle: 1, countdown: 1 },
         }),
       )
     })
@@ -322,7 +343,7 @@ test.describe('移动端野战指挥所', () => {
     expect(metrics.board[3]).toBeLessThanOrEqual(metrics.scene[3] + 1)
 
     await openVisualSettings(page)
-    await expect(page.locator('.theme-card')).toHaveCount(3)
+    await expect(page.locator('.theme-card')).toHaveCount(4)
     await expect(page.locator('.theme-card[data-theme-id="fieldHQ"]')).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -344,7 +365,7 @@ test.describe('移动端野战指挥所', () => {
 test('Q 版军校主题即时生效并刷新保留：圆角棋子、明快棋盘与 Q 版角色', async ({ page }) => {
     await page.goto('/')
     await openVisualSettings(page)
-    await expect(page.locator('.theme-card')).toHaveCount(3)
+    await expect(page.locator('.theme-card')).toHaveCount(4)
     await page.locator('.theme-card[data-theme-id="chibiAcademy"]').click()
 
     const html = page.locator('html')
@@ -397,4 +418,196 @@ test('Q 版军校主题即时生效并刷新保留：圆角棋子、明快棋盘
     await page.reload()
     await expect(html).toHaveAttribute('data-theme', 'chibiAcademy')
     await expect(page.locator('.player-card svg.avatar-chibi')).toHaveCount(4)
+})
+
+test('水墨军阵主题即时生效并刷新保留：宣纸棋盘、墨色线路、印章棋子与国画角色', async ({ page }) => {
+  await page.goto('/')
+  await openVisualSettings(page)
+  await expect(page.locator('.theme-card')).toHaveCount(4)
+  await page.locator('.theme-card[data-theme-id="inkLegion"]').click()
+
+  const html = page.locator('html')
+  await expect(html).toHaveAttribute('data-theme', 'inkLegion')
+  await expect(page.locator('.theme-card[data-theme-id="inkLegion"]')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(page.locator('.emotion-preview-card svg.avatar-ink')).toHaveCount(6)
+  const modalOverflow = await page.evaluate(() => {
+    const modal = document.querySelector('.modal') as Element
+    const rect = modal.getBoundingClientRect()
+    return [...document.querySelectorAll('.modal-body button, .modal-body .theme-card, .modal-body .toggle')]
+      .filter((element) => {
+        const box = element.getBoundingClientRect()
+        return box.width > 0 && (box.left < rect.left - 1 || box.right > rect.right + 1)
+      })
+      .map((element) => element.className)
+  })
+  expect(modalOverflow).toEqual([])
+  await closeSettings(page)
+
+  await expect(page.locator('.decor-classic')).toHaveCSS('display', 'none')
+  await expect(page.locator('.decor-field')).toHaveCSS('display', 'none')
+  await expect(page.locator('.board-emblem')).toHaveCSS('display', 'none')
+  const boardBackground = await page
+    .locator('.board')
+    .evaluate((element) => getComputedStyle(element).backgroundImage)
+  expect(boardBackground).toContain('repeating-linear-gradient')
+  expect(boardBackground).toContain('linear-gradient')
+  await expect(page.locator('.board-svg .rails path').first()).toHaveCSS('stroke', 'rgb(56, 51, 43)')
+  await expect(page.locator('.board-svg .roads line[stroke="#9ec473"]').first()).toHaveCSS(
+    'stroke',
+    'rgb(93, 85, 72)',
+  )
+
+  await expect(page.locator('.piece.face-up').first()).toHaveCSS('border-radius', '5px')
+  await expect(page.locator('.piece.face-up').first()).toHaveCSS('border-color', 'rgb(77, 23, 17)')
+  const pieceLabelStyle = await page
+    .locator('.piece.face-up .piece-label')
+    .first()
+    .evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { fontFamily: style.fontFamily, color: style.color }
+    })
+  expect(pieceLabelStyle.fontFamily).toContain('KaiTi')
+  expect(pieceLabelStyle.color).toBe('rgb(255, 248, 232)')
+  await expect(page.locator('.piece.face-up .piece-glyph').first()).toBeVisible()
+  await expect(page.locator('.piece.face-down[class*="type-"]')).toHaveCount(0)
+  await expect(page.locator('.piece.face-down .piece-label')).toHaveCount(0)
+  await expect(page.locator('.piece.face-down .piece-glyph')).toHaveCount(0)
+
+  await expect(page.locator('.player-card svg.avatar-ink')).toHaveCount(4)
+  await expect(page.locator('.player-card svg.avatar-ink').first()).toHaveAttribute(
+    'data-avatar-style',
+    'ink',
+  )
+  await expect(page.locator('.alliance-emblem').first()).toHaveCSS('width', '30px')
+  await expect(page.locator('.alliance-emblem').first()).toHaveCSS('border-radius', '5px')
+  await expect(page.locator('.alliance-emblem').first()).toHaveCSS(
+    'background-image',
+    'linear-gradient(rgb(177, 70, 52) 0%, rgb(139, 47, 35) 100%)',
+  )
+
+  await page.reload()
+  await expect(html).toHaveAttribute('data-theme', 'inkLegion')
+  await expect(page.locator('.player-card svg.avatar-ink')).toHaveCount(4)
+})
+
+test('高对比度模式下水墨棋子保持深底浅字，Q版压暗面板且主题文字清晰', async ({ page }) => {
+  await page.goto('/')
+  await openVisualSettings(page)
+  await page.locator('.theme-card[data-theme-id="inkLegion"]').click()
+  await page.locator('.toggle', { hasText: '高对比度' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-high-contrast', 'true')
+  await closeSettings(page)
+
+  const inkPiece = page
+    .locator('.piece.face-up:not(.type-commander):not(.type-armyCommander)')
+    .first()
+  await expect(inkPiece).toHaveCSS('border-color', 'rgb(77, 23, 17)')
+  const inkBackground = await inkPiece.evaluate((element) => getComputedStyle(element).backgroundImage)
+  expect(inkBackground).toContain('rgb(161, 63, 48)')
+  await expect(inkPiece.locator('.piece-label')).toHaveCSS('color', 'rgb(255, 253, 245)')
+  const inkShadow = await inkPiece
+    .locator('.piece-label')
+    .evaluate((element) => getComputedStyle(element).textShadow)
+  expect(inkShadow).toContain('rgb(0, 0, 0)')
+
+  await openVisualSettings(page)
+  await page.locator('.theme-card[data-theme-id="chibiAcademy"]').click()
+  const modalBackground = await page
+    .locator('.modal')
+    .evaluate((element) => getComputedStyle(element).backgroundImage)
+  expect(modalBackground).toContain('rgb(29, 99, 130)')
+  await expect(page.locator('.game-subtitle')).toHaveCSS('color', 'rgb(35, 76, 97)')
+  await expect(page.locator('.theme-card[data-theme-id="chibiAcademy"]')).toHaveCSS(
+    'background-image',
+    'linear-gradient(160deg, rgb(34, 95, 124), rgb(20, 63, 87))',
+  )
+  const activeSegment = page.locator('.segmented button.active').first()
+  await expect(activeSegment).toHaveCSS('color', 'rgb(65, 37, 6)')
+  const activeSegmentBg = await activeSegment.evaluate(
+    (element) => getComputedStyle(element).backgroundImage,
+  )
+  expect(activeSegmentBg).toContain('rgb(255, 226, 138)')
+})
+
+test.describe('移动端水墨军阵', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  })
+
+  test('水墨军阵移动端棋盘不横向溢出，角色、棋子与设置页可用', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'junqi.settings.v2',
+        JSON.stringify({
+          mode: 'hotseat',
+          visibility: 'dark',
+          wordMode: 'two',
+          sound: true,
+          autoRotate: true,
+          aiDifficulty: 'heuristic',
+          aiTimeBudgetMs: 800,
+          colorBlindAssist: false,
+          animationLevel: 'full',
+          battleFxLevel: 'full',
+          lowPerformanceMode: false,
+          battleResultCard: true,
+          battleRuleHints: false,
+          theme: 'inkLegion',
+          pieceSkin: 'theme',
+          materialTexture: true,
+          avatarAnimate: true,
+          showMovedMarker: false,
+          uiScale: 1,
+          pieceFontSize: 'medium',
+          highContrast: false,
+          volumes: { move: 1, battle: 1, countdown: 1 },
+        }),
+      )
+    })
+    await page.goto('/')
+    await expect(page.locator('.scene.mobile')).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'inkLegion')
+    await expect(page.locator('.player-card svg.avatar-ink')).toHaveCount(4)
+    await expect(page.locator('.piece.face-up').first()).toHaveCSS('border-radius', '5px')
+    await expect(page.locator('.piece.face-down[class*="type-"]')).toHaveCount(0)
+
+    const metrics = await page.evaluate(() => {
+      const shell = document.querySelector('.board-shell') as Element
+      const board = document.querySelector('.board') as Element
+      const shellRect = shell.getBoundingClientRect()
+      const boardRect = board.getBoundingClientRect()
+      return {
+        innerWidth: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        shell: [shellRect.left, shellRect.right],
+        board: [boardRect.left, boardRect.right],
+      }
+    })
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth)
+    expect(metrics.board[0]).toBeGreaterThanOrEqual(metrics.shell[0] - 1)
+    expect(metrics.board[1]).toBeLessThanOrEqual(metrics.shell[1] + 1)
+
+    await openVisualSettings(page)
+    await expect(page.locator('.theme-card')).toHaveCount(4)
+    await expect(page.locator('.theme-card[data-theme-id="inkLegion"]')).toContainText('水墨军阵')
+    await expect(page.locator('.emotion-preview-card svg.avatar-ink')).toHaveCount(6)
+    const paletteCount = await page.locator('.theme-palette span').count()
+    expect(paletteCount).toBe(20)
+    const modalOverflow = await page.evaluate(() => {
+      const modal = document.querySelector('.modal') as Element
+      const rect = modal.getBoundingClientRect()
+      return [...document.querySelectorAll('.modal-body button, .modal-body .theme-card, .modal-body .toggle')]
+        .filter((element) => {
+          const box = element.getBoundingClientRect()
+          return box.width > 0 && (box.left < rect.left - 1 || box.right > rect.right + 1)
+        })
+        .map((element) => element.className)
+    })
+    expect(modalOverflow).toEqual([])
+  })
 })

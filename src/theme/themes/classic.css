@@ -116,3 +116,14 @@ html[data-theme='classic'][data-material-texture='true'] .piece.face-up::after {
 html[data-theme='classic'] .piece-moved-mark {
   box-shadow: 0 0 5px rgba(255, 208, 110, 0.7);
 }
+/* 高对比度：压暗顶栏与面板底，保证浅色文字与按钮对比清晰 */
+html[data-theme='classic'][data-high-contrast='true'] {
+  --topbar-bg: linear-gradient(
+    180deg,
+    rgba(52, 64, 27, 0.98),
+    rgba(33, 42, 17, 0.99) 55%,
+    rgba(19, 26, 10, 0.99)
+  );
+  --stats-panel-bg: linear-gradient(160deg, rgba(52, 67, 25, 0.98), rgba(28, 39, 15, 0.98) 70%);
+  --step-panel-bg: linear-gradient(160deg, rgba(50, 64, 24, 0.98), rgba(26, 36, 14, 0.98));
+}

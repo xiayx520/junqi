@@ -53,7 +53,7 @@ describe('设置持久化与迁移', () => {
       uiScale: 1,
       pieceFontSize: 'medium',
       highContrast: false,
-      volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+      volumes: { move: 1, battle: 1, countdown: 1 },
     })
   })
 
@@ -87,7 +87,7 @@ describe('设置持久化与迁移', () => {
       characterDialogue: true,
       theme: 'classic',
       uiScale: 1,
-      volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+      volumes: { move: 1, battle: 1, countdown: 1 },
     })
     expect(normalizeSettings(null)).toEqual(DEFAULT_SETTINGS)
     expect(normalizeSettings([])).toEqual(DEFAULT_SETTINGS)
@@ -116,7 +116,7 @@ describe('设置持久化与迁移', () => {
       avatarAnimate: false,
       characterDialogue: false,
       showMovedMarker: true,
-      volumes: { music: 1, move: 0, battle: 1, countdown: 1 },
+      volumes: { move: 0, battle: 1, countdown: 1 },
     })
     expect(normalizeSettings({ theme: 'unknownTheme' }).theme).toBe('classic')
     expect(normalizeSettings({ uiScale: 0.5 }).uiScale).toBe(0.9)
@@ -139,7 +139,7 @@ describe('设置持久化与迁移', () => {
       uiScale: 1.1,
       pieceFontSize: 'large',
       highContrast: true,
-      volumes: { music: 0.2, move: 0.5, battle: 0.25, countdown: 0.75 },
+      volumes: { move: 0.5, battle: 0.25, countdown: 0.75 },
     })
     expect(loadSettings()).toMatchObject({
       theme: 'fieldHQ',
@@ -151,7 +151,7 @@ describe('设置持久化与迁移', () => {
       uiScale: 1.1,
       pieceFontSize: 'large',
       highContrast: true,
-      volumes: { music: 0.2, move: 0.5, battle: 0.25, countdown: 0.75 },
+      volumes: { move: 0.5, battle: 0.25, countdown: 0.75 },
     })
   })
 

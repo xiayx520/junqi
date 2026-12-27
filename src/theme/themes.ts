@@ -42,6 +42,14 @@ export const THEMES: ThemeDefinition[] = [
     available: true,
     skins: CLASSIC_SKINS,
   },
+  {
+    id: 'inkLegion',
+    name: '水墨军阵',
+    description: '宣纸棋盘、墨色线路、印章棋子与国画角色，呈现水墨军阵意境。',
+    palette: ['#efe6d2', '#2b2a25', '#a23b2c', '#6f7b6e', '#c4a36d'],
+    available: true,
+    skins: CLASSIC_SKINS,
+  },
 ]
 
 export const getTheme = (id: ThemeId | string | null | undefined): ThemeDefinition =>

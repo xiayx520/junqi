@@ -8,7 +8,7 @@ import {
 
 const settings = (patch: Partial<SoundPlaybackSettings> = {}): SoundPlaybackSettings => ({
   sound: true,
-  volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+  volumes: { move: 1, battle: 1, countdown: 1 },
   ...patch,
 })
 
@@ -38,7 +38,7 @@ describe('音效分类与分类音量', () => {
 
   it('分类音量只影响对应音效分类', () => {
     const mix = settings({
-      volumes: { music: 0.3, move: 0.5, battle: 0.25, countdown: 0 },
+      volumes: { move: 0.5, battle: 0.25, countdown: 0 },
     })
     expect(resolveSoundCategoryVolume('move', mix)).toBe(0.5)
     expect(resolveSoundCategoryVolume('boom', mix)).toBe(0.25)
@@ -52,7 +52,7 @@ describe('音效分类与分类音量', () => {
   it('非法分类音量回退为 1，越界音量收敛到 0-1', () => {
     const invalid = {
       sound: true,
-      volumes: { music: 1, move: Number.NaN, battle: 2, countdown: -1 },
+      volumes: { move: Number.NaN, battle: 2, countdown: -1 },
     }
     expect(resolveSoundCategoryVolume('move', invalid)).toBe(1)
     expect(resolveSoundCategoryVolume('boom', invalid)).toBe(1)

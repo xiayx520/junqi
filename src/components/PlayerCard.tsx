@@ -264,7 +264,7 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
         disconnected ? 'offline-player' : '',
         takeoverOn ? 'takeover-active' : '',
         `emotion-${emotion}`,
-        equipped.frame ? `frame-${equipped.frame}` : '',
+        equipped.frame ?? '',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -274,7 +274,7 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
       <AllianceEmblem team={team} />
       {equipped.badge && (
         <span
-          className={`collect-badge badge-${equipped.badge}`}
+          className={`collect-badge ${equipped.badge}`}
           title={findUnlockItem(equipped.badge)?.name}
           aria-label={findUnlockItem(equipped.badge)?.name}
         >

@@ -3,6 +3,7 @@ import type { AvatarEmotion } from '../game/emotions'
 import { useJunqi } from '../store/gameStore'
 import { normalizeThemeId } from '../theme/themes'
 import { ChibiAvatar } from './ChibiAvatar'
+import { InkAvatar } from './InkAvatar'
 
 interface AvatarProps {
   variant: number
@@ -916,6 +917,16 @@ function AvatarBase({
   if (normalizeThemeId(themeId) === 'chibiAcademy') {
     return (
       <ChibiAvatar
+        variant={variant}
+        className={className}
+        emotion={emotion}
+        animate={animate}
+      />
+    )
+  }
+  if (normalizeThemeId(themeId) === 'inkLegion') {
+    return (
+      <InkAvatar
         variant={variant}
         className={className}
         emotion={emotion}

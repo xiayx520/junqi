@@ -40,7 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   uiScale: 1,
   pieceFontSize: 'medium',
   highContrast: false,
-  volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+  volumes: { move: 1, battle: 1, countdown: 1 },
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -60,7 +60,6 @@ export const normalizeVolumes = (raw: unknown): VolumeSettings => {
   const fallback = DEFAULT_SETTINGS.volumes
   if (!isRecord(raw)) return { ...fallback }
   return {
-    music: normalizeVolume(raw.music, fallback.music),
     move: normalizeVolume(raw.move, fallback.move),
     battle: normalizeVolume(raw.battle, fallback.battle),
     countdown: normalizeVolume(raw.countdown, fallback.countdown),

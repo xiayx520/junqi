@@ -53,7 +53,7 @@ function CollectionItem({
       }
       aria-pressed={active}
     >
-      <span className={`collection-item-icon ${item.slot === 'frame' ? `frame-${item.id}` : `badge-${item.id}`}`}>
+      <span className={`collection-item-icon ${item.id}`}>
         {item.slot === 'frame' ? (
           <span className="frame-swatch" />
         ) : (
@@ -158,7 +158,7 @@ export function CharacterSettings() {
       <section className="settings-section">
         <h3>角色与收藏</h3>
         <p className="import-note">
-          四名角色各有性格与公开事件台词；收藏只包含挑战徽章与角色卡胜利边框，不含服装、帽饰、勋章、角色卡背景或 Q 版头像等新增立绘资产。
+          四名角色各有性格与公开事件台词；收藏只包含挑战徽章与角色卡胜利边框。
         </p>
         <div className="collection-summary">
           <span>完成 {progress.counters.games} 局</span>
@@ -202,7 +202,7 @@ export function CharacterSettings() {
             className={[
               'character-preview-card',
               `seat-${seat}`,
-              frameActive ? `frame-${frameActive}` : '',
+              frameActive ?? '',
             ]
               .filter(Boolean)
               .join(' ')}
@@ -218,7 +218,7 @@ export function CharacterSettings() {
             </div>
             {badgeActive && (
               <span
-                className={`collect-badge badge-${badgeActive}`}
+                className={`collect-badge ${badgeActive}`}
                 title={findUnlockItem(badgeActive)?.name}
               >
                 <UnlockGlyph id={badgeActive} />

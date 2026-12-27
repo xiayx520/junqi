@@ -41,12 +41,12 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
   return (
     <div className="handoff">
       <div
-        className={`handoff-panel${equipped.frame ? ` frame-${equipped.frame}` : ''}`}
+        className={`handoff-panel${equipped.frame ? ` ${equipped.frame}` : ''}`}
       >
         {equipped.frame && <div className="card-frame" aria-hidden="true" />}
         {equipped.badge && (
           <span
-            className={`collect-badge handoff-badge badge-${equipped.badge}`}
+            className={`collect-badge handoff-badge ${equipped.badge}`}
             title={findUnlockItem(equipped.badge)?.name}
           >
             <UnlockGlyph id={equipped.badge} />

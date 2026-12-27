@@ -26,11 +26,10 @@ const FONT_SIZE_OPTIONS: Array<{ value: PieceFontSize; label: string }> = [
   { value: 'large', label: '大号' },
 ]
 
-const VOLUME_ROWS: Array<{ key: keyof VolumeSettings; label: string; hint?: string }> = [
+const VOLUME_ROWS: Array<{ key: keyof VolumeSettings; label: string }> = [
   { key: 'move', label: '走子音量' },
   { key: 'battle', label: '战斗音量' },
   { key: 'countdown', label: '倒计时音量' },
-  { key: 'music', label: '音乐音量', hint: '暂无背景音乐，后续生效' },
 ]
 
 // 只重置视觉与反馈相关字段，保留对战模式、明暗模式、AI 难度、视角与玩家资料
@@ -345,7 +344,7 @@ export function VisualSettings() {
         </div>
         <div className="volume-list">
           {VOLUME_ROWS.map((row) => (
-            <div className={`range-row${row.hint ? ' is-reserved' : ''}`} key={row.key}>
+            <div className="range-row" key={row.key}>
               <span className="range-row-label">{row.label}</span>
               <input
                 type="range"
@@ -359,7 +358,6 @@ export function VisualSettings() {
               <output className="range-row-value">
                 {Math.round(settings.volumes[row.key] * 100)}%
               </output>
-              {row.hint && <span className="range-row-hint">{row.hint}</span>}
             </div>
           ))}
         </div>

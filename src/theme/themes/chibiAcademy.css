@@ -402,33 +402,68 @@ html[data-theme='chibiAcademy'] .fx-flag .fx-core {
   animation: chibiFxRipple 0.72s cubic-bezier(0.18, 1.1, 0.4, 1) forwards;
 }
 
+/* 爆炸统一为糖果气泡爆开：主爆、外环、柔光与圆点糖屑共用粉黄配色与同一节奏 */
 html[data-theme='chibiAcademy'] .fx-boom .fx-core {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
   background:
-    radial-gradient(circle at 34% 30%, #ffffff 0 14%, transparent 15%),
-    radial-gradient(circle, #fff5a8 0%, #ffc05c 36%, #ff8ba6 68%, rgba(255, 139, 166, 0) 74%);
-  animation: chibiFxBoom 0.56s cubic-bezier(0.18, 1.2, 0.45, 1) forwards;
+    radial-gradient(circle at 32% 28%, #ffffff 0 12%, rgba(255, 255, 255, 0.88) 14%, rgba(255, 255, 255, 0) 24%),
+    radial-gradient(circle at 68% 72%, rgba(255, 255, 255, 0.18) 0 18%, rgba(255, 255, 255, 0) 30%),
+    radial-gradient(circle, #fff3b0 0%, #ffd36e 34%, #ff9db8 66%, rgba(255, 139, 166, 0) 76%);
+  box-shadow:
+    inset 0 -3px 6px rgba(255, 122, 160, 0.35),
+    0 0 14px rgba(255, 155, 190, 0.65);
+  animation: chibiBubblePop 0.58s cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
+html[data-theme='chibiAcademy'] .fx-boom::before {
+  width: 30px;
+  height: 30px;
+  border: 2px solid #ffe98a;
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.35),
+    0 0 14px rgba(255, 155, 190, 0.65);
+  animation: chibiBubbleRing 0.58s cubic-bezier(0.2, 0.94, 0.3, 1) forwards;
+}
+
+html[data-theme='chibiAcademy'] .fx-boom::after {
+  width: 44px;
+  height: 44px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 246, 178, 0.55) 0%,
+    rgba(255, 159, 200, 0.26) 46%,
+    rgba(255, 159, 200, 0) 72%
+  );
+  animation: chibiBubbleHalo 0.58s ease-out forwards;
 }
 
 html[data-theme='chibiAcademy'] .fx-particles i {
+  width: 6px;
+  height: 6px;
+  margin: -3px;
+  border-radius: 50%;
+  background: #ffd56b;
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.72),
+    0 0 6px rgba(255, 154, 120, 0.6);
+  animation: chibiBubbleParticle 0.58s cubic-bezier(0.18, 0.86, 0.32, 1) forwards;
+}
+
+html[data-theme='chibiAcademy'] .fx-particles i:nth-child(2n) {
   width: 7px;
   height: 7px;
   margin: -3.5px;
-  border-radius: 2px;
-  background: #ffe36e;
-  box-shadow:
-    0 0 0 1.5px rgba(255, 255, 255, 0.72),
-    0 0 6px rgba(255, 154, 87, 0.7);
+  background: #ff9ec8;
 }
 
 html[data-theme='chibiAcademy'] .fx-particles i:nth-child(3n) {
-  background: #7fe1df;
-  border-radius: 50%;
+  background: #ffb36e;
 }
 
-html[data-theme='chibiAcademy'] .fx-particles i:nth-child(3n + 1) {
-  background: #ff9fc8;
+html[data-theme='chibiAcademy'] .fx-particles i:nth-child(n + 9) {
+  display: none;
 }
 
 @keyframes chibiFxSlash {
@@ -457,16 +492,49 @@ html[data-theme='chibiAcademy'] .fx-particles i:nth-child(3n + 1) {
   }
 }
 
-@keyframes chibiFxBoom {
+@keyframes chibiBubblePop {
   0% {
-    transform: translate(-50%, -50%) scale(0.25) rotate(0deg);
+    transform: translate(-50%, -50%) scale(0.22);
     opacity: 1;
   }
-  72% {
+  56% {
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.4);
+    opacity: 0;
+  }
+}
+
+@keyframes chibiBubbleRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.4);
     opacity: 0.95;
   }
   100% {
-    transform: translate(-50%, -50%) scale(3.3) rotate(18deg);
+    transform: translate(-50%, -50%) scale(2.5);
+    opacity: 0;
+  }
+}
+
+@keyframes chibiBubbleHalo {
+  0% {
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.5);
+    opacity: 0;
+  }
+}
+
+@keyframes chibiBubbleParticle {
+  0% {
+    transform: rotate(calc(var(--i) * 36deg)) translate(0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(calc(var(--i) * 36deg)) translate(42px, 0) scale(0.25);
     opacity: 0;
   }
 }
@@ -1114,6 +1182,119 @@ html[data-theme='chibiAcademy'] .dialogue-speaker {
 
 html[data-theme='chibiAcademy'] .dialogue-text {
   color: #355a70;
+}
+
+/* 高对比度：保留 Q 版明快蓝金配色，但压暗面板与卡面，避免浅底浅字 */
+html[data-theme='chibiAcademy'][data-high-contrast='true'] {
+  --modal-bg:
+    radial-gradient(ellipse at 50% 0%, rgba(180, 232, 245, 0.18), transparent 55%),
+    linear-gradient(160deg, #1d6382 0%, #123f58 64%, #0c2d41 100%);
+  --player-card-bg: linear-gradient(180deg, #257a9c 0%, #17526f 58%, #103c56 100%);
+  --stats-panel-bg: linear-gradient(160deg, #1f6d85 0%, #13465f 100%);
+  --step-panel-bg: linear-gradient(160deg, #236f88 0%, #154963 100%);
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .game-subtitle {
+  color: #234c61;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .top-btn {
+  border-color: #f2dc8e;
+  background: linear-gradient(180deg, #23769d 0%, #165678 100%);
+  color: #ffffff;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .score-banner,
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .setup-bar {
+  border-color: #f2dc8e;
+  background: linear-gradient(180deg, #1e617e, #123f58);
+  color: #fffbe6;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .score-title,
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .score-team,
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .score-vs {
+  color: #fffbe6;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .score-team {
+  background: rgba(6, 28, 42, 0.55);
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .score-team.team-a {
+  color: #bdf7d4;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .score-team.team-b {
+  color: #c4e7ff;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .quick-chat-panel,
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .handoff-panel,
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .battle-result-card {
+  border-color: #f2dc8e;
+  background: linear-gradient(160deg, #1f6683 0%, #123f58 78%);
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .option-card.active,
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .theme-card.active {
+  border-color: #ffe28a;
+  background: linear-gradient(160deg, #225f7c, #143f57);
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .card-footer {
+  background: linear-gradient(180deg, rgba(6, 35, 50, 0.36), rgba(5, 28, 42, 0.9));
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .card-footer .relation-tag,
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .card-footer .seat-chip,
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .ai-chip {
+  border-color: #f2dc8e;
+  background: rgba(6, 28, 42, 0.58);
+  color: #fffbe6;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .btn-orange {
+  border-color: #f2dc8e;
+  background: linear-gradient(180deg, #a84a15, #6e2d0d);
+  color: #fff8e6;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .btn-green {
+  border-color: #f2dc8e;
+  background: linear-gradient(180deg, #1f7865, #125044);
+  color: #fffbe6;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .btn-gold {
+  border-color: #fff3c0;
+  background: linear-gradient(180deg, #ffe57f 0%, #ffc64e 60%, #f0ac35 100%);
+  color: #4a2a08;
+  text-shadow: none;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .btn-ghost {
+  border-color: #f2dc8e;
+  background: linear-gradient(180deg, #1f5f7b, #123f58);
+  color: #fffbe6;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .segmented button.active {
+  background: linear-gradient(180deg, #ffe28a, #f0aa3d);
+  color: #412506;
+  box-shadow: inset 0 0 0 1px #7a4a12;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .toggle.on {
+  border-color: #ffd88a;
+  background: linear-gradient(180deg, #99501f, #66320f);
+  color: #fff9e6;
+}
+
+html[data-theme='chibiAcademy'][data-high-contrast='true'] .acting-ribbon {
+  border-color: #fff3c0;
+  background: linear-gradient(180deg, #fff0a1, #ffb549);
+  color: #6b3b0c;
 }
 
 /* 轻量移动端降级 */

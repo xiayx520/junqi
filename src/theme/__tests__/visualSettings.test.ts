@@ -22,13 +22,20 @@ const createFakeRoot = () => {
 }
 
 describe('主题注册与视觉设置应用', () => {
-  it('注册三套主题，未知主题回退 classic', () => {
-    expect(THEMES.map((theme) => theme.id)).toEqual(['classic', 'fieldHQ', 'chibiAcademy'])
+  it('注册四套主题，未知主题回退 classic', () => {
+    expect(THEMES.map((theme) => theme.id)).toEqual([
+      'classic',
+      'fieldHQ',
+      'chibiAcademy',
+      'inkLegion',
+    ])
     expect(getTheme('classic')).toMatchObject({ name: '经典军旅', available: true })
     expect(getTheme('fieldHQ')).toMatchObject({ name: '野战指挥所', available: true })
     expect(getTheme('chibiAcademy')).toMatchObject({ name: 'Q 版军校', available: true })
+    expect(getTheme('inkLegion')).toMatchObject({ name: '水墨军阵', available: true })
     expect(normalizeThemeId('fieldHQ')).toBe('fieldHQ')
     expect(normalizeThemeId('chibiAcademy')).toBe('chibiAcademy')
+    expect(normalizeThemeId('inkLegion')).toBe('inkLegion')
     expect(normalizeThemeId('unknown')).toBe('classic')
     expect(normalizeThemeId(null)).toBe('classic')
   })

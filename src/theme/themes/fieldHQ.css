@@ -366,7 +366,29 @@ html[data-theme='fieldHQ'] .fx-flag .fx-core {
 }
 
 html[data-theme='fieldHQ'] .fx-boom .fx-core {
-  background: radial-gradient(circle, #fff8e3 0%, #ffd15a 30%, #ff6f24 58%, rgba(95, 26, 0, 0) 72%);
+  background: radial-gradient(
+    circle,
+    #fff9e6 0%,
+    #ffefb0 11%,
+    #ffd15a 30%,
+    #ff6f24 58%,
+    rgba(95, 26, 0, 0) 74%
+  );
+  box-shadow: 0 0 10px rgba(255, 140, 48, 0.42);
+}
+
+html[data-theme='fieldHQ'] .fx-boom::before {
+  border-color: rgba(255, 206, 110, 0.8);
+  box-shadow: 0 0 10px rgba(255, 136, 44, 0.38);
+}
+
+html[data-theme='fieldHQ'] .fx-boom::after {
+  background: radial-gradient(
+    circle,
+    rgba(255, 214, 136, 0.34) 0%,
+    rgba(255, 116, 40, 0.14) 46%,
+    rgba(255, 116, 40, 0) 72%
+  );
 }
 
 html[data-theme='fieldHQ'] .fx-particles i {

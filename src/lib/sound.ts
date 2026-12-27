@@ -141,14 +141,14 @@ const loadBuffer = (kind: SoundKind, context: AudioContext) => {
   loading.set(kind, request)
 }
 
-export type SoundCategory = 'move' | 'battle' | 'countdown' | 'music'
+export type SoundCategory = 'move' | 'battle' | 'countdown'
 
 export interface SoundPlaybackSettings {
   sound: boolean
   volumes: VolumeSettings
 }
 
-// 音效与分类的映射集中维护，音量滑杆、静音总开关和后续音乐都以这里为准
+// 音效与分类的映射集中维护，音量滑杆与静音总开关都以这里为准
 export const SOUND_CATEGORY: Record<SoundKind, SoundCategory> = {
   select: 'move',
   move: 'move',
@@ -164,7 +164,7 @@ export const SOUND_CATEGORY: Record<SoundKind, SoundCategory> = {
   timer: 'countdown',
 }
 
-const UNITY_VOLUMES: VolumeSettings = { music: 1, move: 1, battle: 1, countdown: 1 }
+const UNITY_VOLUMES: VolumeSettings = { move: 1, battle: 1, countdown: 1 }
 
 const clampVolume = (value: unknown): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 1

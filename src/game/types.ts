@@ -118,14 +118,13 @@ export type AnimationLevel = 'full' | 'reduced'
 
 export type BattleFxLevel = 'full' | 'simple'
 
-export type ThemeId = 'classic' | 'fieldHQ' | 'chibiAcademy'
+export type ThemeId = 'classic' | 'fieldHQ' | 'chibiAcademy' | 'inkLegion'
 
 export type PieceSkinId = 'theme' | 'classic'
 
 export type PieceFontSize = 'small' | 'medium' | 'large'
 
 export interface VolumeSettings {
-  music: number
   move: number
   battle: number
   countdown: number

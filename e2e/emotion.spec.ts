@@ -22,7 +22,7 @@ const BASE_SETTINGS = {
   uiScale: 1,
   pieceFontSize: 'medium',
   highContrast: false,
-  volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+  volumes: { move: 1, battle: 1, countdown: 1 },
 }
 
 async function openWithSettings(page: Page, overrides: Record<string, unknown> = {}) {

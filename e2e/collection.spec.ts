@@ -23,7 +23,7 @@ const BASE_SETTINGS = {
   uiScale: 1,
   pieceFontSize: 'medium',
   highContrast: false,
-  volumes: { music: 1, move: 1, battle: 1, countdown: 1 },
+  volumes: { move: 1, battle: 1, countdown: 1 },
 }
 
 async function openWithSettings(page: Page, overrides: Record<string, unknown> = {}) {
@@ -199,8 +199,9 @@ test('装备边框与徽章立即显示在角色卡并持久化', async ({ page 
   await page.locator('.collection-item', { hasText: '金色凯旋框' }).click()
   await page.locator('.collection-item', { hasText: '夺旗徽章' }).click()
   const preview = page.locator('.character-preview-card')
-  await expect(preview).toHaveClass(/frame-frame-gold/)
-  await expect(preview.locator('.collect-badge')).toHaveClass(/badge-badge-flag/)
+  await expect(preview).toHaveClass(/frame-gold/)
+  await expect(preview.locator('.collect-badge')).toHaveClass(/badge-flag/)
+  await expect(preview.locator('.card-frame')).toHaveCSS('border-color', 'rgb(241, 207, 107)')
   const saved = await page.evaluate(() =>
     JSON.parse(localStorage.getItem('junqi.progress.v1') ?? 'null'),
   )
@@ -210,8 +211,9 @@ test('装备边框与徽章立即显示在角色卡并持久化', async ({ page 
   await page.reload()
   await startAiGame(page)
   const card = page.locator('.player-card.seat-1')
-  await expect(card).toHaveClass(/frame-frame-gold/)
-  await expect(card.locator('.collect-badge')).toHaveClass(/badge-badge-flag/)
+  await expect(card).toHaveClass(/frame-gold/)
+  await expect(card.locator('.collect-badge')).toHaveClass(/badge-flag/)
+  await expect(card.locator('.card-frame')).toHaveCSS('border-color', 'rgb(241, 207, 107)')
   const badgeInsideCard = await card.evaluate((node) => {
     const cardRect = node.getBoundingClientRect()
     const badge = node.querySelector('.collect-badge')?.getBoundingClientRect()

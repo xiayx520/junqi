@@ -145,6 +145,15 @@ function PieceViewBase({
     .filter(Boolean)
     .join(' ')
   const shape = seatShape(piece.owner)
+  const rotationClass =
+    textRotation === 90
+      ? ' rot-90'
+      : textRotation === -90
+        ? ' rot-neg90'
+        : textRotation === 180
+          ? ' rot-180'
+          : ''
+  const rotationStyle = textRotation ? { transform: `rotate(${textRotation}deg)` } : undefined
 
   return (
     <div
@@ -183,7 +192,11 @@ function PieceViewBase({
       )}
       <span className="piece-gloss" />
       {colorBlind && (
-        <span className={`piece-seat-shape shape-${shape}`} aria-hidden="true">
+        <span
+          className={`piece-seat-shape shape-${shape}${rotationClass}`}
+          style={rotationStyle}
+          aria-hidden="true"
+        >
           <SeatShapeIcon shape={shape} />
         </span>
       )}
