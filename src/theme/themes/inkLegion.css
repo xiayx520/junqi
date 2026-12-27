@@ -68,22 +68,22 @@ html[data-theme='inkLegion'] {
   --board-decor-ink: #5f5546;
   --board-stamp: #a13d2e;
 
-  /* 印章棋子：四家各用一方深印泥色，纸白印文与深墨外沿，在宣纸棋盘上清晰分离 */
+  /* 印章棋子：四家各用一方高区分度深印泥色，纸白印文与深墨外沿，在宣纸棋盘上清晰分离 */
   --piece-0-bg:
     repeating-linear-gradient(6deg, rgba(255, 244, 224, 0.06) 0 1px, transparent 1px 4px),
-    linear-gradient(158deg, #a13f30 0%, #882f23 54%, #6d231a 100%);
+    linear-gradient(158deg, #c43c2b 0%, #a1281c 54%, #7c1810 100%);
   --piece-0-border: #4d1711;
   --piece-1-bg:
     repeating-linear-gradient(6deg, rgba(241, 248, 250, 0.07) 0 1px, transparent 1px 4px),
-    linear-gradient(158deg, #3f687d 0%, #2f5366 54%, #223e4d 100%);
+    linear-gradient(158deg, #2f7eab 0%, #1f5c86 54%, #123c5b 100%);
   --piece-1-border: #142b36;
   --piece-2-bg:
     repeating-linear-gradient(6deg, rgba(255, 245, 223, 0.07) 0 1px, transparent 1px 4px),
-    linear-gradient(158deg, #9b6530 0%, #835326 54%, #683f18 100%);
+    linear-gradient(158deg, #b07f24 0%, #8a5a14 54%, #62400b 100%);
   --piece-2-border: #43290d;
   --piece-3-bg:
     repeating-linear-gradient(6deg, rgba(250, 242, 252, 0.07) 0 1px, transparent 1px 4px),
-    linear-gradient(158deg, #765684 0%, #5f436f 54%, #482f57 100%);
+    linear-gradient(158deg, #9560bd 0%, #6f3f98 54%, #4c246f 100%);
   --piece-3-border: #2f1e38;
   --piece-radius: 5px;
   --piece-shadow:
@@ -310,25 +310,25 @@ html[data-theme='inkLegion'] .piece.face-down {
 html[data-theme='inkLegion'] .piece.face-down.owner-0 {
   background:
     repeating-linear-gradient(135deg, rgba(255, 240, 216, 0.09) 0 2px, transparent 2px 6px),
-    linear-gradient(158deg, #923426 0%, #74271d 58%, #5b1d15 100%);
+    linear-gradient(158deg, #ab3324 0%, #8a2319 58%, #6b1811 100%);
 }
 
 html[data-theme='inkLegion'] .piece.face-down.owner-1 {
   background:
     repeating-linear-gradient(135deg, rgba(232, 246, 250, 0.09) 0 2px, transparent 2px 6px),
-    linear-gradient(158deg, #3c6276 0%, #2d4d5e 58%, #203944 100%);
+    linear-gradient(158deg, #286e97 0%, #1b4f74 58%, #113853 100%);
 }
 
 html[data-theme='inkLegion'] .piece.face-down.owner-2 {
   background:
     repeating-linear-gradient(135deg, rgba(255, 242, 216, 0.09) 0 2px, transparent 2px 6px),
-    linear-gradient(158deg, #9c6833 0%, #805326 58%, #633c17 100%);
+    linear-gradient(158deg, #a97922 0%, #815415 58%, #5c3909 100%);
 }
 
 html[data-theme='inkLegion'] .piece.face-down.owner-3 {
   background:
     repeating-linear-gradient(135deg, rgba(246, 238, 250, 0.09) 0 2px, transparent 2px 6px),
-    linear-gradient(158deg, #755585 0%, #5d4170 58%, #472f58 100%);
+    linear-gradient(158deg, #8250a8 0%, #603485 58%, #41205f 100%);
 }
 
 html[data-theme='inkLegion'] .piece-back {

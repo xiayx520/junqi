@@ -506,7 +506,7 @@ test('高对比度模式下水墨棋子保持深底浅字，Q版压暗面板且�
     .first()
   await expect(inkPiece).toHaveCSS('border-color', 'rgb(77, 23, 17)')
   const inkBackground = await inkPiece.evaluate((element) => getComputedStyle(element).backgroundImage)
-  expect(inkBackground).toContain('rgb(161, 63, 48)')
+  expect(inkBackground).toContain('rgb(196, 60, 43)')
   await expect(inkPiece.locator('.piece-label')).toHaveCSS('color', 'rgb(255, 253, 245)')
   const inkShadow = await inkPiece
     .locator('.piece-label')

@@ -50,20 +50,20 @@ html[data-theme='fieldHQ'] {
 
   --piece-0-bg:
     repeating-linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
-    linear-gradient(140deg, #899b7d 0%, #63765d 34%, #435446 66%, #74876d 100%);
-  --piece-0-border: #cde0b4;
+    linear-gradient(140deg, #6bb06b 0%, #3f8551 34%, #245737 66%, #4d9960 100%);
+  --piece-0-border: #d2f2c2;
   --piece-1-bg:
     repeating-linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
-    linear-gradient(140deg, #7897ad 0%, #527086 34%, #365064 66%, #688397 100%);
-  --piece-1-border: #bfdcf0;
+    linear-gradient(140deg, #5ea5d8 0%, #3578ad 34%, #1e517d 66%, #4888bd 100%);
+  --piece-1-border: #c9eaff;
   --piece-2-bg:
     repeating-linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
-    linear-gradient(140deg, #b18a69 0%, #866348 34%, #5f4532 66%, #997558 100%);
-  --piece-2-border: #f0cba4;
+    linear-gradient(140deg, #d27a45 0%, #ab502b 34%, #783317 66%, #bb6136 100%);
+  --piece-2-border: #ffd4ae;
   --piece-3-bg:
     repeating-linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
-    linear-gradient(140deg, #9b83aa 0%, #735d83 34%, #4f3f5d 66%, #826b91 100%);
-  --piece-3-border: #e0c4f0;
+    linear-gradient(140deg, #a66fd0 0%, #7747a4 34%, #4d2b70 66%, #8f5bb8 100%);
+  --piece-3-border: #edd0ff;
   --piece-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.5),
     inset 0 0 0 1px rgba(0, 0, 0, 0.25),
