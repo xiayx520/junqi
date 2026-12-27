@@ -120,7 +120,7 @@ describe('对手风格建模', () => {
     expect(invade).toBeLessThan(0)
   })
 
-  it('防守型对手：工兵与小棋不再前出送子，中坚棋子稳步压迫', () => {
+  it('防守型对手：工兵不再被强制回撤，小棋不空点探路，中坚棋子稳步压迫', () => {
     const game = stateWith([
       [homeNodeId(0, 4, 0), 'engineer', 0],
       [homeNodeId(0, 4, 1), 'platoonCommander', 0],
@@ -158,10 +158,11 @@ describe('对手风格建模', () => {
       { from: homeNodeId(0, 4, 0), to: homeNodeId(1, 5, 0) },
       style,
     )
-    expect(engineerForward).toBeLessThan(0)
+    // 工兵是否前出排雷 / 夺旗交给战术与目标评估，不再被风格规则强制回撤
+    expect(engineerForward).toBe(0)
     expect(smallForward).toBeLessThan(0)
     expect(mediumForward).toBeGreaterThan(0)
-    expect(engineerReposition).toBeGreaterThan(0)
+    expect(engineerReposition).toBe(0)
     // 工兵攻击敌方棋子（可能是地雷 / 炸弹）不受探路惩罚，交给战术评估
     expect(engineerAttack).toBe(0)
   })

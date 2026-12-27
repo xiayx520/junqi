@@ -114,6 +114,22 @@ export type BattleMode = 'hotseat' | 'ai' | 'online'
 
 export type AiDifficulty = 'random' | 'heuristic' | 'search' | 'mcts'
 
+export type AnimationLevel = 'full' | 'reduced'
+
+export type BattleFxLevel = 'full' | 'simple'
+
+export type ThemeId = 'classic' | 'fieldHQ' | 'chibiAcademy' | 'inkLegion'
+
+export type PieceSkinId = 'theme' | 'classic'
+
+export type PieceFontSize = 'small' | 'medium' | 'large'
+
+export interface VolumeSettings {
+  move: number
+  battle: number
+  countdown: number
+}
+
 export interface Settings {
   mode: BattleMode
   visibility: VisibilityMode
@@ -122,6 +138,22 @@ export interface Settings {
   autoRotate: boolean
   aiDifficulty: AiDifficulty
   aiTimeBudgetMs: number
+  colorBlindAssist: boolean
+  animationLevel: AnimationLevel
+  battleFxLevel: BattleFxLevel
+  lowPerformanceMode: boolean
+  battleResultCard: boolean
+  battleRuleHints: boolean
+  theme: ThemeId
+  pieceSkin: PieceSkinId
+  materialTexture: boolean
+  avatarAnimate: boolean
+  characterDialogue: boolean
+  showMovedMarker: boolean
+  uiScale: number
+  pieceFontSize: PieceFontSize
+  highContrast: boolean
+  volumes: VolumeSettings
 }
 
 export interface PlayerProfile {

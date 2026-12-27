@@ -11,6 +11,7 @@ export function AiController() {
   const winner = useJunqi((state) => state.game?.winner ?? null)
   const replayIndex = useJunqi((state) => state.replayIndex)
   const handoff = useJunqi((state) => state.handoff)
+  const paused = useJunqi((state) => state.paused)
 
   useEffect(() => {
     if (
@@ -18,6 +19,7 @@ export function AiController() {
       mode !== 'ai' ||
       replayIndex !== null ||
       handoff ||
+      paused ||
       winner !== null ||
       turn === null ||
       turn === HUMAN_SEAT
@@ -28,7 +30,7 @@ export function AiController() {
       useJunqi.getState().runAiTurn()
     }, AI_MOVE_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [stage, mode, replayIndex, handoff, winner, turn, moveCount])
+  }, [stage, mode, replayIndex, handoff, paused, winner, turn, moveCount])
 
   return null
 }

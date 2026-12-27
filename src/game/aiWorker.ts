@@ -17,6 +17,8 @@ scope.onmessage = (event) => {
       difficulty: request.difficulty,
       timeBudgetMs: request.timeBudgetMs,
       records: request.records,
+      layoutPrior: request.layoutPrior,
+      layoutPriorSeats: request.layoutPriorSeats,
     })
     scope.postMessage({
       id: request.id,

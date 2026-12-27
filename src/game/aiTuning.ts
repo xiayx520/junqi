@@ -8,7 +8,21 @@ export interface AiTuning {
   tacticalWeight: number
   // 对手风格建模修正权重
   styleWeight: number
-  // 极小残局精确搜索的棋子上限
+  // 行营位置价值权重（按棋子价值加权）
+  campValueWeight: number
+  // 守旗棋子 / 军旗防守动态价值权重
+  flagDefenseWeight: number
+  // 进攻推进与夺旗目标评估权重
+  attackObjectiveWeight: number
+  // 小权重位置项（工兵可达地雷、拥挤、阻挡、协同与保护）权重
+  positionWeight: number
+  // 根节点 / 内部节点先验中的静态评估增量权重
+  rootEvalPriorWeight: number
+  // 根节点先验中的威胁图修正权重
+  rootThreatWeight: number
+  // 残局知识触发的可移动棋子上限（不计军旗与地雷）
+  endgameKnowledgeMaxMovablePieces: number
+  // 极小残局精确搜索的棋子上限（按棋盘总棋子数独立判断）
   endgameSearchMaxPieces: number
   // 残局启发式 / 浅层搜索采样与候选数量
   endgameHeuristicSamples: number
@@ -32,6 +46,13 @@ export const DEFAULT_AI_TUNING: AiTuning = {
   endgameKnowledgeWeight: 1,
   tacticalWeight: 1,
   styleWeight: 1,
+  campValueWeight: 1,
+  flagDefenseWeight: 1,
+  attackObjectiveWeight: 1,
+  positionWeight: 1,
+  rootEvalPriorWeight: 0.3,
+  rootThreatWeight: 1,
+  endgameKnowledgeMaxMovablePieces: 20,
   endgameSearchMaxPieces: 14,
   endgameHeuristicSamples: 12,
   endgameShallowSamples: 8,

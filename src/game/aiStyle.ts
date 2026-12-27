@@ -1,4 +1,4 @@
-import { nodesById, railIncidence, railNodeIds } from './board.ts'
+import { nodesById, railIncidence } from './board.ts'
 import { PIECE_VALUE } from './aiEval.ts'
 import { teamOf } from './pieces.ts'
 import type { GameState, Move, MoveRecord, Seat, Team } from './types.ts'
@@ -163,22 +163,19 @@ export const styleAdjustment = (
     // 大棋贸然深入敌境容易被针对
     if (toEnemyHome && value >= 50) score -= 2.5 * style.aggression
   } else if (style.defense > 0.55 || style.aggression < 0.3) {
-    // 对手收缩防守：工兵是排雷 / 炸疑似炸弹的资源，小棋也啃不动防线。
-    // 不鼓励拿工兵和小棋去空点探路，改用师旅团等中坚棋子稳步压迫。
+    // 对手收缩防守：小棋不空点探路，改用师旅团等中坚棋子稳步压迫。
+    // 工兵是否前出排雷 / 夺旗交给战术与目标评估，不再因为对手防守而强制回撤。
     const emptyTarget = !game.board[move.to]
-    if (attacker.type === 'engineer') {
-      // 工兵进入敌方半场 / 中心的空点属于探路，严厉扣分；攻击目标仍交给战术评估
-      if ((toEnemyHome || toCenter) && emptyTarget) score -= 4
-      if (toOurHome) score += 1.2
-      if (toOurHome && railNodeIds.has(move.to)) score += 0.8
-    } else if (value <= 20) {
-      if ((toEnemyHome || toCenter) && emptyTarget) score -= 2.2
-    } else if (
-      attacker.type === 'divisionCommander' ||
-      attacker.type === 'brigadeCommander' ||
-      attacker.type === 'regimentCommander'
-    ) {
-      if (toEnemyHome || toCenter) score += 1.2
+    if (attacker.type !== 'engineer') {
+      if (value <= 20) {
+        if ((toEnemyHome || toCenter) && emptyTarget) score -= 2.2
+      } else if (
+        attacker.type === 'divisionCommander' ||
+        attacker.type === 'brigadeCommander' ||
+        attacker.type === 'regimentCommander'
+      ) {
+        if (toEnemyHome || toCenter) score += 1.2
+      }
     }
   }
 

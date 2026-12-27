@@ -666,6 +666,8 @@ export const replaceAiSeats = (
 })
 
 // 单机模式：玩家座位保持随机，电脑三家使用规则化阵型
+export const AI_LAYOUT_SEATS: readonly Seat[] = [1, 2, 3]
+
 export const createAiGameLayouts = (rng: Rng = Math.random): Record<Seat, Layout> => ({
   0: createRandomLayout(0, rng),
   1: createAiLayout(1, rng),

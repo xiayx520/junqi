@@ -1,12 +1,13 @@
-import { sampleBoardFromBelief, type BeliefModel } from './aiBelief.ts'
-import { countPieces, endgameEval } from './aiEndgame.ts'
-import { applyFast, quiescence } from './aiSearch.ts'
+import { sampleBoardFromBelief, sampleDistinctBoards, type BeliefModel } from './aiBelief.ts'
+import { countPieces, endgameEval, isEndgame } from './aiEndgame.ts'
+import { applyFast, quiescence, refineRootThreats, rootPriorScores } from './aiSearch.ts'
+import { enemyFlagTargets, flagConversionBonus } from './aiTactics.ts'
 import { eliminateSeat, teamOfSeat } from './engine.ts'
 import { getAllLegalMoves } from './moves.ts'
 import { quickMoveScore } from './aiEval.ts'
 import { TranspositionTable, hashGameState } from './aiTransposition.ts'
 import { resolveTuning, type AiTuning } from './aiTuning.ts'
-import type { Board, GameState, Move, Seat } from './types.ts'
+import type { Board, GameState, Move, MoveRecord, Seat } from './types.ts'
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 const FLAG_CAPTURE_BONUS = 5000
@@ -46,6 +47,7 @@ const search = (
   table: TranspositionTable,
   quiescenceTable: TranspositionTable,
   quiescenceDepth: number,
+  tuning: AiTuning,
 ): number => {
   if (state.winner !== null) {
     if (state.winner === 'draw') return 0
@@ -53,7 +55,7 @@ const search = (
   }
   if (now() >= deadline) {
     context.timedOut = true
-    return endgameEval(state.board, rootSeat, state.teams)
+    return endgameEval(state.board, rootSeat, state.teams, tuning)
   }
 
   const useTable = state.noCaptureMoves < 60
@@ -78,6 +80,7 @@ const search = (
       deadline,
       table: quiescenceTable,
       context,
+      tuning,
     })
   }
 
@@ -95,6 +98,7 @@ const search = (
       table,
       quiescenceTable,
       quiescenceDepth,
+      tuning,
     )
   }
 
@@ -130,6 +134,7 @@ const search = (
           table,
           quiescenceTable,
           quiescenceDepth,
+          tuning,
         ) + bonus
       if (score > best) {
         best = score
@@ -161,6 +166,7 @@ const search = (
         table,
         quiescenceTable,
         quiescenceDepth,
+        tuning,
       ) + bonus
     if (score < best) {
       best = score
@@ -189,6 +195,7 @@ export const chooseEndgameSearch = (
   timeBudgetMs: number,
   sampleBoard?: () => Board,
   tuningOverrides?: Partial<AiTuning>,
+  records?: readonly MoveRecord[],
 ): Move | null => {
   const rootMoves = getAllLegalMoves(game, seat)
   if (rootMoves.length === 0) return null
@@ -198,14 +205,19 @@ export const chooseEndgameSearch = (
   const maxDepth = total <= 6 ? 6 : total <= 8 ? 5 : 4
   const deadline = now() + Math.max(50, timeBudgetMs)
   const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
-  const samples = Array.from({ length: sampleCount }, () => drawBoard())
+  const samples = sampleDistinctBoards(drawBoard, sampleCount, belief)
   // 每个抽样局面各自使用独立的置换表，避免不同暗子类型的世界互相污染
   const tables = samples.map(() => new TranspositionTable(20_000))
   const quiescenceTables = samples.map(() => new TranspositionTable(20_000))
-  // 先按快速评估排序，保证夺旗等关键着法在时间耗尽前先被搜索
-  const orderingBoard = samples[0] ?? game.board
+  // 根着法排序使用与 MCTS 一致的改进先验：快速评分 + 取样评估增量 + 知识/战术/进攻目标，并做威胁修正
+  const rootPriors = rootPriorScores(game, seat, rootMoves, belief, samples, tuning, undefined, records)
+  refineRootThreats(game, seat, rootMoves, rootPriors, samples, tuning)
+  const priorByKey = new Map<string, number>()
+  rootMoves.forEach((move, index) => {
+    priorByKey.set(moveKey(move), rootPriors[index] ?? 0)
+  })
   let orderedMoves = [...rootMoves].sort(
-    (a, b) => quickMoveScore(orderingBoard, b, () => 0) - quickMoveScore(orderingBoard, a, () => 0),
+    (a, b) => (priorByKey.get(moveKey(b)) ?? -Infinity) - (priorByKey.get(moveKey(a)) ?? -Infinity),
   )
   let bestMove: Move | null = orderedMoves[0] ?? null
   const previousScores = new Map<string, number>()
@@ -227,7 +239,6 @@ export const chooseEndgameSearch = (
     for (const move of orderedMoves) {
       if (context.timedOut) break
       let totalScore = 0
-      const directFlag = samples.some((board) => board[move.to]?.type === 'flag')
       for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex += 1) {
         const sampled: GameState = { ...game, board: samples[sampleIndex] }
         const { child, bonus } = applyWithFlagBonus(sampled, move, seat)
@@ -243,16 +254,16 @@ export const chooseEndgameSearch = (
             tables[sampleIndex],
             quiescenceTables[sampleIndex],
             tuning.quiescenceEndgameDepth,
+            tuning,
           ) + bonus
         if (context.timedOut) break
       }
       if (context.timedOut) break
-      // 能立刻夺旗的着法优先于几步之后再夺旗
-      if (directFlag) totalScore += FLAG_CAPTURE_BONUS
+      // 各抽样局面的夺旗奖励已由 applyWithFlagBonus 逐局面计入，这里取真实结果平均，不再重复加分
       const score = totalScore / samples.length
       previousScores.set(moveKey(move), score)
-      // 同分时优先保留快速评估更高的着法，避免在“怎么走都赢”时随机选远路
-      const tieBreak = quickMoveScore(orderingBoard, move, () => 0)
+      // 同分时优先保留根先验更高的着法，避免在“怎么走都赢”时随机选远路
+      const tieBreak = priorByKey.get(moveKey(move)) ?? 0
       if (
         score > depthBestScore + 1e-9 ||
         (Math.abs(score - depthBestScore) <= 1e-9 &&
@@ -271,5 +282,105 @@ export const chooseEndgameSearch = (
     orderedMoves = [depthBestMove, ...orderedMoves.filter((item) => item !== depthBestMove)]
     if (now() >= deadline) break
   }
+  return bestMove
+}
+
+// 夺旗验证搜索：残局但总棋子仍多于全盘精确搜索阈值时，只对接近军旗候选的少量着法做两步验证
+export const FLAG_CONVERSION_SEARCH_MAX_MOVES = 10
+export const FLAG_CONVERSION_SCORE_THRESHOLD = 1000
+const FLAG_CONVERSION_SEARCH_DEPTH = 2
+
+export const shouldUseFlagConversionSearch = (
+  game: GameState,
+  seat: Seat,
+  belief: BeliefModel,
+  tuningOverrides?: Partial<AiTuning>,
+): boolean => {
+  const tuning = resolveTuning(tuningOverrides)
+  // 复用残局搜索关闭开关，避免测试或特殊模式下绕过显式关闭
+  if (tuning.endgameSearchMaxPieces <= 0) return false
+  if (game.winner !== null) return false
+  if (shouldUseEndgameSearch(game, tuning.endgameSearchMaxPieces)) return false
+  if (!isEndgame(game, tuning)) return false
+  if (enemyFlagTargets(game, seat, belief).flagNodes.length === 0) return false
+  const moves = getAllLegalMoves(game, seat)
+  return moves.some((move) => flagConversionBonus(game, seat, move, belief, tuning) > 0)
+}
+
+/**
+ * 在残局阶段寻找“立即夺旗或两步内强制夺旗”的着法。
+ *
+ * 全盘精确搜索仍然只在总棋子很少时触发；这里只检查与军旗候选、守旗子和夺旗邻位相关的
+ * 少量根着法，并且只有验证结果达到夺旗量级时才接管决策，否则返回 null 交回 MCTS。
+ */
+export const chooseFlagConversionSearch = (
+  game: GameState,
+  seat: Seat,
+  belief: BeliefModel,
+  rng: () => number,
+  timeBudgetMs: number,
+  sampleBoard?: () => Board,
+  tuningOverrides?: Partial<AiTuning>,
+): Move | null => {
+  const tuning = resolveTuning(tuningOverrides)
+  if (!shouldUseFlagConversionSearch(game, seat, belief, tuning)) return null
+  const candidates = getAllLegalMoves(game, seat)
+    .map((move) => ({
+      move,
+      bonus: flagConversionBonus(game, seat, move, belief, tuning),
+      quick: quickMoveScore(game.board, move, () => 0),
+    }))
+    .filter((item) => item.bonus > 0)
+    .sort(
+      (a, b) =>
+        b.bonus + Math.max(0, b.quick) * 0.05 - (a.bonus + Math.max(0, a.quick) * 0.05),
+    )
+    .slice(0, FLAG_CONVERSION_SEARCH_MAX_MOVES)
+  if (candidates.length === 0) return null
+
+  const deadline = now() + Math.max(30, timeBudgetMs)
+  const drawBoard = sampleBoard ?? (() => sampleBoardFromBelief(game, belief, rng))
+  const samples = sampleDistinctBoards(drawBoard, 2, belief)
+  const tables = samples.map(() => new TranspositionTable(8_000))
+  const quiescenceTables = samples.map(() => new TranspositionTable(8_000))
+  const quiescenceDepth = Math.min(2, tuning.quiescenceEndgameDepth)
+  let bestMove: Move | null = null
+  let bestScore = -Infinity
+
+  for (const { move } of candidates) {
+    if (now() >= deadline) break
+    const context: SearchContext = { timedOut: false }
+    let totalScore = 0
+    let completedSamples = 0
+    for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex += 1) {
+      const sampled: GameState = { ...game, board: samples[sampleIndex] }
+      const { child, bonus } = applyWithFlagBonus(sampled, move, seat)
+      totalScore +=
+        search(
+          child,
+          seat,
+          FLAG_CONVERSION_SEARCH_DEPTH - 1,
+          -Infinity,
+          Infinity,
+          deadline,
+          context,
+          tables[sampleIndex],
+          quiescenceTables[sampleIndex],
+          quiescenceDepth,
+          tuning,
+        ) + bonus
+      if (context.timedOut) break
+      completedSamples += 1
+    }
+    if (context.timedOut || completedSamples !== samples.length) break
+    const score = totalScore / samples.length
+    if (score > bestScore) {
+      bestScore = score
+      bestMove = move
+    }
+    if (score >= 50_000) break
+  }
+
+  if (!bestMove || bestScore < FLAG_CONVERSION_SCORE_THRESHOLD) return null
   return bestMove
 }

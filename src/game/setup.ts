@@ -125,6 +125,107 @@ export const validateLayout = (seat: Seat, layout: Layout): SetupValidationError
   return errors
 }
 
+export type LayoutRiskCode = 'flag-weak' | 'commander-front' | 'bombs-away'
+
+export interface LayoutRisk {
+  code: LayoutRiskCode
+  message: string
+  nodeIds: string[]
+}
+
+const FLAG_GUARD_TYPES = new Set<PieceType>([
+  'mine',
+  'bomb',
+  'commander',
+  'armyCommander',
+  'divisionCommander',
+])
+
+const FRONT_FORCE_TYPES = new Set<PieceType>(['commander', 'armyCommander'])
+
+const BOMB_ANCHOR_TYPES = new Set<PieceType>([
+  'commander',
+  'armyCommander',
+  'divisionCommander',
+])
+
+const BOMB_FAR_DISTANCE = 3
+
+const nodeTypes = (layout: Layout, type: PieceType): string[] =>
+  Object.entries(layout)
+    .filter(([, value]) => value === type)
+    .map(([id]) => id)
+
+// 阵型风险仅用于提示，不参与硬性校验，也不阻止完成调度
+export const evaluateLayoutRisks = (seat: Seat, layout: Layout): LayoutRisk[] => {
+  const risks: LayoutRisk[] = []
+
+  const flagNode = nodeTypes(layout, 'flag')[0]
+  const flag = flagNode ? nodesById[flagNode] : null
+  if (flag && flag.seat === seat) {
+    // 大本营相邻的道路格：同排左右与正前方一格
+    const adjacent = (
+      [
+        [flag.r, flag.c - 1],
+        [flag.r, flag.c + 1],
+        [flag.r + 1, flag.c],
+      ] as Array<[number, number]>
+    )
+      .filter(([r, c]) => r >= 0 && r <= 5 && c >= 0 && c <= 4)
+      .map(([r, c]) => homeNodeId(seat, r, c))
+      .filter((id) => nodesById[id] && nodesById[id].kind !== 'camp')
+    const guards = adjacent.filter((id) => {
+      const type = layout[id]
+      return type !== undefined && FLAG_GUARD_TYPES.has(type)
+    })
+    if (guards.length === 0) {
+      risks.push({
+        code: 'flag-weak',
+        message: '军旗附近缺少地雷、炸弹或大子',
+        nodeIds: [flagNode, ...adjacent],
+      })
+    }
+  }
+
+  const frontForces = Object.entries(layout)
+    .filter(([id, type]) => {
+      const node = nodesById[id]
+      return node?.seat === seat && node.r === 5 && FRONT_FORCE_TYPES.has(type)
+    })
+    .map(([id]) => id)
+  if (frontForces.length > 0) {
+    risks.push({
+      code: 'commander-front',
+      message: '司令或军长位于最前排，开局容易被针对',
+      nodeIds: frontForces,
+    })
+  }
+
+  const bombs = nodeTypes(layout, 'bomb')
+  const anchors = Object.entries(layout)
+    .filter(([id, type]) => nodesById[id]?.seat === seat && BOMB_ANCHOR_TYPES.has(type))
+    .map(([id]) => nodesById[id])
+  if (bombs.length === 2 && anchors.length > 0) {
+    const farBombs = bombs.filter((id) => {
+      const node = nodesById[id]
+      return node
+        ? anchors.every(
+            (anchor) => Math.abs(anchor.r - node.r) + Math.abs(anchor.c - node.c) > BOMB_FAR_DISTANCE,
+          )
+        : false
+    })
+    if (farBombs.length === bombs.length) {
+      risks.push({
+        code: 'bombs-away',
+        message: '两枚炸弹都远离司令 / 军长',
+        nodeIds: [...bombs, ...anchors.map((node) => node.id)],
+      })
+    }
+  }
+
+  return risks
+}
+
 export const layoutErrorsForNodes = (errors: SetupValidationError[]): Set<string> => {
   const set = new Set<string>()
   for (const error of errors) {

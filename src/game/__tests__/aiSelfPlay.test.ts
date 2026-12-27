@@ -32,6 +32,9 @@ describe('离线自对弈调参', () => {
     expect(first.moves).toBeLessThanOrEqual(8)
     expect(first.truncated).toBe(first.winner === null)
     expect(first.teamMaterial).toHaveLength(2)
+    expect(first.teamMetrics).toHaveLength(2)
+    expect(first.teamMetrics[0].flagWin).toBeGreaterThanOrEqual(0)
+    expect(first.teamMetrics[1].engineerMoves).toBeGreaterThanOrEqual(0)
     expect(first.activation.randomMoves).toBe(first.moves)
     expect(first.activation.openingBookMoves).toBe(0)
   })
@@ -56,7 +59,40 @@ describe('离线自对弈调参', () => {
       expect(item.wins + item.losses + item.draws).toBe(1)
       expect(item.score).toBeGreaterThanOrEqual(0)
       expect(item.score).toBeLessThanOrEqual(1)
+      expect(item.attackMetrics).toBeDefined()
+      expect(item.attackMetrics?.flagWins).toBeGreaterThanOrEqual(0)
+      expect(item.attackMetrics?.engineerAttacks).toBeGreaterThanOrEqual(0)
     }
+  })
+
+  it('离线调参按候选与局次上报进度', () => {
+    const events: Array<{
+      candidateId: string
+      game: number
+      games: number
+      moves: number
+      durationMs: number
+    }> = []
+    runOfflineTuning({
+      seed: 3,
+      gamesPerCandidate: 2,
+      difficulty: 'random',
+      visibility: 'open',
+      maxMoves: 4,
+      candidates: [
+        { id: 'baseline', tuning: {} },
+        { id: 'copy', tuning: {} },
+      ],
+      onProgress: (progress) => events.push(progress),
+    })
+    expect(events).toHaveLength(4)
+    expect(events.map((event) => `${event.candidateId}:${event.game}/${event.games}`)).toEqual([
+      'baseline:1/2',
+      'baseline:2/2',
+      'copy:1/2',
+      'copy:2/2',
+    ])
+    expect(events.every((event) => event.moves >= 0 && event.durationMs >= 0)).toBe(true)
   })
 
   it('自动写回仅在候选权重严格优于 baseline 时生效', () => {

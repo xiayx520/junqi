@@ -1,7 +1,7 @@
 import { homeNodeId, nodesById, railNodeIds, roadAdjacency } from './board.ts'
 import { isEndgame } from './aiEndgame.ts'
 import { resolveTuning, type AiTuning, type KnowledgeCategory, type KnowledgeRuleMeta } from './aiTuning.ts'
-import type { BoardNode, GameState, Move, Piece, Seat } from './types.ts'
+import type { BoardNode, GameState, Move, MoveRecord, Piece, Seat } from './types.ts'
 
 // 开局库作用范围：总步数前 24 步（约每家 6 步）
 export const OPENING_PLIES = 24
@@ -26,6 +26,8 @@ export interface OpeningContext {
   moveDelta: number
   // 己方大子列分布：负值偏左翼，正值偏右翼，接近 0 偏中路
   wingBias: number
+  // 本座位上一步是否也是移动这枚棋子（轮转制需要读本座位历史，不能只看全场 record）
+  repeatedPiece: boolean
 }
 
 export interface OpeningRule extends KnowledgeRuleMeta {
@@ -66,11 +68,12 @@ export const OPENING_RULES: OpeningRule[] = [
   },
   {
     id: 'campControl',
-    description: '行营是开局阶段的优质落点',
+    description: '行营是开局阶段的优质落点，但工兵不因此无目的扎堆',
     category: 'mobility',
     phase: 'opening',
     weight: 1,
-    bonus: ({ to }) => (to.kind === 'camp' ? 1.8 : 0),
+    bonus: ({ to, attacker }) =>
+      to.kind === 'camp' ? (attacker.type === 'engineer' ? 0.35 : 1.4) : 0,
   },
   {
     id: 'centerControl',
@@ -78,30 +81,31 @@ export const OPENING_RULES: OpeningRule[] = [
     category: 'mobility',
     phase: 'opening',
     weight: 1,
-    bonus: ({ to }) => (to.kind === 'center' ? 0.8 : 0),
+    bonus: ({ to, attacker }) =>
+      to.kind === 'center' ? (attacker.type === 'engineer' ? 0.15 : 0.8) : 0,
   },
   {
     id: 'railMobility',
-    description: '铁路机动力：工兵收益最大，司令次之',
+    description: '铁路机动力：保留少量机动偏好，不再让工兵为了上铁路而反复绕行',
     category: 'mobility',
     phase: 'opening',
     weight: 1,
     bonus: ({ to, attacker }) => {
       if (!railNodeIds.has(to.id)) return 0
-      if (attacker.type === 'engineer') return 2.2
+      if (attacker.type === 'engineer') return 0.15
       if (attacker.type === 'commander') return 0.8
       return 0.5
     },
   },
   {
     id: 'engineerDeploy',
-    description: '后备工兵开局尽快接上铁路网',
+    description: '后备工兵只保留少量接上铁路网的启动偏好',
     category: 'mobility',
     phase: 'opening',
     weight: 1,
     bonus: ({ attacker, fromHome, from, move }) =>
       attacker.type === 'engineer' && fromHome && from.r <= 1 && railNodeIds.has(move.to)
-        ? 1.2
+        ? 0.2
         : 0,
   },
   {
@@ -141,11 +145,12 @@ export const OPENING_RULES: OpeningRule[] = [
   },
   {
     id: 'repeatMove',
-    description: '避免同一枚棋子连续来回移动',
+    description: '避免同一枚棋子连续来回移动，工兵无目的绕行惩罚更重',
     category: 'tempo',
     phase: 'opening',
     weight: 1,
-    bonus: ({ game, attacker }) => (game.record?.pieceId === attacker.id ? -0.6 : 0),
+    bonus: ({ repeatedPiece, attacker }) =>
+      repeatedPiece ? (attacker.type === 'engineer' ? -1.4 : -0.6) : 0,
   },
   {
     id: 'bigPieceRhythm',
@@ -162,26 +167,26 @@ export const OPENING_RULES: OpeningRule[] = [
   },
   {
     id: 'engineerRailChain',
-    description: '工兵沿铁路连续机动或进入行营待机',
+    description: '工兵沿铁路连续机动或进入行营待机，只保留很小的机动偏好',
     category: 'mobility',
     phase: 'opening',
     weight: 1,
     bonus: ({ attacker, from, to }) => {
       if (attacker.type !== 'engineer') return 0
       let value = 0
-      if (railNodeIds.has(from.id) && railNodeIds.has(to.id)) value += 0.7
-      if (to.kind === 'camp') value += 0.5
+      if (railNodeIds.has(from.id) && railNodeIds.has(to.id)) value += 0.15
+      if (to.kind === 'camp') value += 0.1
       return value
     },
   },
   {
     id: 'engineerCenter',
-    description: '工兵开局进入中央节点便于快速转场排雷',
+    description: '工兵开局进入中央节点只保留很小偏好',
     category: 'mobility',
     phase: 'opening',
     weight: 1,
     bonus: ({ attacker, to }) =>
-      attacker.type === 'engineer' && to.kind === 'center' ? 0.5 : 0,
+      attacker.type === 'engineer' && to.kind === 'center' ? 0.1 : 0,
   },
   {
     id: 'smallPieceScreen',
@@ -252,11 +257,23 @@ export const buildOpeningContext = (
   game: GameState,
   seat: Seat,
   move: Move,
+  records?: readonly MoveRecord[],
 ): OpeningContext | null => {
   const attacker = game.board[move.from]
   const from = nodesById[move.from]
   const to = nodesById[move.to]
   if (!attacker || attacker.owner !== seat || !from || !to) return null
+  let lastOwnPieceId: string | null = null
+  if (records && records.length > 0) {
+    let latestIndex = -1
+    for (const record of records) {
+      if (record.seat !== seat || record.index < latestIndex) continue
+      latestIndex = record.index
+      lastOwnPieceId = record.pieceId
+    }
+  } else if (game.record?.seat === seat) {
+    lastOwnPieceId = game.record.pieceId
+  }
   const flagNodes = Object.entries(game.board)
     .filter(([, piece]) => piece?.owner === seat && piece.type === 'flag')
     .map(([nodeId]) => nodeId)
@@ -286,6 +303,7 @@ export const buildOpeningContext = (
     staysNearFlag: flagNodes.some((nodeId) => roadAdjacency[nodeId]?.includes(move.to)),
     moveDelta: forwardDelta(from.r, to.r),
     wingBias,
+    repeatedPiece: lastOwnPieceId === attacker.id,
   }
 }
 
@@ -299,13 +317,14 @@ export const openingBonus = (
   seat: Seat,
   move: Move,
   tuningOverrides?: Partial<AiTuning>,
+  records?: readonly MoveRecord[],
 ): number => {
   if (game.moveCount >= OPENING_PLIES) return 0
   // 残局不参与开局偏好
-  if (isEndgame(game)) return 0
+  if (isEndgame(game, tuningOverrides)) return 0
   // 吃子交给战术评估处理，开局库不干预
   if (game.board[move.to]) return 0
-  const context = buildOpeningContext(game, seat, move)
+  const context = buildOpeningContext(game, seat, move, records)
   if (!context) return 0
 
   const tuning = resolveTuning(tuningOverrides)

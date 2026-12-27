@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AiController } from './components/AiController'
+import { BattleResultCard } from './components/BattleResultCard'
 import { Board } from './components/Board'
 import { ChatPanel } from './components/ChatPanel'
+import { DialogueLayer } from './components/DialogueLayer'
 import { HandoffOverlay } from './components/HandoffOverlay'
 import { Modals } from './components/Modals'
 import { PlayerCard } from './components/PlayerCard'
@@ -15,6 +17,7 @@ import { Toast } from './components/Toast'
 import { TopBar } from './components/TopBar'
 import type { Seat } from './game/types'
 import { useJunqi } from './store/gameStore'
+import { applyVisualSettingsToDocument } from './theme/applyVisualSettings'
 import { BOARD_SIZE, SCENE_H, SCENE_W } from './ui/constants'
 import {
   DEFAULT_MOBILE_ZOOM,
@@ -263,6 +266,8 @@ function MobileBoardStage({
           </div>
         )}
       </div>
+      <DialogueLayer mobile />
+      <BattleResultCard />
     </div>
   )
 }
@@ -272,10 +277,45 @@ export default function App() {
   const mobile = useIsMobile()
   const stage = useJunqi((state) => state.stage)
   const mode = useJunqi((state) => state.settings.mode)
+  const colorBlindAssist = useJunqi((state) => state.settings.colorBlindAssist)
+  const animationLevel = useJunqi((state) => state.settings.animationLevel)
+  const lowPerformanceMode = useJunqi((state) => state.settings.lowPerformanceMode)
+  const theme = useJunqi((state) => state.settings.theme)
+  const pieceSkin = useJunqi((state) => state.settings.pieceSkin)
+  const materialTexture = useJunqi((state) => state.settings.materialTexture)
+  const highContrast = useJunqi((state) => state.settings.highContrast)
+  const uiScale = useJunqi((state) => state.settings.uiScale)
+  const pieceFontSize = useJunqi((state) => state.settings.pieceFontSize)
+  useLayoutEffect(() => {
+    applyVisualSettingsToDocument({
+      theme,
+      pieceSkin,
+      materialTexture,
+      colorBlindAssist,
+      animationLevel,
+      lowPerformanceMode,
+      highContrast,
+      uiScale,
+      pieceFontSize,
+    })
+  }, [
+    theme,
+    pieceSkin,
+    materialTexture,
+    colorBlindAssist,
+    animationLevel,
+    lowPerformanceMode,
+    highContrast,
+    uiScale,
+    pieceFontSize,
+  ])
   const replaying = useJunqi((state) => state.replayIndex !== null)
-  const chatMessages = useJunqi((state) => state.chatMessages)
+  const latestChatId = useJunqi((state) =>
+    state.chatMessages.length > 0
+      ? state.chatMessages[state.chatMessages.length - 1].id
+      : 0,
+  )
   const chatRoomId = useJunqi((state) => state.roomId)
-  const mySeat = useJunqi((state) => state.mySeat)
   const [panel, setPanel] = useState<'none' | 'stats' | 'chat'>('none')
   const [boardZoom, setBoardZoom] = useState<MobileZoomState>(() => readMobileZoomState())
   const boardZoomed = boardZoom.scale > 1.05
@@ -293,7 +333,6 @@ export default function App() {
   useEffect(() => {
     writeMobileZoomState(boardZoom)
   }, [boardZoom])
-  const latestChatId = chatMessages.length > 0 ? chatMessages[chatMessages.length - 1].id : 0
   const [chatRead, setChatRead] = useState<{ roomId: string | null; readId: number }>({
     roomId: chatRoomId,
     readId: 0,
@@ -309,15 +348,50 @@ export default function App() {
     document.title = '四国军棋 · 角色版'
   }, [])
 
+  // 复盘快捷键：← / → 步进，空格播放 / 暂停；弹窗打开或输入框聚焦时不拦截
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+      const state = useJunqi.getState()
+      if (state.stage !== 'end' || state.replayIndex === null || state.modal !== 'none') return
+      const target = event.target as HTMLElement | null
+      if (target) {
+        const tag = target.tagName
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target.isContentEditable
+        ) {
+          return
+        }
+      }
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        state.setReplayIndex(state.replayIndex - 1)
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        state.setReplayIndex(state.replayIndex + 1)
+      } else if (event.key === ' ' || event.code === 'Space') {
+        event.preventDefault()
+        if (event.repeat) return
+        state.toggleAutoPlay()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
   const showChat = mode === 'online' || replaying
   // 联机房间退出或复盘结束后，聊天面板不再存在，避免留下空抽屉
   const activePanel = panel === 'chat' && !showChat ? 'none' : panel
   // 移动端聊天是抽屉：关闭时统计他人发来的未读消息，在「聊天」按钮上显示
-  const unreadChat =
-    mobile && showChat && activePanel !== 'chat'
-      ? chatMessages.filter((message) => message.id > readChatId && message.seat !== mySeat)
-          .length
-      : 0
+  const unreadChat = useJunqi((state) => {
+    if (!mobile || !showChat || activePanel === 'chat') return 0
+    return state.chatMessages.filter(
+      (message) => message.id > readChatId && message.seat !== state.mySeat,
+    ).length
+  })
   const closePanel = () => {
     if (activePanel === 'chat') markChatRead()
     setPanel('none')
@@ -419,11 +493,13 @@ export default function App() {
             <>
               {playerCards}
               <Board />
+              <BattleResultCard />
               <StatsPanel />
               <SideActions />
               <StepPanel />
               <ChatPanel />
               <QuickChat />
+              <DialogueLayer />
               <SetupBar />
               <HandoffOverlay />
               <AiController />

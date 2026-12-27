@@ -2,12 +2,22 @@ import { nodesById, railNodeIds } from './board.ts'
 import { findMovePath, getAllLegalMoves } from './moves.ts'
 import { teamOf } from './pieces.ts'
 import { resolveCombat } from './engine.ts'
-import { buildBelief, createBeliefSampler, type BeliefModel } from './aiBelief.ts'
+import { buildBelief, collectHistoryRecords, createBeliefSampler, type BeliefModel, type LayoutPriorMode } from './aiBelief.ts'
 import { chooseMcts } from './aiSearch.ts'
-import { chooseEndgameSearch, shouldUseEndgameSearch } from './aiEndgameSearch.ts'
+import {
+  chooseFlagConversionSearch,
+  chooseEndgameSearch,
+  shouldUseEndgameSearch,
+  shouldUseFlagConversionSearch,
+} from './aiEndgameSearch.ts'
 import { materialEval, PIECE_VALUE, quickMoveScore } from './aiEval.ts'
 import { openingBonus } from './aiBook.ts'
-import { tacticalBonus } from './aiTactics.ts'
+import {
+  flagConversionBonus,
+  offenseObjectiveBonus,
+  repetitionPenalty,
+  tacticalBonus,
+} from './aiTactics.ts'
 import { analyzeThreats } from './aiThreats.ts'
 import { analyzeOpponentStyles, styleAdjustment, type StyleModel } from './aiStyle.ts'
 import { endgameEval, isEndgame } from './aiEndgame.ts'
@@ -36,6 +46,10 @@ const SHALLOW_REPLIES = 4
 // 接近 70 步无吃子和棋时，根据领先/落后调整吃子倾向
 const DRAW_WARNING_MOVES = 55
 
+export interface AiMoveTrace {
+  flagConversionMoves: number
+}
+
 export interface AiMoveOptions {
   difficulty?: AiDifficulty
   rng?: () => number
@@ -44,13 +58,19 @@ export interface AiMoveOptions {
   // 压缩后的战报记录，优先于 history；Web Worker 走这条路径
   records?: MoveRecord[]
   timeBudgetMs?: number
+  // 单机电脑使用规则化 AI 阵型先验；联机代管默认使用温和通用先验
+  layoutPrior?: LayoutPriorMode
+  layoutPriorSeats?: readonly Seat[]
   // 离线自对弈调参时覆盖知识库 / 战术权重；默认使用标准权重
   tuning?: Partial<AiTuning>
+  // 调用方传入可变对象时记录结构化搜索是否接管过当前着法
+  trace?: AiMoveTrace
 }
 
 type Rng = () => number
 
 const teamOfSeat = (game: GameState, seat: Seat) => game.teams?.[seat] ?? teamOf(seat)
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
 const opponentsOf = (game: GameState, seat: Seat): Seat[] =>
   ([0, 1, 2, 3] as Seat[]).filter(
@@ -107,12 +127,13 @@ const evaluateBoard = (
   flagCaptured: boolean,
   endgame: boolean,
   teams?: Record<Seat, Team>,
+  tuning?: Partial<AiTuning>,
 ): number =>
   flagCaptured
     ? 1_000_000
     : endgame
-      ? endgameEval(board, seat, teams)
-      : materialEval(board, seat, teams)
+      ? endgameEval(board, seat, teams, tuning)
+      : materialEval(board, seat, teams, tuning)
 
 interface TeammateIntent {
   target: string
@@ -209,13 +230,21 @@ const heuristicScores = (
   belief: BeliefModel,
   style: StyleModel | undefined,
   tuning: AiTuning,
+  records?: readonly MoveRecord[],
 ): number[] => {
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   return moves.map((move) => {
     let total = 0
     for (const sample of samples) {
       const simulation = simulateMove(sample, move)
-      total += evaluateBoard(simulation.board, seat, simulation.flagCaptured, endgame, game.teams)
+      total += evaluateBoard(
+        simulation.board,
+        seat,
+        simulation.flagCaptured,
+        endgame,
+        game.teams,
+        tuning,
+      )
     }
     let score = total / samples.length
 
@@ -231,31 +260,29 @@ const heuristicScores = (
       }
     }
 
-    // 避免同一枚棋子在原地反复折返
-    if (
-      game.record?.seat === seat &&
-      game.lastMove &&
-      move.from === game.lastMove.to &&
-      move.to === game.lastMove.from
-    ) {
-      score -= 15
-    }
-    if (nodesById[move.to]?.kind === 'camp') score += 3
-    if (nodesById[move.to]?.kind === 'center') score += 0.6
+    // 使用本座位完整走子历史避免同子来回折返与无进展绕圈
     const movingPiece = (samples[0] ?? game.board)[move.from]
+    score += repetitionPenalty(game, seat, move, belief, records)
+    if (nodesById[move.to]?.kind === 'center') score += 0.6
     if (railNodeIds.has(move.to)) {
-      score +=
-        movingPiece?.type === 'engineer' ? 1.5 : movingPiece?.type === 'commander' ? 0.8 : 0.4
+      // 工兵上铁路不再无条件加分：只在朝分配的排雷 / 高疑似炸弹目标推进时
+      // 由 engineerTargetApproachBonus 给分，避免无目的铁路空走。
+      if (movingPiece?.type === 'commander') score += 0.8
+      else if (movingPiece?.type !== 'engineer') score += 0.4
     }
     score += coordinationAdjust(move, samples[0] ?? game.board, coordination)
     // 规则型开局库只对非吃子着法提供小幅偏好，不覆盖战术评估
-    score += openingBonus(game, seat, move, tuning)
+    score += openingBonus(game, seat, move, tuning, records)
     // 残局知识库：拆雷、抢旗、护旗与机动偏好
     if (endgame) {
       score += endgameKnowledgeBonus(game, seat, move, belief, tuning)
     }
     // 工兵排雷、炸弹换大棋的战术偏好
-    score += tacticalBonus(game, seat, move, belief) * tuning.tacticalWeight
+    score += tacticalBonus(game, seat, move, belief, records) * tuning.tacticalWeight
+    // 全程进攻目标：向敌方军旗候选 / 已亮军旗推进，避免中盘只在家调动
+    score += offenseObjectiveBonus(game, seat, move, belief, records) * tuning.attackObjectiveWeight
+    // 夺旗收束：直接夺旗、占军旗邻位、清理守旗子与压缩候选位的独立目标
+    score += flagConversionBonus(game, seat, move, belief, tuning)
     // 对手风格倾向：爱进攻则回防，偏稳则前出探路
     score += styleAdjustment(game, seat, move, style?.team) * tuning.styleWeight
     // 近似着法之间保留少量随机性，避免每局完全相同的走法
@@ -275,9 +302,10 @@ const refineThreatScores = (
   moves: Move[],
   scores: number[],
   samples: Board[],
+  tuning: AiTuning,
 ): void => {
   if (samples.length === 0) return
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   const topLimit = Math.min(
     endgame ? THREAT_ENDGAME_TOP_MOVES : THREAT_TOP_MOVES,
     moves.length,
@@ -296,7 +324,7 @@ const refineThreatScores = (
       if (simulation.flagCaptured) continue
       loss += analyzeThreats(game, seat, simulation.board).loss
     }
-    scores[index] -= loss / boards.length
+    scores[index] -= (loss / boards.length) * tuning.rootThreatWeight
   }
 }
 
@@ -326,8 +354,9 @@ const chooseShallow = (
   belief: BeliefModel,
   style: StyleModel | undefined,
   tuning: AiTuning,
+  records?: readonly MoveRecord[],
 ): Move => {
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   const base = heuristicScores(
     game,
     seat,
@@ -338,8 +367,9 @@ const chooseShallow = (
     belief,
     style,
     tuning,
+    records,
   )
-  refineThreatScores(game, seat, moves, base, samples)
+  refineThreatScores(game, seat, moves, base, samples, tuning)
   const topLimit = endgame ? tuning.endgameShallowTopMoves : SHALLOW_TOP_MOVES
   const ranked = moves
     .map((move, index) => ({ move, index, score: base[index] }))
@@ -360,7 +390,7 @@ const chooseShallow = (
         flagWin = true
         break
       }
-      let value = evaluateBoard(after.board, seat, false, endgame, game.teams)
+      let value = evaluateBoard(after.board, seat, false, endgame, game.teams, tuning)
       const replyState: GameState = { ...game, board: after.board }
       for (const enemy of enemies) {
         // 按快速评估挑出对手威胁最大的应手，再逐一计算最坏局面
@@ -374,7 +404,7 @@ const chooseShallow = (
             value,
             simulation.flagCaptured
               ? -1_000_000
-              : evaluateBoard(simulation.board, seat, false, endgame, game.teams),
+              : evaluateBoard(simulation.board, seat, false, endgame, game.teams, tuning),
           )
         }
       }
@@ -417,14 +447,17 @@ export const chooseAiMove = (
     return moves[Math.floor(rng() * moves.length)] ?? moves[0]
   }
 
+  // 合并完整战报与本座位走子历史：信念、防折返与推进判断共用同一份按步数去重的记录
+  const records = collectHistoryRecords(game, options.history ?? [], options.records ?? [])
   const belief: BeliefModel = buildBelief(
     game,
     seat,
     visibility,
-    options.history ?? [],
-    options.records,
+    [],
+    records,
+    { layoutPrior: options.layoutPrior, layoutPriorSeats: options.layoutPriorSeats },
   )
-  const endgame = isEndgame(game)
+  const endgame = isEndgame(game, tuning)
   // 粒子滤波采样器：本回合只生成一次粒子池，后续残局搜索 / MCTS / 启发式共用
   const sampler = createBeliefSampler(game, belief, rng, {
     poolSize: endgame ? 96 : 64,
@@ -436,8 +469,31 @@ export const chooseAiMove = (
       difficulty === 'heuristic'
         ? Math.min(options.timeBudgetMs ?? 800, 400)
         : (options.timeBudgetMs ?? 800)
-    const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget, sampler, tuning)
+    const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget, sampler, tuning, records)
     if (endgameMove) return endgameMove
+  }
+  let remainingBudget = options.timeBudgetMs ?? 800
+  // 残局夺旗验证：只接管明确的立即/两步强制夺旗，未验证成功仍交回原难度搜索
+  if (shouldUseFlagConversionSearch(game, seat, belief, tuning)) {
+    const startedAt = now()
+    const budgetBase = Number.isFinite(remainingBudget) ? Math.min(remainingBudget, 1600) : 1600
+    const conversionBudget = Math.min(120, Math.max(40, Math.floor(budgetBase * 0.08)))
+    const flagMove = chooseFlagConversionSearch(
+      game,
+      seat,
+      belief,
+      rng,
+      conversionBudget,
+      sampler,
+      tuning,
+    )
+    if (flagMove) {
+      if (options.trace) options.trace.flagConversionMoves += 1
+      return flagMove
+    }
+    if (Number.isFinite(remainingBudget)) {
+      remainingBudget = Math.max(120, remainingBudget - (now() - startedAt))
+    }
   }
   if (difficulty === 'mcts') {
     return chooseMcts(
@@ -445,11 +501,12 @@ export const chooseAiMove = (
       seat,
       belief,
       rng,
-      options.timeBudgetMs ?? 800,
+      remainingBudget,
       tuning.mctsMaxIterations,
       sampler,
       style,
       tuning,
+      records,
     )
   }
 
@@ -468,7 +525,7 @@ export const chooseAiMove = (
   const coordination = buildCoordination(game, seat, samples)
 
   if (difficulty === 'search') {
-    return chooseShallow(game, seat, moves, samples, rng, coordination, belief, style, tuning)
+    return chooseShallow(game, seat, moves, samples, rng, coordination, belief, style, tuning, records)
   }
   const scores = heuristicScores(
     game,
@@ -480,7 +537,8 @@ export const chooseAiMove = (
     belief,
     style,
     tuning,
+    records,
   )
-  refineThreatScores(game, seat, moves, scores, samples)
+  refineThreatScores(game, seat, moves, scores, samples, tuning)
   return chooseBest(moves, scores, rng)
 }

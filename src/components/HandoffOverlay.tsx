@@ -1,19 +1,57 @@
+import { memo } from 'react'
+import { findUnlockItem } from '../content/unlocks'
+import { deriveSeatEmotions } from '../game/emotions'
 import { useJunqi } from '../store/gameStore'
 import { Avatar } from './Avatar'
+import { UnlockGlyph } from './UnlockGlyph'
 
-export function HandoffOverlay() {
-  const state = useJunqi()
-  const handoff = state.handoff
+export const HandoffOverlay = memo(function HandoffOverlay() {
+  const handoff = useJunqi((state) => state.handoff)
+  const profiles = useJunqi((state) => state.profiles)
+  const lastDispatchSeat = useJunqi((state) => state.lastDispatchSeat)
+  const visibility = useJunqi((state) => state.settings.visibility)
+  const avatarAnimate = useJunqi((state) => state.settings.avatarAnimate)
+  const animationLevel = useJunqi((state) => state.settings.animationLevel)
+  const lowPerformanceMode = useJunqi((state) => state.settings.lowPerformanceMode)
+  const stage = useJunqi((state) => state.stage)
+  const game = useJunqi((state) => state.game)
+  const replayIndex = useJunqi((state) => state.replayIndex)
+  const dismissHandoff = useJunqi((state) => state.dismissHandoff)
+  const cancelDispatch = useJunqi((state) => state.cancelDispatch)
+  const handoffSeat = handoff?.seat ?? 0
+  const equipped = useJunqi((state) => state.progress.equipped[handoffSeat])
   if (!handoff) return null
-  const profile = state.profiles.find((item) => item.seat === handoff.seat)
+  const profile = profiles.find((item) => item.seat === handoff.seat)
   const dispatchedProfile =
-    handoff.kind === 'setup' && state.lastDispatchSeat !== null
-      ? state.profiles.find((item) => item.seat === state.lastDispatchSeat)
+    handoff.kind === 'setup' && lastDispatchSeat !== null
+      ? profiles.find((item) => item.seat === lastDispatchSeat)
       : null
+  const emotion = deriveSeatEmotions({
+    stage,
+    game,
+    // 交接幕布本身会遮住棋盘；允许轮到接手的座位显示“思考”，但不补弹得意
+    handoff: null,
+    replayIndex,
+    viewerSeat: handoff.seat,
+    visibility,
+    lastMoveRecord: null,
+  })[handoff.seat].emotion
+  const avatarMotion = avatarAnimate && animationLevel !== 'reduced' && !lowPerformanceMode
 
   return (
     <div className="handoff">
-      <div className="handoff-panel">
+      <div
+        className={`handoff-panel${equipped.frame ? ` ${equipped.frame}` : ''}`}
+      >
+        {equipped.frame && <div className="card-frame" aria-hidden="true" />}
+        {equipped.badge && (
+          <span
+            className={`collect-badge handoff-badge ${equipped.badge}`}
+            title={findUnlockItem(equipped.badge)?.name}
+          >
+            <UnlockGlyph id={equipped.badge} />
+          </span>
+        )}
         <div className="handoff-kicker">
           {handoff.kind === 'setup' ? '布阵交接' : '回合交接'}
         </div>
@@ -22,7 +60,7 @@ export function HandoffOverlay() {
         )}
         <h2>请将设备交给</h2>
         <div className="handoff-avatar">
-          <Avatar variant={profile?.avatar ?? 0} />
+          <Avatar variant={profile?.avatar ?? 0} emotion={emotion} animate={avatarMotion} />
         </div>
         <div className="handoff-name">{profile?.name ?? '玩家'}</div>
         <div className="handoff-role">
@@ -31,18 +69,18 @@ export function HandoffOverlay() {
         <p className="handoff-tip">
           {handoff.kind === 'setup'
             ? '上一位玩家已完成调度，请下一位继续布阵。'
-            : state.settings.visibility === 'open'
+            : visibility === 'open'
               ? '当前为全明模式，四家棋子均可见。'
               : '棋盘已遮蔽，请勿偷看其他玩家的暗子。'}
         </p>
-        <button type="button" className="btn btn-orange handoff-btn" onClick={() => state.dismissHandoff()}>
+        <button type="button" className="btn btn-orange handoff-btn" onClick={() => dismissHandoff()}>
           我已准备好
         </button>
-        {handoff.kind === 'setup' && state.lastDispatchSeat !== null && (
+        {handoff.kind === 'setup' && lastDispatchSeat !== null && (
           <button
             type="button"
             className="btn btn-ghost handoff-cancel"
-            onClick={() => state.cancelDispatch()}
+            onClick={() => cancelDispatch()}
           >
             取消调度
           </button>
@@ -50,4 +88,4 @@ export function HandoffOverlay() {
       </div>
     </div>
   )
-}
+})

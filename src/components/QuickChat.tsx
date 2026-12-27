@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { useJunqi } from '../store/gameStore'
 
@@ -19,17 +19,22 @@ const QUICK_PHRASES = [
   '和你合作真是太愉快啦。',
 ]
 
-export function QuickChat() {
-  const state = useJunqi()
+export const QuickChat = memo(function QuickChat() {
+  const mode = useJunqi((state) => state.settings.mode)
+  const roomId = useJunqi((state) => state.roomId)
+  const stage = useJunqi((state) => state.stage)
+  const replayIndex = useJunqi((state) => state.replayIndex)
+  const handoffActive = useJunqi((state) => state.handoff !== null)
+  const gameLive = useJunqi((state) => state.game?.winner == null)
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   // 联机进入房间后即可使用；本地热座 / 单机仍只在对局中显示
-  const onlineRoom = state.settings.mode === 'online' && state.roomId !== null
+  const onlineRoom = mode === 'online' && roomId !== null
   const localPlay =
-    state.stage === 'play' &&
-    state.replayIndex === null &&
-    !state.handoff &&
-    state.game?.winner == null
+    stage === 'play' &&
+    replayIndex === null &&
+    !handoffActive &&
+    gameLive
   const visible = onlineRoom || localPlay
 
   useEffect(() => {
@@ -58,15 +63,16 @@ export function QuickChat() {
   if (!visible) return null
 
   const send = (text: string) => {
-    if (state.settings.mode === 'online') {
-      if (state.roomId) state.sendChat(text)
+    const current = useJunqi.getState()
+    if (current.settings.mode === 'online') {
+      if (current.roomId) current.sendChat(text)
     } else {
-      const localSeat = state.settings.mode === 'ai' ? HUMAN_SEAT : state.game?.turn
+      const localSeat = current.settings.mode === 'ai' ? HUMAN_SEAT : current.game?.turn
       const name =
         localSeat === undefined || localSeat === null
           ? null
-          : state.profiles.find((profile) => profile.seat === localSeat)?.name
-      state.showToast(name ? `${name}：${text}` : text)
+          : current.profiles.find((profile) => profile.seat === localSeat)?.name
+      current.showToast(name ? `${name}：${text}` : text)
     }
     setOpen(false)
   }
@@ -115,4 +121,4 @@ export function QuickChat() {
       )}
     </div>
   )
-}
+})

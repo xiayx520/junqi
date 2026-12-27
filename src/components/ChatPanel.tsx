@@ -1,11 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useJunqi } from '../store/gameStore'
 
 // 联机时展示房间聊天；复盘时额外提供逐步评论，本地模式只在复盘时显示评论
-export function ChatPanel() {
-  const state = useJunqi()
-  const online = state.settings.mode === 'online'
-  const replaying = state.replayIndex !== null
+export const ChatPanel = memo(function ChatPanel() {
+  const online = useJunqi((state) => state.settings.mode === 'online')
+  const replayIndex = useJunqi((state) => state.replayIndex)
+  const timelineLength = useJunqi((state) => state.timeline.length)
+  const chatMessages = useJunqi((state) => state.chatMessages)
+  const displayIndex = replayIndex ?? Math.max(0, timelineLength - 1)
+  const comment = useJunqi((state) => state.comments[displayIndex] ?? '')
+  const sendChat = useJunqi((state) => state.sendChat)
+  const addComment = useJunqi((state) => state.addComment)
+  const replaying = replayIndex !== null
   const [tab, setTab] = useState<'chat' | 'comment'>('chat')
   const [text, setText] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
@@ -13,17 +19,15 @@ export function ChatPanel() {
   useEffect(() => {
     const list = listRef.current
     if (list) list.scrollTop = list.scrollHeight
-  }, [state.chatMessages.length, replaying, tab])
+  }, [chatMessages.length, replaying, tab])
 
   if (!online && !replaying) return null
   const activeTab = !online ? 'comment' : replaying && tab === 'comment' ? 'comment' : 'chat'
-  const displayIndex = state.replayIndex ?? Math.max(0, state.timeline.length - 1)
-  const comment = state.comments[displayIndex] ?? ''
 
   const submit = () => {
     const value = text.trim()
     if (!value) return
-    state.sendChat(value)
+    sendChat(value)
     setText('')
   }
 
@@ -56,10 +60,10 @@ export function ChatPanel() {
         <>
           {!online && <div className="comment-badge">聊天</div>}
           <div className="chat-list" ref={listRef}>
-            {state.chatMessages.length === 0 && (
+            {chatMessages.length === 0 && (
               <div className="chat-empty">暂无聊天，和房间里的棋友聊聊吧</div>
             )}
-            {state.chatMessages.map((message) => (
+            {chatMessages.map((message) => (
               <div className="chat-line" key={message.id}>
                 <span
                   className={`chat-name ${
@@ -96,7 +100,7 @@ export function ChatPanel() {
           {!online && <div className="comment-badge">第 {displayIndex} 步</div>}
           <textarea
             value={comment}
-            onChange={(event) => state.addComment(displayIndex, event.target.value)}
+            onChange={(event) => addComment(displayIndex, event.target.value)}
             placeholder="您可以在这里写下对该步棋的评论！"
             maxLength={200}
             spellCheck={false}
@@ -106,4 +110,4 @@ export function ChatPanel() {
       )}
     </div>
   )
-}
+})

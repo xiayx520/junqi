@@ -1,105 +1,185 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
+import { deriveSeatEmotions } from '../game/emotions'
 import { gameCoins, levelForScore, winRate } from '../game/levels'
-import type { MoveRecord } from '../game/types'
+import {
+  buildReplayLogEntries,
+  filterReplayLogEntries,
+  recordMatchesReplayFilter,
+  REPLAY_LOG_FILTERS,
+  systemEventMatchesReplayFilter,
+  type ReplayLogContext,
+  type ReplayLogFilter,
+} from '../game/replayAnalysis'
 import { describeRecord } from '../game/view'
-import { useJunqi, type ReplayEvent } from '../store/gameStore'
+import { useJunqi } from '../store/gameStore'
 import { Avatar } from './Avatar'
 
-type LogEntry =
-  | { kind: 'record'; key: string; record: MoveRecord }
-  | { kind: 'event'; key: string; event: ReplayEvent }
+export const StatsPanel = memo(function StatsPanel() {
+  const profiles = useJunqi((state) => state.profiles)
+  const perspective = useJunqi((state) => state.perspective)
+  const replayIndex = useJunqi((state) => state.replayIndex)
+  const timeline = useJunqi((state) => state.timeline)
+  const stage = useJunqi((state) => state.stage)
+  const setupSeat = useJunqi((state) => state.setupSeat)
+  const mode = useJunqi((state) => state.settings.mode)
+  const visibility = useJunqi((state) => state.settings.visibility)
+  const avatarAnimate = useJunqi((state) => state.settings.avatarAnimate)
+  const animationLevel = useJunqi((state) => state.settings.animationLevel)
+  const lowPerformanceMode = useJunqi((state) => state.settings.lowPerformanceMode)
+  const mySeat = useJunqi((state) => state.mySeat)
+  const game = useJunqi((state) => state.game)
+  const handoff = useJunqi((state) => state.handoff)
+  const setReplayIndex = useJunqi((state) => state.setReplayIndex)
+  const hasWinner = game?.winner != null
+  const turn = game?.turn ?? null
+  const eliminated = game?.eliminated
+  const teams = game?.teams
+  const systemLogs = useJunqi((state) => state.systemLogs)
+  const replayEvents = useJunqi((state) => state.replayEvents)
+  const roomId = useJunqi((state) => state.roomId)
+  const [filter, setFilter] = useState<ReplayLogFilter>('all')
 
-export function StatsPanel() {
-  const state = useJunqi()
-  const profile =
-    state.profiles.find((item) => item.seat === state.perspective) ?? state.profiles[0]
-  const displayIndex = state.replayIndex ?? Math.max(0, state.timeline.length - 1)
+  const profile = profiles.find((item) => item.seat === perspective) ?? profiles[0]
+  const displayIndex = replayIndex ?? Math.max(0, timeline.length - 1)
   const viewer =
-    state.stage === 'setup'
-      ? state.setupSeat
-      : state.replayIndex !== null || state.stage === 'end' || state.game?.winner != null
+    stage === 'setup'
+      ? setupSeat
+      : replayIndex !== null || stage === 'end' || hasWinner
         ? null
-        : state.settings.mode === 'ai'
+        : mode === 'ai'
           ? HUMAN_SEAT
-          : state.settings.mode === 'online'
-            ? state.mySeat
-            : (state.game?.turn ?? null)
-  const names = state.profiles.map((item) => item.name)
+          : mode === 'online'
+            ? mySeat
+            : turn
+  const names = useMemo(() => profiles.map((item) => item.name), [profiles])
+  // “我的阵营”筛选的视角座位：单机为人类座位，联机为本人座位，热座 / 复盘为当前视角
+  const filterViewerSeat =
+    mode === 'ai' ? HUMAN_SEAT : mode === 'online' ? mySeat : perspective
+  const filterContext = useMemo<ReplayLogContext>(
+    () => ({ viewerSeat: filterViewerSeat, teams, playerNames: names }),
+    [filterViewerSeat, teams, names],
+  )
   const publicOnly =
-    state.settings.mode === 'online' &&
-    state.mySeat === null &&
-    state.stage === 'play' &&
-    state.replayIndex === null &&
-    state.game?.winner == null
+    mode === 'online' &&
+    mySeat === null &&
+    stage === 'play' &&
+    replayIndex === null &&
+    !hasWinner
+  const seatEmotion = deriveSeatEmotions({
+    stage,
+    game,
+    handoff,
+    replayIndex,
+    viewerSeat: viewer,
+    visibility,
+    eliminated,
+    teams,
+    lastMoveRecord: game?.record ?? null,
+    publicOnly,
+  })[profile.seat]
+  const proudKey = seatEmotion.proudKey
+  const [proudWindow, setProudWindow] = useState<{ key: string | null; active: boolean }>({
+    key: null,
+    active: false,
+  })
+  if (proudWindow.key !== proudKey) {
+    setProudWindow({ key: proudKey, active: proudKey !== null })
+  }
+  useEffect(() => {
+    if (!proudKey) return
+    const timer = window.setTimeout(() => {
+      setProudWindow((current) =>
+        current.key === proudKey ? { key: current.key, active: false } : current,
+      )
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [proudKey])
+  const emotion =
+    seatEmotion.emotion === 'proud' && proudKey
+      ? proudWindow.key === proudKey && proudWindow.active
+        ? 'proud'
+        : seatEmotion.baseEmotion
+      : seatEmotion.emotion
+  const avatarMotion = avatarAnimate && animationLevel !== 'reduced' && !lowPerformanceMode
   // 复盘时间线里超时、投降等非走子状态可能沿用上一步的 record，按步号去重后再展示
-  const seenRecords = new Set<number>()
-  const records = state.timeline
-    .slice(1, displayIndex + 1)
-    .map((snapshot) => snapshot.record)
-    .filter((record): record is NonNullable<typeof record> => {
-      if (!record || seenRecords.has(record.index)) return false
-      seenRecords.add(record.index)
-      return true
-    })
-  // 复盘时把跳过/超时/投降/逃跑/求和等事件按步与走子记录交错展示；
-  // 旧复盘文件没有事件数据时退回只展示走子记录
-  const replayEntries: LogEntry[] | null =
-    state.replayIndex !== null && state.replayEvents.length > 0
-      ? (() => {
-          const eventsByStep = new Map<number, ReplayEvent[]>()
-          for (const event of state.replayEvents) {
-            if (event.step > displayIndex) continue
-            const list = eventsByStep.get(event.step)
-            if (list) list.push(event)
-            else eventsByStep.set(event.step, [event])
-          }
-          const entries: LogEntry[] = []
-          const emitted = new Set<number>()
-          for (let step = 0; step <= displayIndex; step += 1) {
-            const record = state.timeline[step]?.record
-            if (record && !emitted.has(record.index)) {
-              emitted.add(record.index)
-              entries.push({
-                kind: 'record',
-                key: `rec-${record.index}-${record.pieceId}`,
-                record,
-              })
-            }
-            for (const event of eventsByStep.get(step) ?? []) {
-              entries.push({ kind: 'event', key: `evt-${event.id}`, event })
-            }
-          }
-          // 复盘事件里没有终局结果，走到最后一步时补上系统战报中的结算语句
-          if (displayIndex >= state.timeline.length - 1 && state.stage === 'end') {
-            const outcome = [...state.systemLogs]
-              .reverse()
-              .find(
-                (line) =>
-                  line.includes('本局和棋') ||
-                  line.includes('判和棋') ||
-                  line.includes('一方获胜'),
-              )
-            const duplicated =
-              outcome !== undefined &&
-              entries.some((entry) => entry.kind === 'event' && entry.event.text === outcome)
-            if (outcome !== undefined && !duplicated) {
-              entries.push({
-                kind: 'event',
-                key: 'evt-final-outcome',
-                event: { id: -1, step: displayIndex, text: outcome },
-              })
-            }
-          }
-          return entries
-        })()
-      : null
+  const records = useMemo(() => {
+    const seenRecords = new Set<number>()
+    return timeline
+      .slice(1, displayIndex + 1)
+      .map((snapshot) => snapshot.record)
+      .filter((record): record is NonNullable<typeof record> => {
+        if (!record || seenRecords.has(record.index)) return false
+        seenRecords.add(record.index)
+        return true
+      })
+  }, [timeline, displayIndex])
+  // 复盘战报：走子与事件按步交错，终局结算语句补在最后一步
+  const replayEntries = useMemo(() => {
+    if (replayIndex === null) return null
+    let finalOutcome: { text: string; step: number } | null = null
+    if (displayIndex >= timeline.length - 1 && stage === 'end') {
+      const outcome = [...systemLogs]
+        .reverse()
+        .find(
+          (line) =>
+            line.includes('本局和棋') ||
+            line.includes('判和棋') ||
+            line.includes('一方获胜'),
+        )
+      if (outcome !== undefined) finalOutcome = { text: outcome, step: displayIndex }
+    }
+    return buildReplayLogEntries(timeline, replayEvents, displayIndex, finalOutcome)
+  }, [replayIndex, replayEvents, displayIndex, timeline, stage, systemLogs])
+  const filteredReplayEntries = useMemo(
+    () => (replayEntries ? filterReplayLogEntries(replayEntries, filter, filterContext) : null),
+    [replayEntries, filter, filterContext],
+  )
+  const liveRecords = useMemo(
+    () => records.filter((record) => recordMatchesReplayFilter(record, filter, filterContext)),
+    [records, filter, filterContext],
+  )
+  const liveSystemLogs = useMemo(
+    () =>
+      systemLogs.filter((line) =>
+        systemEventMatchesReplayFilter({ text: line }, filter, filterContext),
+      ),
+    [systemLogs, filter, filterContext],
+  )
   const logRef = useRef<HTMLDivElement>(null)
-  const onlineWaiting = state.settings.mode === 'online' && state.roomId === null
+  const onlineWaiting = mode === 'online' && roomId === null
 
   useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
-  }, [records.length, displayIndex, state.systemLogs.length, state.replayEvents.length])
+    const container = logRef.current
+    if (!container) return
+    if (replayIndex !== null) {
+      const active = container.querySelector<HTMLElement>('.log-line.active')
+      if (!active) return
+      const containerRect = container.getBoundingClientRect()
+      const activeRect = active.getBoundingClientRect()
+      if (activeRect.top < containerRect.top) {
+        container.scrollTop -= containerRect.top - activeRect.top
+      } else if (activeRect.bottom > containerRect.bottom) {
+        container.scrollTop += activeRect.bottom - containerRect.bottom
+      }
+      return
+    }
+    container.scrollTop = container.scrollHeight
+  }, [
+    records.length,
+    displayIndex,
+    systemLogs.length,
+    replayEvents.length,
+    replayIndex,
+    filter,
+  ])
+
+  const describe = (record: (typeof records)[number]) =>
+    describeRecord(record, viewer, visibility, names, {
+      eliminated,
+      teams,
+      publicOnly,
+    })
 
   return (
     <div className="stats-panel">
@@ -110,7 +190,7 @@ export function StatsPanel() {
         ) : (
           <>
             <div className="info-avatar">
-              <Avatar variant={profile.avatar} />
+              <Avatar variant={profile.avatar} emotion={emotion} animate={avatarMotion} />
             </div>
             <div className="info-fields">
               <div>
@@ -144,50 +224,79 @@ export function StatsPanel() {
 
       <div className="log-head">
         <span>战报</span>
-        <span className="log-count">{state.replayIndex === null ? '实时' : `复盘 ${displayIndex}`}</span>
+        <span className="log-count">{replayIndex === null ? '实时' : `复盘 ${displayIndex}`}</span>
+      </div>
+      <div className="log-filters" role="tablist" aria-label="战报筛选">
+        {REPLAY_LOG_FILTERS.map((item) => (
+          <button
+            type="button"
+            role="tab"
+            key={item.id}
+            className={`log-filter${filter === item.id ? ' active' : ''}`}
+            aria-selected={filter === item.id}
+            disabled={item.id === 'mine' && filterViewerSeat === null}
+            onClick={() => setFilter(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
       <div className="log-body" ref={logRef}>
-        {replayEntries ? (
+        {filteredReplayEntries !== null ? (
           <>
-            {replayEntries.map((entry) =>
-              entry.kind === 'record' ? (
-                <div className="log-line" key={entry.key}>
+            {filteredReplayEntries.map((entry) =>
+              entry.type === 'record' ? (
+                <button
+                  type="button"
+                  className={`log-line log-jump${entry.step === displayIndex ? ' active' : ''}`}
+                  key={entry.key}
+                  data-step={entry.step}
+                  data-log-kind="record"
+                  onClick={() => setReplayIndex(entry.step)}
+                  title={`跳到第 ${entry.step} 步`}
+                >
                   <span className="log-bullet">·</span>
-                  {describeRecord(entry.record, viewer, state.settings.visibility, names, {
-                    eliminated: state.game?.eliminated,
-                    teams: state.game?.teams,
-                    publicOnly,
-                  })}
-                </div>
+                  {describe(entry.record)}
+                </button>
               ) : (
-                <div className="log-line system" key={entry.key}>
+                <button
+                  type="button"
+                  className={`log-line log-jump system${entry.step === displayIndex ? ' active' : ''}`}
+                  key={entry.key}
+                  data-step={entry.step}
+                  data-log-kind="event"
+                  onClick={() => setReplayIndex(entry.step)}
+                  title={`跳到第 ${entry.step} 步`}
+                >
                   <span className="log-bullet">◆</span>
                   {entry.event.text}
-                </div>
+                </button>
               ),
             )}
-            {replayEntries.length === 0 && <div className="log-line muted">等待行棋……</div>}
+            {filteredReplayEntries.length === 0 && (
+              <div className="log-line muted">
+                {filter === 'all' ? '等待行棋……' : '当前筛选暂无战报'}
+              </div>
+            )}
           </>
         ) : (
           <>
-            {state.systemLogs.map((line, index) => (
+            {liveSystemLogs.map((line, index) => (
               <div className="log-line system" key={`sys-${index}`}>
                 <span className="log-bullet">◆</span>
                 {line}
               </div>
             ))}
-            {records.map((record) => (
+            {liveRecords.map((record) => (
               <div className="log-line" key={`rec-${record.index}-${record.pieceId}`}>
                 <span className="log-bullet">·</span>
-                {describeRecord(record, viewer, state.settings.visibility, names, {
-                  eliminated: state.game?.eliminated,
-                  teams: state.game?.teams,
-                  publicOnly,
-                })}
+                {describe(record)}
               </div>
             ))}
-            {records.length === 0 && state.stage !== 'setup' && (
-              <div className="log-line muted">等待行棋……</div>
+            {liveSystemLogs.length === 0 && liveRecords.length === 0 && stage !== 'setup' && (
+              <div className="log-line muted">
+                {filter === 'all' ? '等待行棋……' : '当前筛选暂无战报'}
+              </div>
             )}
           </>
         )}
@@ -195,4 +304,4 @@ export function StatsPanel() {
       <div className="panel-gem">▲</div>
     </div>
   )
-}
+})

@@ -1,0 +1,1261 @@
+/* 水墨军阵：宣纸棋盘、墨色线路、印章棋子与国画角色 */
+html[data-theme='inkLegion'] {
+  --color-bg: #1e201c;
+  --color-bg-deep: #0e100d;
+  --color-panel: #35352f;
+  --color-panel-deep: #1a1b17;
+  --color-panel-edge: #8a806b;
+  --color-panel-edge-light: #d8ccb2;
+  --color-text: #f0e7d3;
+  --color-text-strong: #fff7e6;
+  --color-text-muted: #c9bfa9;
+  --color-accent: #c9a36a;
+  --color-accent-deep: #84673c;
+  --color-accent-soft: #f2dfb7;
+  --color-warn: #d99558;
+  --color-danger: #cf5a45;
+  --color-info: #9eb8b4;
+  --color-success: #8eaa82;
+
+  --seat-0: #6f8f6d;
+  --seat-0-bright: #a4c19b;
+  --seat-0-border: #e5ecdb;
+  --seat-1: #557892;
+  --seat-1-bright: #98b8cd;
+  --seat-1-border: #e4edf2;
+  --seat-2: #b06a48;
+  --seat-2-bright: #d9a177;
+  --seat-2-border: #f4e4d4;
+  --seat-3: #7b5d84;
+  --seat-3-bright: #b99ac3;
+  --seat-3-border: #eee3f0;
+
+  --scene-bg:
+    radial-gradient(ellipse 66% 42% at 50% 43%, rgba(244, 235, 214, 0.16), transparent 68%),
+    radial-gradient(ellipse 50% 34% at 14% 88%, rgba(67, 77, 67, 0.56), transparent 66%),
+    radial-gradient(ellipse 46% 30% at 88% 14%, rgba(124, 118, 102, 0.28), transparent 62%),
+    linear-gradient(168deg, #403e36 0%, #2b2b25 44%, #1b1c18 100%);
+  --topbar-bg: linear-gradient(180deg, #4b463c 0%, #302d26 55%, #1c1a16 100%);
+  --player-card-bg:
+    repeating-linear-gradient(96deg, rgba(255, 248, 232, 0.025) 0 1px, transparent 1px 5px),
+    linear-gradient(180deg, rgba(58, 55, 47, 0.97), rgba(35, 33, 28, 0.98) 60%, rgba(21, 20, 17, 0.99));
+  --stats-panel-bg:
+    radial-gradient(ellipse at 50% 0%, rgba(226, 206, 170, 0.1), transparent 58%),
+    linear-gradient(160deg, #423e35 0%, #2a2822 72%);
+  --step-panel-bg:
+    radial-gradient(ellipse at 50% 0%, rgba(226, 206, 170, 0.09), transparent 58%),
+    linear-gradient(160deg, #3d3a32 0%, #27251f 74%);
+  --modal-bg:
+    radial-gradient(ellipse at 50% 0%, rgba(228, 207, 166, 0.16), transparent 55%),
+    linear-gradient(160deg, #3c3932 0%, #292720 60%, #1b1a16 100%);
+  --panel-edge: #8a806b;
+
+  --board-bg: #efe5cf;
+  --board-line: #867660;
+  --board-rail-under: #38332b;
+  --board-rail-band: #80745f;
+  --board-rail-dash: #f4e8ce;
+  --board-road-under: #8d7e66;
+  --board-road: #5d5548;
+  --board-slot-bg: rgba(82, 69, 49, 0.07);
+  --board-slot-outer: #594f40;
+  --board-slot-inner: #a99a82;
+  --board-hq-outer: #514434;
+  --board-hq-inner: #a14535;
+  --board-camp-outer: #4d493d;
+  --board-camp-inner: #74816c;
+  --board-ornament: #9a8c74;
+  --board-decor-ink: #5f5546;
+  --board-stamp: #a13d2e;
+
+  /* 印章棋子：四家各用一方高区分度深印泥色，纸白印文与深墨外沿，在宣纸棋盘上清晰分离 */
+  --piece-0-bg:
+    repeating-linear-gradient(6deg, rgba(255, 244, 224, 0.06) 0 1px, transparent 1px 4px),
+    linear-gradient(158deg, #c43c2b 0%, #a1281c 54%, #7c1810 100%);
+  --piece-0-border: #4d1711;
+  --piece-1-bg:
+    repeating-linear-gradient(6deg, rgba(241, 248, 250, 0.07) 0 1px, transparent 1px 4px),
+    linear-gradient(158deg, #2f7eab 0%, #1f5c86 54%, #123c5b 100%);
+  --piece-1-border: #142b36;
+  --piece-2-bg:
+    repeating-linear-gradient(6deg, rgba(255, 245, 223, 0.07) 0 1px, transparent 1px 4px),
+    linear-gradient(158deg, #b07f24 0%, #8a5a14 54%, #62400b 100%);
+  --piece-2-border: #43290d;
+  --piece-3-bg:
+    repeating-linear-gradient(6deg, rgba(250, 242, 252, 0.07) 0 1px, transparent 1px 4px),
+    linear-gradient(158deg, #9560bd 0%, #6f3f98 54%, #4c246f 100%);
+  --piece-3-border: #2f1e38;
+  --piece-radius: 5px;
+  --piece-shadow:
+    inset 0 0 0 1px rgba(255, 245, 226, 0.26),
+    inset 0 -2px 4px rgba(21, 14, 9, 0.36),
+    0 0 0 1px #241d16,
+    0 2px 0 rgba(31, 23, 15, 0.56),
+    0 4px 7px rgba(22, 17, 11, 0.44);
+  --seal-color: #f9ead0;
+  --piece-glyph-rank: #ffedc9;
+  --piece-glyph-command: #fff3d9;
+  --piece-glyph-engineer: #f4faf5;
+  --piece-glyph-bomb: #fff0dc;
+  --piece-glyph-mine: #fff1cf;
+  --piece-glyph-flag: #fff0d2;
+  --piece-command-edge: #e6c383;
+  --piece-bomb-edge: #2f201a;
+
+  --marker-empty: #a14535;
+  --marker-capture: #b33d2d;
+  --fx-capture: #e9d8b6;
+  --fx-boom: #b65438;
+  --fx-flag: #e6c582;
+}
+
+html[data-theme='inkLegion'] .app-viewport {
+  background:
+    radial-gradient(ellipse at 50% 38%, #454139 0%, #292923 52%, #171914 100%);
+}
+
+html[data-theme='inkLegion'] .scene {
+  border-color: #1b1914;
+  box-shadow:
+    inset 0 0 0 2px rgba(221, 203, 166, 0.12),
+    inset 0 0 130px rgba(0, 0, 0, 0.68),
+    0 20px 58px rgba(0, 0, 0, 0.72);
+}
+
+html[data-theme='inkLegion'] .scene::before {
+  opacity: 0.34;
+  mix-blend-mode: soft-light;
+}
+
+html[data-theme='inkLegion'] .scene::after {
+  box-shadow: inset 0 0 96px rgba(9, 10, 8, 0.62);
+}
+
+html[data-theme='inkLegion'] .rope {
+  background:
+    repeating-linear-gradient(
+      112deg,
+      #25231e 0 7px,
+      #464137 7px 13px,
+      #b59f79 13px 16px,
+      #37332a 16px 23px
+    );
+  box-shadow:
+    inset 0 2px 2px rgba(244, 227, 190, 0.24),
+    inset 0 -3px 4px rgba(0, 0, 0, 0.6),
+    0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+/* 宣纸棋盘：暖白纸底、细纤维纹理与淡墨压边 */
+html[data-theme='inkLegion'] .board {
+  border-radius: 5px;
+  background:
+    radial-gradient(ellipse at 46% 40%, rgba(255, 252, 243, 0.66), transparent 60%),
+    repeating-linear-gradient(6deg, rgba(121, 94, 56, 0.04) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(94deg, rgba(121, 94, 56, 0.03) 0 1px, transparent 1px 7px),
+    radial-gradient(ellipse at 16% 12%, rgba(156, 125, 82, 0.14), transparent 30%),
+    radial-gradient(ellipse at 86% 88%, rgba(140, 110, 70, 0.14), transparent 32%),
+    linear-gradient(158deg, #f7f0df 0%, #f0e5cd 54%, #e7d8ba 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(104, 84, 54, 0.36),
+    inset 0 0 0 6px rgba(251, 246, 233, 0.6),
+    inset 0 0 44px rgba(121, 93, 55, 0.2),
+    0 6px 0 rgba(30, 27, 21, 0.44),
+    0 12px 24px rgba(0, 0, 0, 0.42);
+}
+
+html[data-theme='inkLegion'] .board-svg .rails {
+  filter: drop-shadow(0 1px 1px rgba(35, 29, 20, 0.38));
+}
+
+html[data-theme='inkLegion'] .board-svg .roads {
+  filter: drop-shadow(0 1px 1px rgba(72, 59, 41, 0.24));
+}
+
+html[data-theme='inkLegion'] .board-svg .roads line[stroke='#25340f'] {
+  stroke: var(--board-road-under);
+}
+
+html[data-theme='inkLegion'] .board-svg .roads line[stroke='#9ec473'] {
+  stroke: var(--board-road);
+  stroke-width: 2.1;
+  stroke-linecap: round;
+}
+
+html[data-theme='inkLegion'] .board-svg .rails path[stroke='#22343f'] {
+  stroke: var(--board-rail-under);
+}
+
+html[data-theme='inkLegion'] .board-svg .rails path[stroke='#7d9fb5'] {
+  stroke: var(--board-rail-band);
+  stroke-width: 6.4;
+}
+
+html[data-theme='inkLegion'] .board-svg .rails path[stroke='#f1faff'] {
+  stroke: var(--board-rail-dash);
+  stroke-width: 1.8;
+}
+
+html[data-theme='inkLegion'] .board-svg .slots rect[fill='url(#slot-fill)'],
+html[data-theme='inkLegion'] .board-svg .center-grid rect[fill='url(#slot-fill)'] {
+  fill: var(--board-slot-bg);
+}
+
+html[data-theme='inkLegion'] .board-svg .slots rect[stroke='#20323e'],
+html[data-theme='inkLegion'] .board-svg .center-grid rect[stroke='#20323e'] {
+  stroke: var(--board-slot-outer);
+}
+
+html[data-theme='inkLegion'] .board-svg .slots rect[stroke='#93b5cc'],
+html[data-theme='inkLegion'] .board-svg .center-grid rect[stroke='#93b5cc'] {
+  stroke: var(--board-slot-inner);
+}
+
+html[data-theme='inkLegion'] .board-svg .hqs circle[fill='url(#ring-fill)'] {
+  fill: rgba(155, 62, 47, 0.11);
+}
+
+html[data-theme='inkLegion'] .board-svg .hqs circle[stroke='#2c3d15'] {
+  stroke: var(--board-hq-outer);
+}
+
+html[data-theme='inkLegion'] .board-svg .hqs circle[stroke='#a9c96d'] {
+  stroke: var(--board-hq-inner);
+}
+
+html[data-theme='inkLegion'] .board-svg .camps circle[fill='url(#ring-fill)'] {
+  fill: rgba(77, 92, 73, 0.13);
+}
+
+html[data-theme='inkLegion'] .board-svg .camps circle[stroke='#3d2812'] {
+  stroke: var(--board-camp-outer);
+}
+
+html[data-theme='inkLegion'] .board-svg .camps circle[stroke='#e19f60'] {
+  stroke: var(--board-camp-inner);
+}
+
+html[data-theme='inkLegion'] .board-emblem,
+html[data-theme='inkLegion'] .decor-classic,
+html[data-theme='inkLegion'] .decor-field {
+  display: none;
+}
+
+html[data-theme='inkLegion'] .board-vignette {
+  background: radial-gradient(ellipse at 50% 48%, rgba(255, 247, 229, 0.08), transparent 68%);
+}
+
+html[data-theme='inkLegion'] .node-hit:hover {
+  box-shadow: inset 0 0 0 2px rgba(155, 62, 47, 0.3);
+}
+
+/* 印章棋子：深印泥色印面、纸白印文与深墨外沿，和宣纸棋盘拉开明暗对比 */
+html[data-theme='inkLegion'] .piece {
+  border-radius: var(--piece-radius);
+  border-width: 2px;
+}
+
+html[data-theme='inkLegion'] .piece::before {
+  left: 2px;
+  right: 2px;
+  top: 2px;
+  height: 34%;
+  border-radius: 3px 3px 7px 7px;
+  background: linear-gradient(180deg, rgba(255, 248, 232, 0.3), rgba(255, 248, 232, 0));
+  opacity: 0.62;
+}
+
+html[data-theme='inkLegion'] .piece::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  z-index: 1;
+  border-radius: 2px;
+  border: 1px solid var(--seal-color);
+  opacity: 0.52;
+  pointer-events: none;
+}
+
+html[data-theme='inkLegion'] .piece.face-down::after {
+  border-style: dashed;
+  opacity: 0.72;
+}
+
+html[data-theme='inkLegion'] .piece-gloss {
+  border-radius: 3px;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 245, 226, 0.08),
+    inset 0 2px 3px rgba(255, 247, 230, 0.12),
+    inset 0 -3px 4px rgba(20, 13, 8, 0.2);
+}
+
+html[data-theme='inkLegion'] .piece-label {
+  color: #fff8e8;
+  font-family: 'STKaiti', 'KaiTi', 'Kaiti SC', 'FangSong', serif;
+  font-weight: 1000;
+  text-shadow:
+    0 1px 1px rgba(22, 15, 10, 0.78),
+    0 0 2px rgba(22, 15, 10, 0.42);
+}
+
+html[data-theme='inkLegion'] .piece.face-up.type-commander .piece-label,
+html[data-theme='inkLegion'] .piece.face-up.type-armyCommander .piece-label {
+  color: #ffe7b0;
+}
+
+html[data-theme='inkLegion'] .piece.face-down {
+  filter: brightness(0.98) saturate(0.96);
+}
+
+html[data-theme='inkLegion'] .piece.face-down.owner-0 {
+  background:
+    repeating-linear-gradient(135deg, rgba(255, 240, 216, 0.09) 0 2px, transparent 2px 6px),
+    linear-gradient(158deg, #ab3324 0%, #8a2319 58%, #6b1811 100%);
+}
+
+html[data-theme='inkLegion'] .piece.face-down.owner-1 {
+  background:
+    repeating-linear-gradient(135deg, rgba(232, 246, 250, 0.09) 0 2px, transparent 2px 6px),
+    linear-gradient(158deg, #286e97 0%, #1b4f74 58%, #113853 100%);
+}
+
+html[data-theme='inkLegion'] .piece.face-down.owner-2 {
+  background:
+    repeating-linear-gradient(135deg, rgba(255, 242, 216, 0.09) 0 2px, transparent 2px 6px),
+    linear-gradient(158deg, #a97922 0%, #815415 58%, #5c3909 100%);
+}
+
+html[data-theme='inkLegion'] .piece.face-down.owner-3 {
+  background:
+    repeating-linear-gradient(135deg, rgba(246, 238, 250, 0.09) 0 2px, transparent 2px 6px),
+    linear-gradient(158deg, #8250a8 0%, #603485 58%, #41205f 100%);
+}
+
+html[data-theme='inkLegion'] .piece-back {
+  z-index: 2;
+  color: var(--seal-color);
+  text-shadow: 0 1px 1px rgba(20, 14, 9, 0.55);
+  opacity: 0.94;
+}
+
+html[data-theme='inkLegion'] .piece-back::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 2px;
+  border: 1px solid var(--seal-color);
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+html[data-theme='inkLegion'] .piece-glyph {
+  filter:
+    drop-shadow(0 1px 1px rgba(10, 7, 5, 0.88))
+    drop-shadow(0 0 1.5px rgba(10, 7, 5, 0.48));
+}
+
+html[data-theme='inkLegion'] .piece-glyph.glyph-commander,
+html[data-theme='inkLegion'] .piece-glyph.glyph-armyCommander {
+  --glyph-bg-light: #413c33;
+  --glyph-bg-dark: #171411;
+  --glyph-ring: #f0d7a4;
+  box-shadow:
+    0 0 0 1.5px var(--glyph-ring),
+    0 1px 3px rgba(8, 6, 4, 0.66);
+  filter: none;
+}
+
+html[data-theme='inkLegion'] .piece-glyph.glyph-engineer {
+  --glyph-bg-light: #315a53;
+  --glyph-bg-dark: #142b27;
+  --glyph-ring: #efd6a4;
+  box-shadow:
+    0 0 0 1.5px var(--glyph-ring),
+    0 1px 3px rgba(8, 6, 4, 0.66);
+  filter: none;
+}
+
+html[data-theme='inkLegion'] .piece-glyph.glyph-bomb {
+  --glyph-bg-light: #70291d;
+  --glyph-bg-dark: #36120d;
+  --glyph-ring: #f1d6a2;
+  box-shadow:
+    0 0 0 1.5px var(--glyph-ring),
+    0 1px 3px rgba(8, 6, 4, 0.66);
+  filter: none;
+}
+
+html[data-theme='inkLegion'] .piece-glyph.glyph-mine {
+  --glyph-bg-light: #5a4628;
+  --glyph-bg-dark: #2a1f0f;
+  --glyph-ring: #efd3a0;
+  box-shadow:
+    0 0 0 1.5px var(--glyph-ring),
+    0 1px 3px rgba(8, 6, 4, 0.66);
+  filter: none;
+}
+
+html[data-theme='inkLegion'] .piece-glyph.glyph-flag {
+  --glyph-bg-light: #6d3b20;
+  --glyph-bg-dark: #37200f;
+  --glyph-ring: #efd4a1;
+  box-shadow:
+    0 0 0 1.5px var(--glyph-ring),
+    0 1px 3px rgba(8, 6, 4, 0.66);
+  filter: none;
+}
+
+html[data-theme='inkLegion'] .piece-moved-mark {
+  background: #f7eedc;
+  border-color: #6f241b;
+  box-shadow: 0 0 4px rgba(155, 56, 44, 0.55);
+}
+
+html[data-theme='inkLegion'] .piece-moved-mark::after {
+  background: #8f3024;
+}
+
+html[data-theme='inkLegion'] .piece.selected {
+  border-radius: var(--piece-radius);
+  box-shadow:
+    0 0 0 2px #fff8e6,
+    0 0 0 4px #9b382c,
+    0 0 14px rgba(155, 56, 44, 0.64);
+}
+
+html[data-theme='inkLegion'] .piece.hovered {
+  border-radius: var(--piece-radius);
+  box-shadow:
+    0 0 0 2px rgba(255, 247, 230, 0.76),
+    0 0 0 4px #c49a5d,
+    0 4px 10px rgba(18, 13, 8, 0.5);
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .piece {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 249, 235, 0.5),
+    0 0 0 2px #0f0c09,
+    0 2px 0 rgba(0, 0, 0, 0.7),
+    0 4px 8px rgba(0, 0, 0, 0.52);
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .piece::after {
+  border-color: #fff3d6;
+  opacity: 0.82;
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .piece-label {
+  color: #fffdf5;
+  text-shadow:
+    0 1px 0 #000,
+    0 0 3px #000,
+    0 0 5px rgba(0, 0, 0, 0.85);
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .piece.face-up.type-commander .piece-label,
+html[data-theme='inkLegion'][data-high-contrast='true'] .piece.face-up.type-armyCommander .piece-label {
+  color: #ffe6a8;
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .score-banner,
+html[data-theme='inkLegion'][data-high-contrast='true'] .setup-bar {
+  border-color: #f2dc8e;
+  background: linear-gradient(160deg, #35322b, #1c1b17);
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .score-team.team-a {
+  color: #ffe0ad;
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .score-team.team-b {
+  color: #c7e3f1;
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .btn-orange {
+  border-color: #f2dc8e;
+  background: linear-gradient(180deg, #9c3e2c, #662417);
+  color: #fff8ea;
+}
+
+html[data-theme='inkLegion'] .move-marker.empty {
+  border-color: #9b382c;
+  background: radial-gradient(circle, #fff8e8 0%, #b54a37 44%, rgba(155, 56, 44, 0.16) 74%);
+  box-shadow:
+    0 0 0 2px rgba(247, 236, 214, 0.72),
+    0 0 9px rgba(155, 56, 44, 0.48);
+}
+
+html[data-theme='inkLegion'] .fx-capture .fx-core {
+  background: linear-gradient(90deg, transparent, #f6ecd6, #b84b36, transparent);
+}
+
+html[data-theme='inkLegion'] .fx-flag .fx-core {
+  border-color: #d9b170;
+  box-shadow: 0 0 16px rgba(183, 73, 52, 0.72);
+}
+
+/* 爆炸：墨团晕开 + 朱砂飞溅，主爆、朱砂环、墨滴与宣纸碎点同一节奏 */
+html[data-theme='inkLegion'] .fx-boom .fx-core {
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  border-radius: 43% 57% 53% 47% / 49% 44% 56% 51%;
+  background:
+    radial-gradient(circle at 33% 30%, rgba(255, 248, 232, 0.16) 0 4%, rgba(255, 248, 232, 0) 17%),
+    radial-gradient(circle at 64% 62%, rgba(176, 62, 44, 0.38) 0 10%, rgba(176, 62, 44, 0) 30%),
+    linear-gradient(145deg, #302219 0%, #1b130e 54%, #37271c 100%);
+  box-shadow:
+    7px 5px 0 -4px #221711,
+    -8px 3px 0 -5px #2b1d15,
+    2px -8px 0 -5px #281b13,
+    -5px -5px 0 -7px #1f1610,
+    0 0 12px rgba(31, 22, 16, 0.26);
+  animation: inkBoomCore 0.7s cubic-bezier(0.22, 0.72, 0.28, 1) forwards;
+}
+
+html[data-theme='inkLegion'] .fx-boom::before {
+  width: 34px;
+  height: 34px;
+  border: 1.5px solid rgba(178, 62, 44, 0.66);
+  border-radius: 43% 57% 54% 46% / 56% 45% 55% 44%;
+  box-shadow: 0 0 10px rgba(176, 60, 42, 0.24);
+  animation: inkBoomRing 0.7s cubic-bezier(0.18, 0.68, 0.3, 1) forwards;
+}
+
+html[data-theme='inkLegion'] .fx-boom::after {
+  width: 60px;
+  height: 60px;
+  background:
+    radial-gradient(circle 2.6px at 86% 20%, rgba(180, 58, 40, 0.88) 0 62%, rgba(180, 58, 40, 0) 100%),
+    radial-gradient(circle 2.2px at 17% 68%, rgba(196, 84, 60, 0.78) 0 60%, rgba(196, 84, 60, 0) 100%),
+    radial-gradient(circle 2.4px at 74% 85%, rgba(166, 52, 37, 0.72) 0 58%, rgba(166, 52, 37, 0) 100%),
+    radial-gradient(circle 1.8px at 22% 27%, rgba(188, 74, 52, 0.66) 0 58%, rgba(188, 74, 52, 0) 100%),
+    radial-gradient(circle 2px at 89% 58%, rgba(174, 62, 44, 0.62) 0 58%, rgba(174, 62, 44, 0) 100%),
+    radial-gradient(circle, rgba(43, 31, 23, 0.16) 0%, rgba(74, 55, 40, 0.07) 42%, rgba(74, 55, 40, 0) 70%);
+  animation: inkBoomWash 0.7s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+
+html[data-theme='inkLegion'] .fx-particles i {
+  width: 7px;
+  height: 7px;
+  margin: -3.5px;
+  border-radius: 50%;
+  background: #2f2219;
+  box-shadow: 0 0 5px rgba(45, 33, 24, 0.5);
+  animation: inkBoomParticle 0.7s cubic-bezier(0.18, 0.7, 0.32, 1) forwards;
+}
+
+html[data-theme='inkLegion'] .fx-particles i:nth-child(3n) {
+  width: 8px;
+  height: 8px;
+  margin: -4px;
+  background: #b6412e;
+  box-shadow: 0 0 7px rgba(182, 65, 46, 0.62);
+}
+
+html[data-theme='inkLegion'] .fx-particles i:nth-child(3n + 1) {
+  background: #c95b42;
+  border-radius: 58% 42% 54% 46%;
+}
+
+@keyframes inkBoomCore {
+  0% {
+    transform: translate(-50%, -50%) scale(0.42) rotate(-10deg);
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.96;
+  }
+  78% {
+    opacity: 0.58;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.3) rotate(14deg);
+    opacity: 0;
+  }
+}
+
+@keyframes inkBoomRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.42) rotate(-6deg);
+    opacity: 0.86;
+  }
+  62% {
+    opacity: 0.64;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.8) rotate(20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes inkBoomWash {
+  0% {
+    transform: translate(-50%, -50%) scale(0.42) rotate(-4deg);
+    opacity: 0.95;
+  }
+  55% {
+    opacity: 0.82;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.35) rotate(8deg);
+    opacity: 0;
+  }
+}
+
+@keyframes inkBoomParticle {
+  0% {
+    transform: rotate(calc(var(--i) * 36deg)) translate(0, 0) scale(1);
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: rotate(calc(var(--i) * 36deg)) translate(46px, 0) scale(0.32);
+    opacity: 0;
+  }
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .fx-boom .fx-core {
+  background: radial-gradient(circle at 38% 34%, #fffdf5 0 20%, #f1d9b4 52%, #c66448 82%, #b6412e 100%);
+  box-shadow:
+    0 0 0 2px rgba(255, 248, 232, 0.9),
+    0 0 16px rgba(255, 216, 170, 0.55);
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .fx-boom::before {
+  border-color: rgba(255, 176, 142, 0.92);
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .fx-boom::after {
+  background:
+    radial-gradient(circle 2.6px at 86% 20%, #ff8a66 0 64%, rgba(255, 138, 102, 0) 100%),
+    radial-gradient(circle 2.2px at 17% 68%, #ff9a78 0 62%, rgba(255, 154, 120, 0) 100%),
+    radial-gradient(circle 2.4px at 74% 85%, #ffa98a 0 60%, rgba(255, 169, 138, 0) 100%),
+    radial-gradient(circle 1.8px at 22% 27%, #ffb08e 0 60%, rgba(255, 176, 142, 0) 100%),
+    radial-gradient(circle 2px at 89% 58%, #ff9474 0 60%, rgba(255, 148, 116, 0) 100%),
+    radial-gradient(circle, rgba(255, 232, 204, 0.3) 0%, rgba(255, 220, 184, 0.12) 42%, rgba(255, 220, 184, 0) 70%);
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .fx-particles i {
+  background: #fff1d8;
+  box-shadow: 0 0 6px rgba(255, 220, 170, 0.85);
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .fx-particles i:nth-child(3n) {
+  background: #ff8a66;
+}
+
+html[data-theme='inkLegion'][data-high-contrast='true'] .fx-particles i:nth-child(3n + 1) {
+  background: #ffb08e;
+}
+
+/* 顶部栏与信息条 */
+html[data-theme='inkLegion'] .topbar {
+  border-color: #8a806b;
+  background: var(--topbar-bg);
+  box-shadow:
+    inset 0 1px 0 rgba(246, 232, 202, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.5),
+    0 4px 14px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme='inkLegion'] .game-mark {
+  filter: sepia(0.5) saturate(0.72) brightness(0.96) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.55));
+}
+
+html[data-theme='inkLegion'] .game-title {
+  color: #f4e3bd;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.65);
+}
+
+html[data-theme='inkLegion'] .game-subtitle {
+  color: #c6bca5;
+}
+
+html[data-theme='inkLegion'] .mode-chip {
+  border-color: rgba(203, 168, 108, 0.58);
+  background: linear-gradient(180deg, rgba(75, 70, 59, 0.96), rgba(38, 36, 30, 0.96));
+  color: #f0d9ae;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 236, 0.1);
+}
+
+html[data-theme='inkLegion'] .mode-chip.mode-open {
+  color: #cddfc3;
+}
+
+html[data-theme='inkLegion'] .mode-chip.mode-dark {
+  color: #c3d5e0;
+}
+
+html[data-theme='inkLegion'] .mode-chip.subtle {
+  color: #d7ceb9;
+}
+
+html[data-theme='inkLegion'] .mode-chip.turn-clock {
+  color: #f2d7aa;
+}
+
+html[data-theme='inkLegion'] .mode-chip.turn-clock.urgent {
+  border-color: #cf6953;
+  color: #ffd7c6;
+}
+
+html[data-theme='inkLegion'] .top-btn {
+  border-color: #837965;
+  background: linear-gradient(180deg, #5d574a 0%, #3a362e 58%, #26231e 100%);
+  color: #f1e6cf;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 249, 234, 0.16),
+    0 2px 5px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='inkLegion'] .top-btn:hover {
+  border-color: #d0a66b;
+  color: #fff2d3;
+}
+
+html[data-theme='inkLegion'] .score-banner,
+html[data-theme='inkLegion'] .setup-bar {
+  border-color: #8a806b;
+  background: linear-gradient(160deg, rgba(68, 64, 55, 0.96), rgba(32, 30, 25, 0.97));
+  color: #f1e7d2;
+  box-shadow:
+    inset 0 1px 0 rgba(250, 238, 212, 0.12),
+    0 4px 12px rgba(0, 0, 0, 0.46);
+}
+
+html[data-theme='inkLegion'] .score-title {
+  color: #f4e0b7;
+}
+
+html[data-theme='inkLegion'] .score-team {
+  color: #e8deca;
+  background: rgba(206, 178, 122, 0.1);
+}
+
+html[data-theme='inkLegion'] .score-team.team-a {
+  color: #f1c99a;
+}
+
+html[data-theme='inkLegion'] .score-team.team-b {
+  color: #bfd7e4;
+}
+
+html[data-theme='inkLegion'] .score-vs {
+  color: #cdb58c;
+}
+
+/* 角色卡：墨色卡面、纸色描边与朱砂激活态 */
+html[data-theme='inkLegion'] .player-card {
+  border-color: rgba(164, 147, 118, 0.68);
+  background: var(--player-card-bg);
+  box-shadow:
+    inset 0 1px 0 rgba(250, 239, 214, 0.13),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.48),
+    inset 0 14px 30px rgba(0, 0, 0, 0.32),
+    0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='inkLegion'] .player-card:hover {
+  border-color: rgba(226, 203, 162, 0.84);
+}
+
+html[data-theme='inkLegion'] .player-card.relation-self {
+  border-color: rgba(222, 184, 126, 0.86);
+}
+
+html[data-theme='inkLegion'] .player-card.relation-ally {
+  border-color: rgba(154, 184, 147, 0.78);
+}
+
+html[data-theme='inkLegion'] .player-card.relation-enemy {
+  border-color: rgba(161, 148, 127, 0.62);
+}
+
+html[data-theme='inkLegion'] .player-card.active,
+html[data-theme='inkLegion'] .player-card.setup-active {
+  border-color: #d5a46c;
+  box-shadow:
+    inset 0 1px 0 rgba(250, 239, 214, 0.16),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(213, 164, 108, 0.48),
+    0 0 18px rgba(196, 119, 72, 0.34),
+    0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='inkLegion'] .player-card.empty-player {
+  border-color: rgba(171, 155, 128, 0.36);
+  background: linear-gradient(180deg, rgba(52, 49, 42, 0.62), rgba(24, 23, 19, 0.74));
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, 0.28);
+}
+
+html[data-theme='inkLegion'] .empty-seat-body {
+  color: #bcb19c;
+}
+
+html[data-theme='inkLegion'] .empty-seat-icon {
+  color: rgba(206, 190, 160, 0.42);
+}
+
+html[data-theme='inkLegion'] .card-footer {
+  border-top-color: rgba(210, 191, 156, 0.24);
+  background: linear-gradient(180deg, rgba(20, 19, 16, 0.08), rgba(14, 13, 11, 0.52));
+}
+
+html[data-theme='inkLegion'] .player-name {
+  color: #f5ebd7;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.6);
+}
+
+html[data-theme='inkLegion'] .acting-ribbon {
+  border-color: rgba(222, 179, 118, 0.72);
+  background: linear-gradient(180deg, #9a5b36, #6d3820);
+  color: #fff1d6;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+}
+
+html[data-theme='inkLegion'] .view-corner {
+  border-color: rgba(224, 197, 148, 0.65);
+  background: rgba(25, 23, 19, 0.84);
+  color: #f2e2be;
+}
+
+html[data-theme='inkLegion'] .view-switch,
+html[data-theme='inkLegion'] .card-takeover,
+html[data-theme='inkLegion'] .card-swap {
+  border-color: #8a7e68;
+  background: linear-gradient(180deg, #595244, #322e27);
+  color: #f1e5cb;
+}
+
+html[data-theme='inkLegion'] .acting-arrow path {
+  fill: #d8ae70;
+}
+
+html[data-theme='inkLegion'] .acting-arrow {
+  filter: drop-shadow(0 0 5px rgba(206, 154, 86, 0.58));
+}
+
+/* 阵营徽记：朱砂方印与墨色方印，像两方落在角色卡上的印章 */
+html[data-theme='inkLegion'] .alliance-emblem {
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  border-radius: 5px;
+  border: 2px solid #f5e8cc;
+  background: linear-gradient(180deg, #b14634 0%, #8b2f23 100%);
+  color: #fff3d9;
+  box-shadow:
+    0 0 0 2px rgba(30, 24, 18, 0.72),
+    0 2px 5px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='inkLegion'] .alliance-emblem.team-1 {
+  background: linear-gradient(180deg, #4a5955 0%, #2c3835 100%);
+  color: #f8ebd0;
+  box-shadow:
+    0 0 0 2px rgba(20, 18, 14, 0.78),
+    0 2px 5px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='inkLegion'] .scene.mobile .alliance-emblem {
+  right: 5px;
+  bottom: 22px;
+  width: 18px;
+  height: 18px;
+  padding: 2px;
+  border-width: 1.5px;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(20, 18, 14, 0.76);
+}
+
+/* 信息面板与复盘 / 聊天区 */
+html[data-theme='inkLegion'] .stats-panel,
+html[data-theme='inkLegion'] .step-panel,
+html[data-theme='inkLegion'] .quick-chat-panel,
+html[data-theme='inkLegion'] .comment-box {
+  border-color: #8a806b;
+  background: var(--stats-panel-bg);
+  box-shadow:
+    inset 0 1px 0 rgba(250, 238, 212, 0.12),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.34),
+    0 5px 16px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='inkLegion'] .step-panel {
+  background: var(--step-panel-bg);
+}
+
+html[data-theme='inkLegion'] .quick-chat-panel {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(226, 206, 170, 0.09), transparent 58%),
+    linear-gradient(160deg, #3d3a32 0%, #24221d 78%);
+}
+
+html[data-theme='inkLegion'] .comment-box {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(226, 206, 170, 0.09), transparent 58%),
+    linear-gradient(160deg, #35322b 0%, #201e1a 78%);
+}
+
+html[data-theme='inkLegion'] .panel-strip,
+html[data-theme='inkLegion'] .log-head,
+html[data-theme='inkLegion'] .step-label,
+html[data-theme='inkLegion'] .quick-chat-head {
+  color: #f2e2c0;
+  border-bottom-color: rgba(206, 186, 150, 0.26);
+}
+
+html[data-theme='inkLegion'] .log-head::after,
+html[data-theme='inkLegion'] .step-count,
+html[data-theme='inkLegion'] .log-count {
+  color: #d8bd8e;
+}
+
+html[data-theme='inkLegion'] .info-waiting,
+html[data-theme='inkLegion'] .info-fields,
+html[data-theme='inkLegion'] .info-fields span {
+  color: #ddd4c0;
+}
+
+html[data-theme='inkLegion'] .info-fields b {
+  color: #fff0cc;
+}
+
+html[data-theme='inkLegion'] .log-body {
+  border-color: rgba(206, 186, 150, 0.26);
+  background: rgba(17, 16, 13, 0.42);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.28);
+  color: #f2ead8;
+}
+
+html[data-theme='inkLegion'] .log-line.system {
+  color: #f4d9a8;
+}
+
+html[data-theme='inkLegion'] .log-line.muted {
+  color: #c9bfab;
+}
+
+html[data-theme='inkLegion'] .log-bullet {
+  color: #d2aa6c;
+}
+
+html[data-theme='inkLegion'] .log-line.system .log-bullet {
+  color: #b7cdb0;
+}
+
+html[data-theme='inkLegion'] .panel-gem {
+  color: rgba(240, 221, 185, 0.52);
+}
+
+html[data-theme='inkLegion'] .step-locked {
+  color: #d6ccb8;
+}
+
+html[data-theme='inkLegion'] .comment-badge {
+  color: #f3d9a8;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme='inkLegion'] .comment-box textarea {
+  border-color: rgba(214, 196, 160, 0.46);
+  background: rgba(13, 12, 10, 0.46);
+  color: #fff8e9;
+  caret-color: #f0d29b;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='inkLegion'] .comment-box textarea::placeholder {
+  color: #d7cdb9;
+  opacity: 1;
+}
+
+html[data-theme='inkLegion'] .comment-count {
+  color: #d8c5a3;
+}
+
+html[data-theme='inkLegion'] .comment-box .chat-tab {
+  color: #d8cdb8;
+}
+
+html[data-theme='inkLegion'] .comment-box .chat-tab.active {
+  background: linear-gradient(180deg, #f0dfba, #d5b279);
+  color: #2c241b;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 238, 0.8);
+}
+
+html[data-theme='inkLegion'] .comment-box .chat-tab-hint,
+html[data-theme='inkLegion'] .comment-box .chat-empty {
+  color: #c9bfaa;
+}
+
+html[data-theme='inkLegion'] .comment-box .chat-line,
+html[data-theme='inkLegion'] .comment-box .chat-text {
+  color: #f5ecda;
+}
+
+html[data-theme='inkLegion'] .comment-box .chat-input input {
+  border-color: rgba(214, 196, 160, 0.48);
+  background: rgba(13, 12, 10, 0.48);
+  color: #fff8e9;
+}
+
+html[data-theme='inkLegion'] .comment-box .chat-input input::placeholder {
+  color: #cfc5b1;
+}
+
+html[data-theme='inkLegion'] .quick-chat-toggle {
+  border-color: #8c806a;
+  background: linear-gradient(180deg, #5c5547, #35312a);
+  color: #f1e4cb;
+}
+
+/* 按钮、提示与弹窗 */
+html[data-theme='inkLegion'] .btn-orange,
+html[data-theme='inkLegion'] .btn-green,
+html[data-theme='inkLegion'] .btn-gold {
+  border-color: #c69a5e;
+  background: linear-gradient(180deg, #d2ae79 0%, #a17d4d 62%, #7d5f38 100%);
+  color: #211a12;
+  text-shadow: 0 1px 0 rgba(255, 248, 232, 0.45);
+}
+
+html[data-theme='inkLegion'] .btn-orange {
+  border-color: #cf8a72;
+  background: linear-gradient(180deg, #b24c39 0%, #893324 62%, #682519 100%);
+  color: #fff2dc;
+  text-shadow: 0 1px 1px rgba(44, 14, 9, 0.55);
+}
+
+html[data-theme='inkLegion'] .btn-green {
+  border-color: #93a48c;
+  background: linear-gradient(180deg, #64775f 0%, #465943 62%, #324231 100%);
+  color: #f7f0df;
+  text-shadow: 0 1px 1px rgba(14, 26, 14, 0.5);
+}
+
+html[data-theme='inkLegion'] .btn-ghost {
+  border-color: #837967;
+  background: rgba(25, 24, 20, 0.68);
+  color: #e7ddc8;
+}
+
+html[data-theme='inkLegion'] .btn {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 232, 0.16),
+    0 2px 6px rgba(0, 0, 0, 0.42);
+}
+
+html[data-theme='inkLegion'] .toast {
+  border-color: #c2a675;
+  background: linear-gradient(180deg, rgba(62, 58, 50, 0.97), rgba(27, 26, 22, 0.97));
+  color: #f6ead2;
+}
+
+html[data-theme='inkLegion'] .modal {
+  border-color: #a3947c;
+  box-shadow:
+    inset 0 0 0 1px rgba(248, 232, 200, 0.12),
+    inset 0 0 42px rgba(0, 0, 0, 0.4),
+    0 24px 70px rgba(0, 0, 0, 0.74);
+}
+
+html[data-theme='inkLegion'] .modal-head {
+  border-bottom-color: rgba(206, 188, 152, 0.3);
+  background: linear-gradient(180deg, rgba(255, 249, 234, 0.07), transparent);
+}
+
+html[data-theme='inkLegion'] .modal-head h2 {
+  color: #f6e4bd;
+}
+
+html[data-theme='inkLegion'] .modal-head p {
+  color: #cdc3ae;
+}
+
+html[data-theme='inkLegion'] .modal-close {
+  border-color: rgba(206, 188, 152, 0.46);
+  background: rgba(25, 24, 20, 0.68);
+  color: #efe2c4;
+}
+
+html[data-theme='inkLegion'] .settings-tabs {
+  border-bottom-color: rgba(206, 188, 152, 0.3);
+  background: rgba(12, 12, 10, 0.42);
+}
+
+html[data-theme='inkLegion'] .settings-tab {
+  color: #c3b8a3;
+}
+
+html[data-theme='inkLegion'] .settings-tab.active {
+  color: #f7e1b4;
+  border-bottom-color: #b34b38;
+}
+
+html[data-theme='inkLegion'] .settings-section h3,
+html[data-theme='inkLegion'] .help-grid h3 {
+  color: #edd4a5;
+}
+
+html[data-theme='inkLegion'] .option-card,
+html[data-theme='inkLegion'] .theme-card,
+html[data-theme='inkLegion'] .segmented,
+html[data-theme='inkLegion'] .toggle {
+  border-color: rgba(176, 159, 131, 0.5);
+  background-color: rgba(20, 19, 16, 0.55);
+}
+
+html[data-theme='inkLegion'] .option-card {
+  color: #ded4c0;
+}
+
+html[data-theme='inkLegion'] .option-card.active,
+html[data-theme='inkLegion'] .theme-card.active {
+  border-color: #c78668;
+  background: linear-gradient(160deg, rgba(148, 92, 65, 0.48), rgba(52, 48, 40, 0.78));
+  box-shadow:
+    0 0 0 1px rgba(213, 157, 118, 0.28),
+    inset 0 1px 0 rgba(255, 246, 226, 0.14);
+}
+
+html[data-theme='inkLegion'] .theme-card-head b {
+  color: #f5e0b4;
+}
+
+html[data-theme='inkLegion'] .theme-card p {
+  color: #ddd3bf;
+}
+
+html[data-theme='inkLegion'] .theme-card-badge {
+  border-color: rgba(206, 188, 152, 0.45);
+  background: rgba(30, 28, 23, 0.62);
+  color: #efe2c6;
+}
+
+html[data-theme='inkLegion'] .theme-card.active .theme-card-badge {
+  border-color: #ecd4a8;
+  background: linear-gradient(180deg, #f0dfbc, #cca269);
+  color: #2f2419;
+}
+
+html[data-theme='inkLegion'] .segmented button {
+  color: #d6cbb7;
+}
+
+html[data-theme='inkLegion'] .segmented button.active {
+  background: linear-gradient(180deg, #d5b17b, #a17c4a);
+  color: #261d13;
+}
+
+html[data-theme='inkLegion'] .toggle {
+  color: #ded4c0;
+}
+
+html[data-theme='inkLegion'] .toggle.on {
+  border-color: #c99962;
+  background: linear-gradient(180deg, rgba(151, 95, 57, 0.64), rgba(87, 54, 33, 0.68));
+}
+
+html[data-theme='inkLegion'] .name-editor input,
+html[data-theme='inkLegion'] .layout-toolbar input {
+  border-color: rgba(176, 159, 131, 0.55);
+  background: rgba(15, 14, 12, 0.68);
+  color: #f3ead8;
+}
+
+/* 结算、交接幕布与情绪预览 */
+html[data-theme='inkLegion'] .battle-result-card {
+  border-color: #a8987c;
+  background: linear-gradient(180deg, rgba(66, 61, 52, 0.97), rgba(27, 25, 21, 0.97));
+  box-shadow:
+    inset 0 1px 0 rgba(250, 238, 212, 0.14),
+    0 6px 16px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme='inkLegion'] .handoff {
+  background: rgba(17, 17, 14, 0.88);
+}
+
+html[data-theme='inkLegion'] .handoff-panel {
+  border-color: #a39379;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(226, 206, 170, 0.12), transparent 58%),
+    linear-gradient(160deg, #413d34, #22201b 72%);
+  box-shadow:
+    inset 0 1px 0 rgba(250, 238, 212, 0.12),
+    0 18px 44px rgba(0, 0, 0, 0.56);
+}
+
+html[data-theme='inkLegion'] .emotion-preview-avatar,
+html[data-theme='inkLegion'] .info-avatar {
+  border-color: rgba(214, 196, 160, 0.46);
+  background: radial-gradient(ellipse at 50% 42%, rgba(239, 226, 199, 0.26), rgba(25, 24, 20, 0.38));
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.24);
+}
+
+html[data-theme='inkLegion'] .emotion-preview-avatar .avatar-ink,
+html[data-theme='inkLegion'] .info-avatar .avatar-ink {
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.34));
+}
+
+html[data-theme='inkLegion'] .emotion-preview-card {
+  border-color: rgba(206, 188, 152, 0.3);
+  background: rgba(24, 23, 19, 0.34);
+}
+
+html[data-theme='inkLegion'] .emotion-preview-text b {
+  color: #f5dfb4;
+}
+
+html[data-theme='inkLegion'] .emotion-preview-text span {
+  color: #d5cbb6;
+}
+
+html[data-theme='inkLegion'] .card-footer .relation-tag {
+  border-color: rgba(220, 202, 166, 0.5);
+  background: rgba(246, 233, 207, 0.14);
+  color: #f7ecd8;
+}
+
+html[data-theme='inkLegion'] .card-footer .seat-chip {
+  color: #efdcb6;
+}
+
+html[data-theme='inkLegion'] .ai-chip {
+  border-color: rgba(220, 202, 166, 0.45);
+  background: rgba(246, 233, 207, 0.14);
+  color: #f7ecd8;
+}
+
+html[data-theme='inkLegion'] .import-note {
+  color: #d5cab6;
+}
+
+html[data-theme='inkLegion'] .dialogue-bubble {
+  border-color: #b08559;
+  background: linear-gradient(160deg, #fff9ec 0%, #f0e3ca 100%);
+  color: #2f2820;
+  box-shadow:
+    inset 0 1px 0 #fffdf6,
+    0 4px 12px rgba(0, 0, 0, 0.38);
+}
+
+html[data-theme='inkLegion'] .dialogue-speaker {
+  color: #8c3225;
+}
+
+html[data-theme='inkLegion'] .dialogue-text {
+  color: #3a3127;
+}
+
+html[data-theme='inkLegion'] .scene.mobile .scene::before {
+  opacity: 0.2;
+}
+
+html[data-theme='inkLegion'] .scene.mobile .board-decor .decor-detail {
+  display: none;
+}

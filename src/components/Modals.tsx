@@ -6,21 +6,38 @@ import type { Seat, VisibilityMode } from '../game/types'
 import { getOnlineName, setOnlineName } from '../net/client'
 import { DRAW_SECONDS } from '../net/protocol'
 import { useJunqi } from '../store/gameStore'
+import {
+  LAYOUT_NAME_MAX_LENGTH,
+  sortLayoutsByRecent,
+} from '../lib/layoutLibrary'
+import {
+  REPLAY_ARCHIVE_LIMIT,
+  REPLAY_NAME_MAX_LENGTH,
+  replayModeLabel,
+  replayWinnerText,
+} from '../lib/replayArchive'
+import { CharacterSettings } from './CharacterSettings'
+import { LayoutThumbnail } from './LayoutThumbnail'
+import { VisualSettings } from './VisualSettings'
 function ModalShell({
   title,
   subtitle,
   onClose,
   children,
   wide,
+  tabs,
+  closable = true,
 }: {
   title: string
   subtitle?: string
   onClose: () => void
   children: ReactNode
   wide?: boolean
+  tabs?: ReactNode
+  closable?: boolean
 }) {
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" onMouseDown={closable ? onClose : undefined}>
       <div
         className={`modal ${wide ? 'modal-wide' : ''}`}
         onMouseDown={(event) => event.stopPropagation()}
@@ -30,10 +47,17 @@ function ModalShell({
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
-            ×
-          </button>
+          {closable && (
+            <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
+              ×
+            </button>
+          )}
         </div>
+        {tabs && (
+          <div className="settings-tabs" role="tablist" aria-label="设置分类">
+            {tabs}
+          </div>
+        )}
         <div className="modal-body">{children}</div>
       </div>
     </div>
@@ -76,6 +100,7 @@ function NameEditor({ seat, name }: { seat: Seat; name: string }) {
 export function SettingsModal() {
   const state = useJunqi()
   const [confirmReset, setConfirmReset] = useState(false)
+  const [tab, setTab] = useState<'system' | 'visual' | 'collection'>('system')
 
   const visibilityOptions: Array<{ value: VisibilityMode; title: string; desc: string }> = [
     { value: 'open', title: '全明', desc: '四家棋子全部可见，适合学习规则与同屏观战。' },
@@ -88,7 +113,41 @@ export function SettingsModal() {
       title="设置"
       subtitle="所有设置自动保存在本机浏览器"
       onClose={() => state.closeModal()}
+      wide={tab === 'visual' || tab === 'collection'}
+      tabs={
+        <>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'system'}
+            className={`settings-tab${tab === 'system' ? ' active' : ''}`}
+            onClick={() => setTab('system')}
+          >
+            对战与系统
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'visual'}
+            className={`settings-tab${tab === 'visual' ? ' active' : ''}`}
+            onClick={() => setTab('visual')}
+          >
+            视觉与体验
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'collection'}
+            className={`settings-tab${tab === 'collection' ? ' active' : ''}`}
+            onClick={() => setTab('collection')}
+          >
+            角色与收藏
+          </button>
+        </>
+      }
     >
+      {tab === 'system' ? (
+        <>
       <section className="settings-section">
         <h3>对战模式</h3>
         <div className="option-row">
@@ -208,36 +267,8 @@ export function SettingsModal() {
       </section>
 
       <section className="settings-section">
-        <h3>棋子文字</h3>
-        <div className="segmented">
-          <button
-            type="button"
-            className={state.settings.wordMode === 'two' ? 'active' : ''}
-            onClick={() => state.setSettings({ wordMode: 'two' })}
-          >
-            双字模式
-          </button>
-          <button
-            type="button"
-            className={state.settings.wordMode === 'one' ? 'active' : ''}
-            onClick={() => state.setSettings({ wordMode: 'one' })}
-          >
-            单字模式
-          </button>
-        </div>
-      </section>
-
-      <section className="settings-section">
-        <h3>声效与视角</h3>
+        <h3>视角</h3>
         <div className="toggle-row">
-          <button
-            type="button"
-            className={`toggle ${state.settings.sound ? 'on' : ''}`}
-            onClick={() => state.setSettings({ sound: !state.settings.sound })}
-          >
-            <span className="knob" />
-            音效
-          </button>
           <button
             type="button"
             className={`toggle ${state.settings.autoRotate ? 'on' : ''}`}
@@ -285,6 +316,12 @@ export function SettingsModal() {
           {confirmReset ? '再次点击确认重置' : '重置全部战绩'}
         </button>
       </section>
+        </>
+      ) : tab === 'visual' ? (
+        <VisualSettings />
+      ) : (
+        <CharacterSettings />
+      )}
     </ModalShell>
   )
 }
@@ -402,9 +439,39 @@ export function HelpModal() {
   )
 }
 
+const formatLayoutTime = (value: number) => (value > 0 ? new Date(value).toLocaleString() : '')
+
 export function LayoutsModal() {
   const state = useJunqi()
   const [name, setName] = useState('')
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [confirmOverwriteId, setConfirmOverwriteId] = useState<string | null>(null)
+  const sortedLayouts = sortLayoutsByRecent(state.savedLayouts)
+  const canEditCurrent =
+    state.stage === 'setup' &&
+    !state.handoff &&
+    (state.settings.mode === 'online'
+      ? state.roomStatus === 'setup' &&
+        state.mySeat !== null &&
+        state.mySeat === state.setupSeat &&
+        !state.confirmed[state.mySeat]
+      : state.settings.mode !== 'ai' || state.setupSeat === HUMAN_SEAT)
+
+  const beginRename = (id: string, currentName: string) => {
+    setRenamingId(id)
+    setRenameValue(currentName)
+    setConfirmOverwriteId(null)
+  }
+  const submitRename = (id: string) => {
+    if (!renameValue.trim()) {
+      state.showToast('布局名称不能为空')
+      return
+    }
+    state.renameSavedLayout(id, renameValue)
+    setRenamingId(null)
+    setRenameValue('')
+  }
 
   return (
     <ModalShell
@@ -418,7 +485,7 @@ export function LayoutsModal() {
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="给当前阵型起个名字"
-          maxLength={12}
+          maxLength={LAYOUT_NAME_MAX_LENGTH}
         />
         <button
           type="button"
@@ -446,33 +513,117 @@ export function LayoutsModal() {
       </div>
 
       <div className="layout-list">
-        {state.savedLayouts.length === 0 && (
+        {sortedLayouts.length === 0 && (
           <div className="empty-state">还没有保存的阵型。布阵时点击“保存当前布阵”即可收录。</div>
         )}
-        {state.savedLayouts.map((saved) => (
-          <div className="layout-row" key={saved.id}>
+        {sortedLayouts.map((saved) => (
+          <div className="layout-row" key={saved.id} data-layout-id={saved.id}>
+            <LayoutThumbnail cells={saved.cells} label={`${saved.name} 缩略图`} />
             <div className="layout-info">
-              <b>{saved.name}</b>
+              {renamingId === saved.id ? (
+                <div className="layout-rename">
+                  <input
+                    value={renameValue}
+                    onChange={(event) => setRenameValue(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') submitRename(saved.id)
+                      if (event.key === 'Escape') setRenamingId(null)
+                    }}
+                    maxLength={LAYOUT_NAME_MAX_LENGTH}
+                    aria-label="布局名称"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-green"
+                    onClick={() => submitRename(saved.id)}
+                  >
+                    保存
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => setRenamingId(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <b>{saved.name}</b>
+              )}
               <span>
-                {SEAT_NAMES[saved.seat]} · {new Date(saved.createdAt).toLocaleString()}
+                {SEAT_NAMES[saved.seat]} · 保存于 {formatLayoutTime(saved.createdAt)}
+                {saved.updatedAt !== saved.createdAt
+                  ? ` · 更新于 ${formatLayoutTime(saved.updatedAt)}`
+                  : ''}
               </span>
+              <span className="layout-last-used">
+                {saved.lastUsedAt > 0
+                  ? `最近使用 ${formatLayoutTime(saved.lastUsedAt)}`
+                  : '最近使用：尚未使用'}
+              </span>
+              {confirmOverwriteId === saved.id && (
+                <span className="layout-confirm-text">用当前阵型覆盖「{saved.name}」？</span>
+              )}
             </div>
             <div className="layout-actions">
-              <button
-                type="button"
-                className="btn btn-mini btn-green"
-                disabled={state.stage !== 'setup'}
-                onClick={() => state.applySavedLayout(saved.id)}
-              >
-                应用
-              </button>
-              <button
-                type="button"
-                className="btn btn-mini btn-ghost"
-                onClick={() => state.deleteSavedLayout(saved.id)}
-              >
-                删除
-              </button>
+              {confirmOverwriteId === saved.id ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-orange"
+                    onClick={() => {
+                      state.overwriteSavedLayout(saved.id)
+                      setConfirmOverwriteId(null)
+                    }}
+                  >
+                    确认覆盖
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => setConfirmOverwriteId(null)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-green"
+                    disabled={!canEditCurrent}
+                    onClick={() => state.applySavedLayout(saved.id)}
+                  >
+                    应用
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => beginRename(saved.id, saved.name)}
+                  >
+                    重命名
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    disabled={!canEditCurrent}
+                    onClick={() => {
+                      setConfirmOverwriteId(saved.id)
+                      setRenamingId(null)
+                    }}
+                  >
+                    覆盖保存
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => state.deleteSavedLayout(saved.id)}
+                  >
+                    删除
+                  </button>
+                </>
+              )}
             </div>
           </div>
         ))}
@@ -1346,6 +1497,13 @@ export function ResultModal() {
         <button type="button" className="btn btn-ghost" onClick={() => state.exportReplay()}>
           保存复盘
         </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => state.openModal('replays')}
+        >
+          最近对局
+        </button>
         <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
           关闭
         </button>
@@ -1425,12 +1583,270 @@ export function ImportModal({ mode }: { mode: 'layout' | 'replay' }) {
   )
 }
 
+function ResumeModal() {
+  const state = useJunqi()
+  const saved = state.resumeCandidate
+  if (!saved) return null
+  const modeLabel = saved.mode === 'ai' ? '单机对战' : '本地四人热座'
+  const turnName =
+    state.profiles.find((item) => item.seat === saved.game.turn)?.name ??
+    SEAT_NAMES[saved.game.turn]
+  const remaining = Math.max(0, Math.ceil(saved.turnRemainingMs / 1000))
+  const savedAt = new Date(saved.savedAt)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const timeText = `${savedAt.getMonth() + 1}月${savedAt.getDate()}日 ${pad(savedAt.getHours())}:${pad(savedAt.getMinutes())}`
+  return (
+    <ModalShell
+      title="继续上局"
+      subtitle="检测到一局尚未完成的本地对局"
+      closable={false}
+      onClose={() => {}}
+    >
+      <div className="resume-summary">
+        <div className="resume-row">
+          <span>对战模式</span>
+          <b>{modeLabel}</b>
+        </div>
+        <div className="resume-row">
+          <span>对局进度</span>
+          <b>
+            已走 {saved.game.moveCount} 步 · 轮到 {turnName}
+            {saved.paused ? ' · 已暂停' : ` · 剩余 ${remaining}s`}
+          </b>
+        </div>
+        <div className="resume-row">
+          <span>保存时间</span>
+          <b>{timeText}</b>
+        </div>
+      </div>
+      <p className="import-note">
+        继续上局会恢复棋盘、回合、时间线、复盘事件与标记；放弃后将删除这局存档并留在当前布阵界面。
+      </p>
+      <div className="modal-actions">
+        <button type="button" className="btn btn-gold" onClick={() => state.continueSavedGame()}>
+          继续上局
+        </button>
+        <button type="button" className="btn btn-orange" onClick={() => state.abandonSavedGame()}>
+          放弃并新开一局
+        </button>
+      </div>
+    </ModalShell>
+  )
+}
+
+const formatReplayTime = (timestamp: number): string => {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`
+}
+
+export function ReplayLibraryModal() {
+  const state = useJunqi()
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draftName, setDraftName] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const archive = state.replayArchive
+  const startRename = (id: string, name: string) => {
+    setConfirmDeleteId(null)
+    setEditingId(id)
+    setDraftName(name)
+  }
+  const commitRename = () => {
+    if (editingId === null) return
+    const next = draftName.trim()
+    if (next) state.renameReplayById(editingId, next)
+    setEditingId(null)
+  }
+  const cancelRename = () => setEditingId(null)
+
+  return (
+    <ModalShell
+      title="最近对局"
+      subtitle={`自动保留最近 ${REPLAY_ARCHIVE_LIMIT} 局，收藏的对局不会被自动淘汰`}
+      onClose={() => state.closeModal()}
+      wide
+    >
+      {archive.length === 0 ? (
+        <div className="replay-empty">
+          <b>暂无最近对局</b>
+          <span>完成一局单机、热座或联机对战后会自动收录到这里，也可以把导入的复盘手动收录。</span>
+        </div>
+      ) : (
+        <div className="replay-list">
+          {archive.map((entry) => {
+            const editing = editingId === entry.id
+            const confirming = confirmDeleteId === entry.id
+            const current = state.currentReplayId === entry.id
+            return (
+              <div
+                className={`replay-row${entry.favorite ? ' favorite' : ''}${current ? ' current' : ''}`}
+                key={entry.id}
+                data-replay-id={entry.id}
+              >
+                <button
+                  type="button"
+                  className={`replay-star${entry.favorite ? ' active' : ''}`}
+                  aria-label={entry.favorite ? '取消收藏' : '收藏'}
+                  aria-pressed={entry.favorite}
+                  title={entry.favorite ? '取消收藏' : '收藏'}
+                  onClick={() => state.toggleReplayFavorite(entry.id)}
+                >
+                  {entry.favorite ? '★' : '☆'}
+                </button>
+                <div className="replay-row-main">
+                  {editing ? (
+                    <div className="replay-rename">
+                      <input
+                        aria-label="对局名称"
+                        value={draftName}
+                        maxLength={REPLAY_NAME_MAX_LENGTH}
+                        autoFocus
+                        onChange={(event) => setDraftName(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') commitRename()
+                          if (event.key === 'Escape') cancelRename()
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-mini btn-green"
+                        disabled={!draftName.trim()}
+                        onClick={commitRename}
+                      >
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-mini btn-ghost"
+                        onClick={cancelRename}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="replay-row-title">
+                      <b className="replay-name">{entry.name}</b>
+                      <span className="replay-mode">{replayModeLabel(entry.mode)}</span>
+                      {current && <span className="replay-current-tag">当前</span>}
+                    </div>
+                  )}
+                  <div className="replay-meta">
+                    <span className="replay-players">
+                      {entry.playerNames.length > 0
+                        ? entry.playerNames.join('、')
+                        : '未知玩家'}
+                    </span>
+                    <span>{formatReplayTime(entry.createdAt)}</span>
+                    <span>{entry.moveCount} 步</span>
+                    <span className="replay-result">{replayWinnerText(entry)}</span>
+                  </div>
+                </div>
+                {!editing && (
+                  <div className="replay-row-actions">
+                    {confirming ? (
+                      <>
+                        <span className="replay-confirm-text">确认删除？</span>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-orange"
+                          onClick={() => {
+                            state.deleteReplay(entry.id)
+                            setConfirmDeleteId(null)
+                          }}
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-ghost"
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-green"
+                          onClick={() => state.openArchivedReplay(entry.id)}
+                        >
+                          打开复盘
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-ghost"
+                          onClick={() => startRename(entry.id, entry.name)}
+                        >
+                          重命名
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-ghost"
+                          onClick={() => state.exportReplayById(entry.id)}
+                        >
+                          导出
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-ghost replay-delete"
+                          onClick={() => {
+                            setEditingId(null)
+                            setConfirmDeleteId(entry.id)
+                          }}
+                        >
+                          删除
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      <div className="import-actions replay-modal-foot">
+        {state.stage === 'end' &&
+          state.timeline.length > 1 &&
+          !(
+            state.currentReplayId &&
+            state.replayArchive.some((item) => item.id === state.currentReplayId)
+          ) && (
+            <button
+              type="button"
+              className="btn btn-green"
+              onClick={() => state.saveCurrentReplayToLibrary()}
+            >
+              收录当前复盘
+            </button>
+          )}
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => state.openModal('importReplay')}
+        >
+          调入复盘
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
+          关闭
+        </button>
+      </div>
+    </ModalShell>
+  )
+}
+
 export function Modals() {
   const modal = useJunqi((state) => state.modal)
   if (modal === 'none') return null
+  if (modal === 'resume') return <ResumeModal />
   if (modal === 'settings') return <SettingsModal />
   if (modal === 'help') return <HelpModal />
   if (modal === 'layouts') return <LayoutsModal />
+  if (modal === 'replays') return <ReplayLibraryModal />
   if (modal === 'saveLayout') return <SaveLayoutModal />
   if (modal === 'draw') return <DrawModal />
   if (modal === 'swap') return <SwapModal />

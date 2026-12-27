@@ -1,0 +1,129 @@
+/* 经典军旅：当前视觉基线，所有主题变量保持与既有画面一致 */
+html[data-theme='classic'] {
+  --color-bg: #2d3c1a;
+  --color-bg-deep: #111a0b;
+  --color-panel: #4f612c;
+  --color-panel-deep: #202b11;
+  --color-panel-edge: #77883f;
+  --color-panel-edge-light: #b5c477;
+  --color-text: #e9e6cd;
+  --color-text-strong: #f6e8b4;
+  --color-text-muted: #b7c28d;
+  --color-accent: #e3bd6a;
+  --color-accent-deep: #9a7428;
+  --color-accent-soft: #f6e3ac;
+  --color-warn: #ef9a3a;
+  --color-danger: #ff5c45;
+  --color-info: #7fd6ff;
+  --color-success: #93c94c;
+
+  --seat-0-bright: #a8d95a;
+  --seat-0-border: #d4f295;
+  --seat-1-bright: #63b1e8;
+  --seat-1-border: #a9d9ff;
+  --seat-2-bright: #f6ad55;
+  --seat-2-border: #ffd494;
+  --seat-3-bright: #c783e8;
+  --seat-3-border: #e9b8ff;
+
+  --board-bg: #455726;
+  --board-line: #6e7f45;
+  --board-rail: #a9c6dc;
+  --board-road: rgba(214, 224, 165, 0.45);
+  --board-camp: #2c3b19;
+  --board-hq: #5a3d1c;
+
+  --piece-0-bg: linear-gradient(180deg, #a8d95a 0%, #6aa528 46%, #3f6d12 100%);
+  --piece-0-border: #d4f295;
+  --piece-1-bg: linear-gradient(180deg, #63b1e8 0%, #2a74b4 46%, #144471 100%);
+  --piece-1-border: #a9d9ff;
+  --piece-2-bg: linear-gradient(180deg, #f6ad55 0%, #cd6c1d 46%, #8e3c06 100%);
+  --piece-2-border: #ffd494;
+  --piece-3-bg: linear-gradient(180deg, #c783e8 0%, #8547b0 46%, #4d1f70 100%);
+  --piece-3-border: #e9b8ff;
+  --piece-radius: 4px;
+  --piece-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -3px 5px rgba(0, 0, 0, 0.32),
+    0 3px 5px rgba(0, 0, 0, 0.45);
+  --piece-glyph-rank: #ffd45e;
+  --piece-glyph-command: #ffe6a1;
+  --piece-glyph-engineer: #d7ecf5;
+  --piece-glyph-bomb: #ffbfa4;
+  --piece-glyph-mine: #ffe07d;
+  --piece-glyph-flag: #ffdc7d;
+  --piece-command-edge: #ffe09a;
+  --piece-bomb-edge: #ff9b70;
+
+  --board-ornament: #d8ca8c;
+  --board-decor-ink: #d8ca8c;
+  --board-stamp: #d8ca8c;
+
+  --marker-empty: #ffd866;
+  --marker-capture: #ff5c45;
+  --fx-capture: #ffb347;
+  --fx-boom: #ff8d3a;
+  --fx-flag: #ffe88a;
+
+  --scene-bg: radial-gradient(ellipse at 50% 42%, rgba(137, 158, 76, 0.52), transparent 62%),
+    radial-gradient(ellipse at 50% 48%, #5e7134 0%, #455726 48%, #2c3b19 78%, #1d2a11 100%),
+    #2d3c1a;
+  --topbar-bg: linear-gradient(
+    180deg,
+    rgba(104, 118, 56, 0.95),
+    rgba(47, 58, 27, 0.98) 52%,
+    rgba(27, 36, 15, 0.98)
+  );
+  --player-card-bg: linear-gradient(
+    180deg,
+    rgba(45, 59, 27, 0.9),
+    rgba(21, 31, 13, 0.94) 62%,
+    rgba(13, 20, 8, 0.96)
+  );
+  --stats-panel-bg: linear-gradient(160deg, rgba(92, 109, 49, 0.95), rgba(47, 61, 27, 0.97) 70%);
+  --step-panel-bg: linear-gradient(160deg, rgba(89, 105, 48, 0.94), rgba(43, 55, 25, 0.97));
+  --modal-bg: radial-gradient(ellipse at 50% 0%, rgba(116, 134, 68, 0.5), transparent 55%),
+    linear-gradient(160deg, #4f612c 0%, #2b3818 62%, #202b11 100%);
+}
+
+/* 经典军旅材质整理：仅做轻量纸纹、木纹与搪瓷高光，不改默认构图与配色 */
+html[data-theme='classic'][data-material-texture='true'] .scene::before {
+  opacity: 0.55;
+}
+
+html[data-theme='classic'][data-material-texture='true'] .board-svg .rails {
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.55))
+    drop-shadow(0 0 1px rgba(255, 248, 214, 0.18));
+}
+
+html[data-theme='classic'][data-material-texture='true'] .scene {
+  border-color: #2a1d0e;
+}
+
+html[data-theme='classic'][data-material-texture='true'] .board-svg .slots rect {
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.06));
+}
+
+html[data-theme='classic'][data-material-texture='true'] .piece.face-up::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 3px;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 28% 16%, rgba(255, 255, 255, 0.34), transparent 58%);
+  opacity: 0.55;
+}
+
+html[data-theme='classic'] .piece-moved-mark {
+  box-shadow: 0 0 5px rgba(255, 208, 110, 0.7);
+}
+/* 高对比度：压暗顶栏与面板底，保证浅色文字与按钮对比清晰 */
+html[data-theme='classic'][data-high-contrast='true'] {
+  --topbar-bg: linear-gradient(
+    180deg,
+    rgba(52, 64, 27, 0.98),
+    rgba(33, 42, 17, 0.99) 55%,
+    rgba(19, 26, 10, 0.99)
+  );
+  --stats-panel-bg: linear-gradient(160deg, rgba(52, 67, 25, 0.98), rgba(28, 39, 15, 0.98) 70%);
+  --step-panel-bg: linear-gradient(160deg, rgba(50, 64, 24, 0.98), rgba(26, 36, 14, 0.98));
+}

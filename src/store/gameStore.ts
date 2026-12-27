@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { HUMAN_SEAT } from '../game/ai'
 import { chooseAiMoveAsync } from '../game/aiClient'
-import { createAiGameLayouts, replaceAiSeats } from '../game/aiLayout'
+import { AI_LAYOUT_SEATS, createAiGameLayouts, replaceAiSeats } from '../game/aiLayout'
 import {
   advanceTurnFrom,
   applyMove,
@@ -11,18 +11,49 @@ import {
 } from '../game/engine'
 import { computeScores } from '../game/levels'
 import { findMovePath, getLegalMoves } from '../game/moves'
+import {
+  DEFAULT_REPLAY_SPEED,
+  inferReplayEventKind,
+  inferReplayEventSeat,
+  normalizeReplaySpeed,
+  type ReplayEvent,
+  type ReplaySpeed,
+} from '../game/replayAnalysis'
+import {
+  addArchivedReplay,
+  createArchivedReplay,
+  deleteArchivedReplay as removeArchivedReplay,
+  loadReplayArchive,
+  normalizeArchiveEvents,
+  normalizeReplayComments,
+  REPLAY_ARCHIVE_LIMIT,
+  renameArchivedReplay,
+  saveReplayArchive,
+  toggleArchivedReplayFavorite,
+  type ArchivedReplay,
+} from '../lib/replayArchive'
 import { mergeOnlineTimeline } from '../game/onlineTimeline.ts'
 import { teamOf } from '../game/pieces'
 import {
   createRandomLayout,
   createRandomLayouts,
+  evaluateLayoutRisks,
   fromRelativeLayout,
   layoutErrorsForNodes,
   swapLayoutPieces,
   toRelativeLayout,
   validateLayout,
+  type LayoutRisk,
   type RelativeLayout,
 } from '../game/setup'
+import {
+  emptySetupHistory,
+  layoutsEqual,
+  pushSetupHistory,
+  redoSetupHistory,
+  undoSetupHistory,
+  type SetupHistory,
+} from '../game/setupEditing'
 import type {
   GameState,
   Layout,
@@ -32,21 +63,47 @@ import type {
   Seat,
   Settings,
   SetupValidationError,
+  Team,
   VisibilityMode,
 } from '../game/types'
 import {
+  clearAutosave,
+  loadAutosave,
+  LOCAL_TURN_MS,
+  saveAutosave,
+  type LocalAutosave,
+  type LocalAutosaveDraft,
+} from '../lib/autosave'
+import {
+  createSavedLayoutEntry,
+  LAYOUT_LIBRARY_LIMIT,
+  overwriteSavedLayoutEntry,
+  renameSavedLayoutEntry,
+  touchSavedLayoutUsage,
+} from '../lib/layoutLibrary'
+import {
   downloadJson,
+  loadProgress,
   loadProfiles,
   loadSavedLayouts,
   loadSettings,
+  normalizeSettings,
   readFileJson,
   resetProfiles,
+  resetProgress as resetStoredProgress,
+  saveProgress,
   saveProfiles,
   saveSavedLayouts,
   saveSettings,
   type SavedLayout,
 } from '../lib/storage'
-import { playSound, type SoundKind } from '../lib/sound'
+import {
+  equipProgressItem,
+  recordMatchProgress,
+  type PlayerProgress,
+} from '../lib/progress'
+import { findUnlockItem, type UnlockId, type UnlockSlot } from '../content/unlocks'
+import { playSound, type SoundKind, type SoundPlaybackSettings } from '../lib/sound'
 import { nodesById } from '../game/board'
 import {
   forgetRoom,
@@ -86,7 +143,10 @@ export type ModalKind =
   | 'swap'
   | 'leave'
   | 'online'
-export type ReplayOrigin = 'live' | 'import'
+  | 'resume'
+  | 'replays'
+export type ReplayOrigin = 'live' | 'import' | 'archive'
+export type { ReplayEvent } from '../game/replayAnalysis'
 export interface HandoffState {
   seat: Seat
   kind: 'setup' | 'play'
@@ -97,21 +157,21 @@ export interface BoardEffect {
   nodeId: string
 }
 
-export interface ReplayEvent {
-  id: number
-  step: number
-  text: string
-}
-
 interface JunqiStore {
   stage: Stage
   settings: Settings
   profiles: PlayerProfile[]
+  progress: PlayerProgress
   layouts: Record<Seat, Layout>
   confirmed: Record<Seat, boolean>
   setupSeat: Seat
   setupSelected: string | null
   setupErrors: SetupValidationError[]
+  // 当前布阵方的撤销 / 重做栈、进入布阵时的基线与校验 / 风险聚焦节点
+  setupHistory: SetupHistory
+  setupBaseline: Layout | null
+  setupFocusNode: string | null
+  setupRisks: LayoutRisk[]
   lastDispatchSeat: Seat | null
   game: GameState | null
   timeline: GameState[]
@@ -125,6 +185,11 @@ interface JunqiStore {
   handoff: HandoffState | null
   strikes: Record<Seat, number>
   turnStartedAt: number
+  // 仅单机/热座生效：本地暂停冻结回合计时与 AI 调度；联机沿用服务端计时
+  paused: boolean
+  pausedAt: number | null
+  // 启动时读取到的本地未完成对局，等待玩家选择继续或放弃
+  resumeCandidate: LocalAutosave | null
   drawRequester: Seat | null
   drawDeadline: number | null
   modal: ModalKind
@@ -132,6 +197,14 @@ interface JunqiStore {
   comments: Record<number, string>
   effect: BoardEffect | null
   autoPlay: boolean
+  replaySpeed: ReplaySpeed
+  // 最近对局归档库、当前正在查看的归档条目与导入复盘名称
+  replayArchive: ArchivedReplay[]
+  currentReplayId: string | null
+  importedReplayName: string | null
+  importedReplayFavorite: boolean
+  // 当前实时对局的实例标识，用于结算自动归档时防重复
+  gameInstanceId: string | null
   lastScores: Record<Seat, number> | null
   lastScoreNote: string | null
   savedLayouts: SavedLayout[]
@@ -159,9 +232,17 @@ interface JunqiStore {
   marks: Record<string, PieceMark>
 
   newGame: () => void
+  continueSavedGame: () => void
+  abandonSavedGame: () => void
+  togglePause: () => void
   randomizeSetup: () => void
   randomizeAllAndStart: () => void
   selectSetupNode: (nodeId: string) => void
+  swapSetupNodes: (from: string, to: string) => void
+  undoSetup: () => void
+  redoSetup: () => void
+  restoreSetupBaseline: () => void
+  focusNextSetupIssue: () => void
   completeSetup: () => void
   cancelDispatch: () => void
   selectBoardNode: (nodeId: string) => void
@@ -176,19 +257,30 @@ interface JunqiStore {
   setPieceMark: (pieceId: string, mark: PieceMark | null) => void
   setPerspective: (seat: Seat) => void
   startReplay: () => void
-  setReplayIndex: (index: number) => void
+  setReplayIndex: (index: number, options?: { keepAutoPlay?: boolean }) => void
   exitReplay: () => void
   setAutoPlay: (value: boolean) => void
   toggleAutoPlay: () => void
+  setReplaySpeed: (speed: ReplaySpeed) => void
+  saveCurrentReplayToLibrary: () => void
+  renameReplayById: (id: string, name: string) => void
+  toggleReplayFavorite: (id: string) => void
+  deleteReplay: (id: string) => void
+  openArchivedReplay: (id: string) => void
+  exportReplayById: (id: string) => void
   setSettings: (patch: Partial<Settings>) => void
   updateName: (seat: Seat, name: string) => void
   resetStats: () => void
+  equipUnlock: (seat: Seat, slot: UnlockSlot, id: UnlockId | null) => void
+  resetCollection: () => void
   openModal: (modal: ModalKind) => void
   closeModal: () => void
   showToast: (message: string) => void
   saveLayoutToFile: (seat?: Seat) => void
   saveLayoutToLibrary: (name: string) => void
   applySavedLayout: (id: string) => void
+  renameSavedLayout: (id: string, name: string) => void
+  overwriteSavedLayout: (id: string) => void
   deleteSavedLayout: (id: string) => void
   importFile: (file: File, mode?: 'layout' | 'replay') => Promise<void>
   exportReplay: () => void
@@ -228,15 +320,100 @@ const setupConfirmedFor = (settings: Settings): Record<Seat, boolean> =>
     ? { 0: false, 1: true, 2: true, 3: true }
     : emptyConfirmed()
 
+const setupSessionFor = (seat: Seat, layout: Layout | undefined) => ({
+  setupHistory: emptySetupHistory(),
+  setupBaseline: layout ? { ...layout } : null,
+  setupFocusNode: null as string | null,
+  setupRisks: layout ? evaluateLayoutRisks(seat, layout) : ([] as LayoutRisk[]),
+})
+
+const isSetupEditable = (
+  state: Pick<
+    JunqiStore,
+    'stage' | 'settings' | 'handoff' | 'roomStatus' | 'mySeat' | 'setupSeat' | 'confirmed'
+  >,
+): boolean => {
+  if (state.stage !== 'setup' || state.handoff) return false
+  if (state.settings.mode === 'ai') return state.setupSeat === HUMAN_SEAT
+  if (state.settings.mode === 'online') {
+    return (
+      state.roomStatus === 'setup' &&
+      state.mySeat !== null &&
+      state.mySeat === state.setupSeat &&
+      !state.confirmed[state.mySeat]
+    )
+  }
+  return true
+}
+
+export interface SetupIssue {
+  nodeId: string
+  message: string
+}
+
+// 校验错误与阵型风险共享同一套定位列表：有硬性错误时只定位错误，否则定位风险
+export const collectSetupIssues = (
+  errors: SetupValidationError[],
+  risks: LayoutRisk[],
+): SetupIssue[] => {
+  const source = errors.length > 0
+    ? errors.map((error) => ({ message: error.message, nodeIds: error.nodeIds }))
+    : risks.map((risk) => ({ message: risk.message, nodeIds: risk.nodeIds }))
+  const seen = new Set<string>()
+  const issues: SetupIssue[] = []
+  for (const item of source) {
+    for (const nodeId of item.nodeIds) {
+      if (seen.has(nodeId)) continue
+      seen.add(nodeId)
+      issues.push({ nodeId, message: item.message })
+    }
+  }
+  return issues
+}
+
+const firstErrorWithNodes = (errors: SetupValidationError[]) =>
+  errors.find((error) => error.nodeIds.length > 0) ?? null
+
+const setupLayoutUpdate = (
+  state: JunqiStore,
+  seat: Seat,
+  nextLayout: Layout,
+  history: SetupHistory,
+) => ({
+  layouts: { ...state.layouts, [seat]: nextLayout },
+  setupHistory: history,
+  setupErrors: validateLayout(seat, nextLayout),
+  setupRisks: evaluateLayoutRisks(seat, nextLayout),
+  setupSelected: null as string | null,
+  setupFocusNode: null as string | null,
+})
+
+const commitSetupLayout = (state: JunqiStore, nextLayout: Layout) => {
+  const seat = state.setupSeat
+  const history = pushSetupHistory(state.setupHistory, state.layouts[seat], nextLayout)
+  const patch = setupLayoutUpdate(state, seat, nextLayout, history)
+  // 修改后若产生硬性校验错误，立即把关注点落到第一处问题棋子
+  const first = firstErrorWithNodes(patch.setupErrors)
+  return {
+    ...patch,
+    setupFocusNode: first?.nodeIds[0] ?? null,
+  }
+}
+
 const seatName = (profiles: PlayerProfile[], seat: Seat) =>
   profiles.find((profile) => profile.seat === seat)?.name ?? `玩家${seat + 1}`
 
 let effectCounter = 0
 let toastTimer: number | undefined
 let effectTimer: number | undefined
+let aiTurnInFlight: { game: GameState; key: string } | null = null
+let gameInstanceCounter = 0
+const nextGameInstanceId = (prefix: string) =>
+  `${prefix}-${Date.now().toString(36)}-${(gameInstanceCounter += 1)}`
 
 const initialProfiles = loadProfiles()
 const initialSettings = loadSettings()
+const initialAutosave = initialSettings.mode === 'online' ? null : loadAutosave()
 const initialLayouts =
   initialSettings.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
 
@@ -258,12 +435,19 @@ const startPartial = (
     lastDispatchSeat: null,
     replayIndex: null,
     replayOrigin: null,
+    replaySpeed: DEFAULT_REPLAY_SPEED,
+    currentReplayId: null,
+    importedReplayName: null,
+    importedReplayFavorite: false,
+    gameInstanceId: nextGameInstanceId('local'),
     selected: null,
     legalTargets: [] as string[],
     setupSelected: null,
     setupErrors: [] as SetupValidationError[],
     strikes: emptyStrikes(),
     turnStartedAt: Date.now(),
+    paused: false,
+    pausedAt: null,
     drawRequester: null,
     drawDeadline: null,
     modal: 'none' as ModalKind,
@@ -280,15 +464,50 @@ const winnerLabel = (winner: 0 | 1 | 'draw', profiles: PlayerProfile[]) => {
   return `${seatName(profiles, names[0] as Seat)}、${seatName(profiles, names[1] as Seat)} 一方获胜`
 }
 
-// 对局结束后的公共状态：计分、战绩、结算弹窗与最终时间线
+// 结算进度归属：单机记在人类座位，联机记在本人座位（旁观不记），热座记在当前视角。
+const progressViewerSeat = (
+  state: Pick<JunqiStore, 'settings' | 'mySeat' | 'perspective'>,
+): Seat | null => {
+  if (state.settings.mode === 'ai') return HUMAN_SEAT
+  if (state.settings.mode === 'online') return state.mySeat
+  return state.perspective
+}
+
+const unlockToastMessage = (ids: UnlockId[]): string => {
+  const names = ids
+    .map((id) => findUnlockItem(id)?.name)
+    .filter((name): name is string => Boolean(name))
+  return names.length > 0 ? `新解锁：${names.join('、')}` : ''
+}
+
+const finishedProgress = (
+  progress: PlayerProgress,
+  viewerSeat: Seat | null,
+  winner: Team | 'draw' | null,
+  timeline: GameState[],
+  teams: GameState['teams'],
+) => {
+  const result = recordMatchProgress(progress, {
+    viewerSeat,
+    winner,
+    timeline,
+    teams,
+  })
+  if (result.progress !== progress) saveProgress(result.progress)
+  return result
+}
+
+// 对局结束后的公共状态：计分、战绩、结算弹窗、最终时间线与收藏进度
 const finishedState = (
   next: GameState,
   profiles: PlayerProfile[],
   logs: string[],
   nextTimeline: GameState[],
+  progress: PlayerProgress,
+  viewerSeat: Seat | null,
 ) => {
   const winner = next.winner
-  if (winner === null) return {}
+  if (winner === null) return { patch: {}, newlyUnlocked: [] as UnlockId[] }
   const { scores, note } = computeScores(winner, next.moveCount)
   const nextProfiles = profiles.map((profile) => {
     const isWinnerTeam = winner !== 'draw' && teamOf(profile.seat) === winner
@@ -300,43 +519,70 @@ const finishedState = (
     }
   })
   saveProfiles(nextProfiles)
+  const progressResult = finishedProgress(
+    progress,
+    viewerSeat,
+    winner,
+    nextTimeline,
+    next.teams,
+  )
   return {
-    game: next,
-    timeline: nextTimeline,
-    profiles: nextProfiles,
-    stage: 'end' as Stage,
-    selected: null,
-    legalTargets: [] as string[],
-    handoff: null,
-    effect: null,
-    modal: 'result' as ModalKind,
-    lastScores: scores,
-    lastScoreNote: note,
-    systemLogs: [
-      ...logs,
-      `${winner === 'draw' ? '本局和棋' : winnerLabel(winner, nextProfiles)}。${note}`,
-    ],
-    drawRequester: null,
-    drawDeadline: null,
+    patch: {
+      game: next,
+      timeline: nextTimeline,
+      profiles: nextProfiles,
+      progress: progressResult.progress,
+      stage: 'end' as Stage,
+      selected: null,
+      legalTargets: [] as string[],
+      handoff: null,
+      effect: null,
+      modal: 'result' as ModalKind,
+      lastScores: scores,
+      lastScoreNote: note,
+      systemLogs: [
+        ...logs,
+        `${winner === 'draw' ? '本局和棋' : winnerLabel(winner, nextProfiles)}。${note}`,
+      ],
+      drawRequester: null,
+      drawDeadline: null,
+    },
+    newlyUnlocked: progressResult.newlyUnlocked,
   }
 }
 
 let replayEventCounter = 0
+const syncReplayEventCounter = (events: ReplayEvent[]) => {
+  for (const event of events) {
+    if (Number.isInteger(event.id) && event.id > replayEventCounter) {
+      replayEventCounter = event.id
+    }
+  }
+}
 // 战斗过程中的非走子事件归入当前复盘步，供复盘战报按步展示
 const appendReplayEvents = (
   events: ReplayEvent[],
   step: number,
   lines: string[],
+  profiles?: readonly PlayerProfile[],
 ): ReplayEvent[] => {
   const valid = lines.map((line) => line.trim()).filter(Boolean)
   if (!valid.length) return events
+  const names = profiles?.map((profile) => profile.name)
   return [
     ...events,
-    ...valid.map((text) => ({
-      id: (replayEventCounter += 1),
-      step: Math.max(0, step),
-      text,
-    })),
+    ...valid.map((text) => {
+      const kind = inferReplayEventKind(text)
+      const seat = names ? inferReplayEventSeat(text, names) : null
+      const event: ReplayEvent = {
+        id: (replayEventCounter += 1),
+        step: Math.max(0, step),
+        text,
+        kind,
+      }
+      if (seat !== null) event.seat = seat
+      return event
+    }),
   ]
 }
 
@@ -363,20 +609,20 @@ const flagOwnerOfRecord = (record: MoveRecord | null): Seat | null =>
 const MOVE_TICK_MS = 75
 
 // 走子音按实际经过的落点数量逐格播放；吃子/被吃时先走完再播放战斗音
-const playOutcomeSound = (game: GameState, enabled: boolean) => {
+const playOutcomeSound = (game: GameState, sound: SoundPlaybackSettings) => {
   const record = game.record
   if (!record) {
-    playSound('move', enabled)
+    playSound('move', sound)
     return
   }
   const steps = Math.max(1, (game.lastMove?.path?.length ?? 2) - 1)
-  playSound('move', enabled)
+  playSound('move', sound)
   for (let index = 1; index < steps; index += 1) {
-    window.setTimeout(() => playSound('move', enabled), index * MOVE_TICK_MS)
+    window.setTimeout(() => playSound('move', sound), index * MOVE_TICK_MS)
   }
   if (record.outcome !== 'move') {
     window.setTimeout(
-      () => playSound(soundForOutcome(record), enabled),
+      () => playSound(soundForOutcome(record), sound),
       (steps - 1) * MOVE_TICK_MS + 30,
     )
   }
@@ -400,11 +646,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   stage: 'setup',
   settings: initialSettings,
   profiles: initialProfiles,
+  progress: loadProgress(),
   layouts: initialLayouts,
   confirmed: setupConfirmedFor(initialSettings),
   setupSeat: 0,
   setupSelected: null,
   setupErrors: [],
+  ...setupSessionFor(0, initialLayouts[0]),
   lastDispatchSeat: null,
   game: null,
   timeline: [],
@@ -417,13 +665,22 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   handoff: null,
   strikes: emptyStrikes(),
   turnStartedAt: Date.now(),
+  paused: false,
+  pausedAt: null,
+  resumeCandidate: initialAutosave,
   drawRequester: null,
   drawDeadline: null,
-  modal: 'none',
+  modal: initialAutosave ? 'resume' : 'none',
   toast: null,
   comments: {},
   effect: null,
   autoPlay: false,
+  replaySpeed: DEFAULT_REPLAY_SPEED,
+  replayArchive: loadReplayArchive(),
+  currentReplayId: null,
+  importedReplayName: null,
+  importedReplayFavorite: false,
+  gameInstanceId: null,
   lastScores: null,
   lastScoreNote: null,
   savedLayouts: loadSavedLayouts(),
@@ -456,6 +713,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
     const settings = current.settings
     const aiMode = settings.mode === 'ai'
+    clearAutosave()
     // 新开局沿用上一局阵型；单机模式只重新生成电脑三家，玩家阵型保留
     const layouts = aiMode ? replaceAiSeats(current.layouts) : current.layouts
     set({
@@ -466,11 +724,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       setupSeat: HUMAN_SEAT,
       setupSelected: null,
       setupErrors: [],
+      ...setupSessionFor(HUMAN_SEAT, layouts[HUMAN_SEAT]),
       lastDispatchSeat: null,
       game: null,
       timeline: [],
       replayIndex: null,
       replayOrigin: null,
+      replaySpeed: DEFAULT_REPLAY_SPEED,
+      currentReplayId: null,
+      importedReplayName: null,
+      importedReplayFavorite: false,
+      gameInstanceId: null,
+      autoPlay: false,
       replayEvents: [],
       selected: null,
       legalTargets: [],
@@ -485,6 +750,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       effect: null,
       lastScores: null,
       lastScoreNote: null,
+      paused: false,
+      pausedAt: null,
       systemLogs: [
         aiMode
           ? '新的一局开始，你的阵型已保留，电脑已重新布阵'
@@ -493,19 +760,106 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     })
   },
 
-  randomizeSetup: () => {
-    const { setupSeat, layouts, settings, mySeat, roomStatus, confirmed } = get()
-    if (settings.mode === 'online') {
-      if (roomStatus !== 'setup' || mySeat === null || mySeat !== setupSeat || confirmed[mySeat]) {
-        return
-      }
+  continueSavedGame: () => {
+    const state = get()
+    const saved = state.resumeCandidate
+    if (!saved) {
+      set({ modal: 'none' })
+      return
     }
+    const nextSettings = normalizeSettings({
+      ...state.settings,
+      ...saved.battleSettings,
+    })
+    saveSettings(nextSettings)
+    const now = Date.now()
+    const elapsed = Math.max(0, Math.min(LOCAL_TURN_MS, LOCAL_TURN_MS - saved.turnRemainingMs))
+    const paused = saved.paused && !saved.handoff
+    syncReplayEventCounter(saved.replayEvents)
     set({
-      layouts: { ...layouts, [setupSeat]: createRandomLayout(setupSeat) },
+      settings: nextSettings,
+      stage: 'play',
+      layouts: saved.layouts,
+      confirmed: { 0: true, 1: true, 2: true, 3: true },
+      setupSeat: HUMAN_SEAT,
       setupSelected: null,
       setupErrors: [],
+      lastDispatchSeat: null,
+      game: saved.game,
+      timeline: saved.timeline,
+      replayIndex: null,
+      replayForward: false,
+      replayOrigin: null,
+      replaySpeed: DEFAULT_REPLAY_SPEED,
+      currentReplayId: null,
+      importedReplayName: null,
+      importedReplayFavorite: false,
+      gameInstanceId: nextGameInstanceId('resume'),
+      selected: null,
+      legalTargets: [],
+      perspective: saved.perspective,
+      handoff: saved.handoff,
+      strikes: saved.strikes,
+      turnStartedAt: now - elapsed,
+      paused,
+      pausedAt: paused ? now : null,
+      resumeCandidate: null,
+      drawRequester: null,
+      drawDeadline: null,
+      modal: 'none',
+      comments: {},
+      effect: null,
+      autoPlay: false,
+      lastScores: null,
+      lastScoreNote: null,
+      systemLogs: saved.systemLogs,
+      replayEvents: saved.replayEvents,
+      marks: saved.marks,
     })
-    playSound('move', settings.sound)
+    get().showToast(paused ? '已恢复上局，当前处于暂停' : '已继续上局')
+  },
+
+  abandonSavedGame: () => {
+    clearAutosave()
+    set({ resumeCandidate: null, modal: 'none' })
+  },
+
+  togglePause: () => {
+    const state = get()
+    if (
+      state.settings.mode === 'online' ||
+      state.stage !== 'play' ||
+      !state.game ||
+      state.game.winner !== null ||
+      state.replayIndex !== null ||
+      state.handoff ||
+      state.modal !== 'none'
+    ) {
+      return
+    }
+    const now = Date.now()
+    if (!state.paused) {
+      set({ paused: true, pausedAt: now, selected: null, legalTargets: [] })
+      return
+    }
+    const pausedAt = state.pausedAt ?? now
+    const elapsed = Math.max(0, Math.min(LOCAL_TURN_MS, pausedAt - state.turnStartedAt))
+    set({
+      paused: false,
+      pausedAt: null,
+      turnStartedAt: now - elapsed,
+      selected: null,
+      legalTargets: [],
+    })
+  },
+
+  randomizeSetup: () => {
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const { setupSeat, settings } = state
+    const nextLayout = createRandomLayout(setupSeat)
+    set(commitSetupLayout(state, nextLayout))
+    playSound('move', settings)
   },
 
   randomizeAllAndStart: () => {
@@ -516,46 +870,100 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       layouts,
       ...startPartial(layouts, settings, profiles, [...systemLogs, '四家已随机布阵']),
     })
-    playSound('begin', settings.sound)
+    playSound('begin', settings)
   },
 
   selectSetupNode: (nodeId) => {
-    const { setupSeat, layouts, setupSelected, settings } = get()
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const { setupSeat, layouts, setupSelected, settings } = state
     const node = nodesById[nodeId]
     if (!node || node.seat !== setupSeat) return
-    // 单机模式下只允许调整玩家自己的阵型
-    if (settings.mode === 'ai' && setupSeat !== HUMAN_SEAT) return
-    if (settings.mode === 'online') {
-      const online = get()
-      if (
-        online.roomStatus !== 'setup' ||
-        online.mySeat === null ||
-        online.mySeat !== setupSeat ||
-        online.confirmed[online.mySeat]
-      ) {
-        return
-      }
-    }
     const layout = layouts[setupSeat]
     if (!layout[nodeId]) return
+    const matchedError = state.setupErrors.find((error) => error.nodeIds.includes(nodeId))
+    if (matchedError) {
+      set({ setupFocusNode: nodeId })
+      get().showToast(matchedError.message)
+    } else if (state.setupFocusNode && state.setupFocusNode !== setupSelected) {
+      set({ setupFocusNode: null })
+    }
     if (!setupSelected) {
       set({ setupSelected: nodeId })
-      playSound('select', settings.sound)
+      playSound('select', settings)
       return
     }
     if (setupSelected === nodeId) {
       set({ setupSelected: null })
       return
     }
-    const nextLayout = swapLayoutPieces(layout, setupSelected, nodeId)
-    const errors = validateLayout(setupSeat, nextLayout)
-    set({
-      layouts: { ...layouts, [setupSeat]: nextLayout },
-      setupSelected: null,
-      setupErrors: errors,
-    })
-    playSound('move', settings.sound)
+    get().swapSetupNodes(setupSelected, nodeId)
+  },
+
+  swapSetupNodes: (from, to) => {
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const { setupSeat, layouts, settings } = state
+    const fromNode = nodesById[from]
+    const toNode = nodesById[to]
+    if (!fromNode || !toNode || fromNode.seat !== setupSeat || toNode.seat !== setupSeat) return
+    const layout = layouts[setupSeat]
+    if (!layout[from] || !layout[to]) return
+    const nextLayout = swapLayoutPieces(layout, from, to)
+    if (layoutsEqual(layout, nextLayout)) {
+      set({ setupSelected: null })
+      return
+    }
+    set(commitSetupLayout(state, nextLayout))
+    playSound('move', settings)
+    const errors = get().setupErrors
     if (errors.length) get().showToast(errors[0].message)
+  },
+
+  undoSetup: () => {
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const currentLayout = state.layouts[state.setupSeat]
+    const result = undoSetupHistory(state.setupHistory, currentLayout)
+    if (!result) return
+    set(setupLayoutUpdate(state, state.setupSeat, result.layout, result.history))
+    playSound('select', state.settings)
+    get().showToast('已撤销上一步布阵')
+  },
+
+  redoSetup: () => {
+    const state = get()
+    if (!isSetupEditable(state)) return
+    const currentLayout = state.layouts[state.setupSeat]
+    const result = redoSetupHistory(state.setupHistory, currentLayout)
+    if (!result) return
+    set(setupLayoutUpdate(state, state.setupSeat, result.layout, result.history))
+    playSound('select', state.settings)
+    get().showToast('已重做布阵')
+  },
+
+  restoreSetupBaseline: () => {
+    const state = get()
+    if (!isSetupEditable(state) || !state.setupBaseline) return
+    const currentLayout = state.layouts[state.setupSeat]
+    if (layoutsEqual(currentLayout, state.setupBaseline)) return
+    set(commitSetupLayout(state, { ...state.setupBaseline }))
+    playSound('move', state.settings)
+    get().showToast('已恢复进入布阵时的阵型')
+  },
+
+  focusNextSetupIssue: () => {
+    const state = get()
+    if (state.stage !== 'setup' || state.handoff) return
+    const issues = collectSetupIssues(state.setupErrors, state.setupRisks)
+    if (issues.length === 0) {
+      if (state.setupErrors.length > 0) get().showToast(state.setupErrors[0].message)
+      return
+    }
+    const currentIndex = issues.findIndex((issue) => issue.nodeId === state.setupFocusNode)
+    const next = issues[(currentIndex + 1) % issues.length]
+    set({ setupFocusNode: next.nodeId })
+    get().showToast(next.message)
   },
 
   completeSetup: () => {
@@ -565,35 +973,49 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       if (roomStatus !== 'setup' || mySeat === null || confirmed[mySeat]) return
       const onlineErrors = validateLayout(mySeat, layouts[mySeat])
       if (onlineErrors.length) {
-        set({ setupErrors: onlineErrors })
-        get().showToast(onlineErrors[0].message)
+        const first = firstErrorWithNodes(onlineErrors)
+        set({ setupErrors: onlineErrors, setupFocusNode: first?.nodeIds[0] ?? null })
+        get().showToast(first?.message ?? onlineErrors[0].message)
         return
       }
+      const risks = evaluateLayoutRisks(mySeat, layouts[mySeat])
       sendNet({ type: 'layout', layout: layouts[mySeat] })
       set({
         confirmed: { ...confirmed, [mySeat]: true },
         setupSelected: null,
         setupErrors: [],
+        setupHistory: emptySetupHistory(),
+        setupBaseline: null,
+        setupFocusNode: null,
+        setupRisks: [],
       })
-      playSound('dispatch', current.settings.sound)
-      get().showToast('阵型已提交，等待其他玩家')
+      playSound('dispatch', current.settings)
+      get().showToast(
+        risks.length > 0
+          ? `存在 ${risks.length} 项阵型风险，已提交阵型`
+          : '阵型已提交，等待其他玩家',
+      )
       return
     }
+    if (!isSetupEditable(current)) return
     const { setupSeat, layouts, confirmed, settings, profiles, systemLogs, perspective } = current
-    if (settings.mode === 'ai' && setupSeat !== HUMAN_SEAT) return
     const errors = validateLayout(setupSeat, layouts[setupSeat])
     if (errors.length) {
-      set({ setupErrors: errors })
-      get().showToast(errors[0].message)
+      const first = firstErrorWithNodes(errors)
+      set({ setupErrors: errors, setupFocusNode: first?.nodeIds[0] ?? null })
+      get().showToast(first?.message ?? errors[0].message)
       return
     }
+    const risks = evaluateLayoutRisks(setupSeat, layouts[setupSeat])
+    const riskToast = risks.length > 0 ? `存在 ${risks.length} 项阵型风险，已继续调度` : ''
     const nextConfirmed = { ...confirmed, [setupSeat]: true }
     const logLine = `${seatName(profiles, setupSeat)} 完成布阵`
-    playSound('dispatch', settings.sound)
+    playSound('dispatch', settings)
 
     if (allConfirmed(nextConfirmed)) {
       set(startPartial(layouts, settings, profiles, [...systemLogs, logLine]))
-      window.setTimeout(() => playSound('begin', settings.sound), 320)
+      if (riskToast) get().showToast(riskToast)
+      window.setTimeout(() => playSound('begin', settings), 320)
       return
     }
 
@@ -601,6 +1023,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({
       confirmed: nextConfirmed,
       setupSeat: nextSeat,
+      ...setupSessionFor(nextSeat, layouts[nextSeat]),
       lastDispatchSeat: setupSeat,
       setupSelected: null,
       setupErrors: [],
@@ -608,6 +1031,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       perspective: settings.autoRotate ? nextSeat : perspective,
       systemLogs: [...systemLogs, logLine],
     })
+    if (riskToast) get().showToast(riskToast)
   },
 
   cancelDispatch: () => {
@@ -623,12 +1047,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'cancel-layout' })
       return
     }
-    const { stage, lastDispatchSeat, confirmed, settings, perspective, profiles, systemLogs } = current
+    const { stage, lastDispatchSeat, confirmed, settings, perspective, profiles, systemLogs, layouts } = current
     if (stage !== 'setup' || lastDispatchSeat === null) return
     const seat = lastDispatchSeat
     set({
       confirmed: { ...confirmed, [seat]: false },
       setupSeat: seat,
+      ...setupSessionFor(seat, layouts[seat]),
       lastDispatchSeat: null,
       handoff: null,
       setupSelected: null,
@@ -640,8 +1065,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   selectBoardNode: (nodeId) => {
-    const { stage, game, replayIndex, handoff, selected, legalTargets, settings } = get()
+    const { stage, game, replayIndex, handoff, selected, legalTargets, settings, paused } = get()
     if (stage !== 'play' || !game || replayIndex !== null || handoff || game.winner !== null) return
+    if (settings.mode !== 'online' && paused) return
     // 电脑回合锁定玩家输入
     if (settings.mode === 'ai' && game.turn !== HUMAN_SEAT) return
     if (settings.mode === 'online') {
@@ -664,7 +1090,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (piece && piece.owner === game.turn) {
       const moves = getLegalMoves(game, nodeId)
       set({ selected: nodeId, legalTargets: moves.map((move) => move.to) })
-      playSound('select', settings.sound)
+      playSound('select', settings)
       if (moves.length === 0) get().showToast('该棋子当前不能移动')
     } else {
       set({ selected: null, legalTargets: [] })
@@ -687,6 +1113,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       set({ selected: null, legalTargets: [] })
       return
     }
+    if (state.paused) return
 
     const path = findMovePath(game, selected, to)
     const result = applyMove(game, { from: selected, to, path })
@@ -708,7 +1135,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const baseLogs = [...systemLogs, ...extraLogs]
     // 出局信息同时归档到当前复盘步，复盘战报才能按步显示
     const nextReplayEvents = newlyEliminated.length
-      ? appendReplayEvents(replayEvents, nextTimeline.length - 1, extraLogs)
+      ? appendReplayEvents(replayEvents, nextTimeline.length - 1, extraLogs, profiles)
       : replayEvents
 
     if (next.winner !== null) {
@@ -724,10 +1151,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         }
       })
       saveProfiles(nextProfiles)
+      const progressResult = finishedProgress(
+        state.progress,
+        progressViewerSeat(state),
+        next.winner,
+        nextTimeline,
+        next.teams,
+      )
       set({
         game: next,
         timeline: nextTimeline,
         profiles: nextProfiles,
+        progress: progressResult.progress,
         stage: 'end',
         selected: null,
         legalTargets: [],
@@ -739,15 +1174,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         systemLogs: [...baseLogs, `${winnerLabel(next.winner, nextProfiles)}。${note}`],
         replayEvents: nextReplayEvents,
       })
-      playOutcomeSound(next, settings.sound)
+      if (progressResult.newlyUnlocked.length > 0) {
+        state.showToast(unlockToastMessage(progressResult.newlyUnlocked))
+      }
+      playOutcomeSound(next, settings)
       if (eliminationSound) {
         window.setTimeout(
-          () => playSound('dead', settings.sound),
+          () => playSound('dead', settings),
           eliminationSoundDelay(next),
         )
       }
       window.setTimeout(
-        () => playSound(next.winner === 'draw' ? 'lose' : 'win', settings.sound),
+        () => playSound(next.winner === 'draw' ? 'lose' : 'win', settings),
         eliminationSound ? eliminationSoundDelay(next) + 560 : 360,
       )
     } else {
@@ -762,10 +1200,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         systemLogs: baseLogs,
         replayEvents: nextReplayEvents,
       })
-      playOutcomeSound(next, settings.sound)
+      playOutcomeSound(next, settings)
       if (eliminationSound) {
         window.setTimeout(
-          () => playSound('dead', settings.sound),
+          () => playSound('dead', settings),
           eliminationSoundDelay(next),
         )
       }
@@ -779,17 +1217,25 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   runAiTurn: () => {
     const state = get()
-    const { stage, game, replayIndex, handoff, settings } = state
-    if (stage !== 'play' || !game || replayIndex !== null || handoff) return
+    const { stage, game, replayIndex, handoff, settings, paused } = state
+    if (stage !== 'play' || !game || replayIndex !== null || handoff || paused) return
     if (settings.mode !== 'ai' || game.turn === HUMAN_SEAT || game.winner !== null) return
 
     const gameAtTurn = game
     const seat = game.turn
     const moveCount = game.moveCount
+    const turnKey = `${seat}:${moveCount}`
+    if (aiTurnInFlight && aiTurnInFlight.game === gameAtTurn && aiTurnInFlight.key === turnKey) {
+      return
+    }
+    const request = { game: gameAtTurn, key: turnKey }
+    aiTurnInFlight = request
     void chooseAiMoveAsync(gameAtTurn, seat, settings.visibility, {
       difficulty: settings.aiDifficulty,
       history: state.timeline,
       timeBudgetMs: settings.aiTimeBudgetMs,
+      layoutPrior: 'ai',
+      layoutPriorSeats: AI_LAYOUT_SEATS,
     })
       .then((move) => {
         if (!move) return
@@ -800,6 +1246,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           current.settings.mode !== 'ai' ||
           current.replayIndex !== null ||
           current.handoff ||
+          current.paused ||
           currentGame !== gameAtTurn ||
           currentGame.turn !== seat ||
           currentGame.moveCount !== moveCount ||
@@ -813,6 +1260,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       })
       .catch(() => {
         // Worker 与同步降级都失败时保持当前局面，等待下一次回合触发
+      })
+      .finally(() => {
+        if (aiTurnInFlight === request) aiTurnInFlight = null
       })
   },
 
@@ -846,6 +1296,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'pass' })
       return
     }
+    if (state.paused) return
     const {
       stage,
       game,
@@ -890,16 +1341,28 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       ]
       const logs = [...systemLogs, ...eventLines]
       if (next.winner !== null) {
+        const finished = finishedState(
+          next,
+          profiles,
+          logs,
+          nextTimeline,
+          state.progress,
+          progressViewerSeat(state),
+        )
         set({
-          ...finishedState(next, profiles, logs, nextTimeline),
+          ...finished.patch,
           strikes: nextStrikes,
           replayEvents: appendReplayEvents(
             replayEvents,
             nextTimeline.length - 1,
             eventLines,
+            profiles,
           ),
         })
-        playSound('dead', settings.sound)
+        if (finished.newlyUnlocked.length > 0) {
+          get().showToast(unlockToastMessage(finished.newlyUnlocked))
+        }
+        playSound('dead', settings)
         return
       }
       set({
@@ -916,10 +1379,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           replayEvents,
           nextTimeline.length - 1,
           eventLines,
+          profiles,
         ),
       })
       get().showToast(`${name} 跳过/超时累计 5 次，判负`)
-      playSound('dead', settings.sound)
+      playSound('dead', settings)
       return
     }
 
@@ -934,16 +1398,28 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     ]
     const logs = [...systemLogs, ...eventLines]
     if (next.winner !== null) {
+      const finished = finishedState(
+        next,
+        profiles,
+        logs,
+        nextTimeline,
+        state.progress,
+        progressViewerSeat(state),
+      )
       set({
-        ...finishedState(next, profiles, logs, nextTimeline),
+        ...finished.patch,
         strikes: nextStrikes,
         replayEvents: appendReplayEvents(
           replayEvents,
           nextTimeline.length - 1,
           eventLines,
+          profiles,
         ),
       })
-      playSound('dead', settings.sound)
+      if (finished.newlyUnlocked.length > 0) {
+        get().showToast(unlockToastMessage(finished.newlyUnlocked))
+      }
+      playSound('dead', settings)
       return
     }
     set({
@@ -960,11 +1436,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         replayEvents,
         nextTimeline.length - 1,
         eventLines,
+        profiles,
       ),
     })
     get().showToast(reason === 'timeout' ? '思考超时，本回合已跳过' : '已跳过本回合')
     // 跳过 / 超时后若下一家已无棋可走，同样播放淘汰提示音
-    if (eliminatedOthers.length > 0) playSound('dead', settings.sound)
+    if (eliminatedOthers.length > 0) playSound('dead', settings)
   },
 
   requestDraw: () => {
@@ -983,6 +1460,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'draw' })
       return
     }
+    if (state.paused) return
     const {
       stage,
       game,
@@ -1016,16 +1494,30 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       const nextTimeline = [...timeline, cloneGame(next)]
       const eventLines = [`${name} 请求求和，其他三家电脑均同意`]
       const logs = [...systemLogs, ...eventLines]
+      const finished = finishedState(
+        next,
+        profiles,
+        logs,
+        nextTimeline,
+        state.progress,
+        progressViewerSeat(state),
+      )
       set({
-        ...finishedState(next, profiles, logs, nextTimeline),
+        ...finished.patch,
         replayEvents: appendReplayEvents(
           replayEvents,
           nextTimeline.length - 1,
           eventLines,
+          profiles,
         ),
       })
-      get().showToast('其他三家已同意，本局和棋')
-      playSound('lose', settings.sound)
+      const baseMessage = '其他三家已同意，本局和棋'
+      get().showToast(
+        finished.newlyUnlocked.length > 0
+          ? `${baseMessage} · ${unlockToastMessage(finished.newlyUnlocked)}`
+          : baseMessage,
+      )
+      playSound('lose', settings)
       return
     }
 
@@ -1036,9 +1528,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       systemLogs: [...systemLogs, `${name} 请求求和`],
       replayEvents: appendReplayEvents(replayEvents, timeline.length - 1, [
         `${name} 请求求和`,
-      ]),
+      ], profiles),
     })
-    playSound('select', settings.sound)
+    playSound('select', settings)
   },
 
   acceptDraw: () => {
@@ -1049,15 +1541,27 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const nextTimeline = [...state.timeline, cloneGame(next)]
     const eventLines = ['其他玩家均同意求和，本局和棋']
     const logs = [...state.systemLogs, ...eventLines]
+    const finished = finishedState(
+      next,
+      state.profiles,
+      logs,
+      nextTimeline,
+      state.progress,
+      progressViewerSeat(state),
+    )
     set({
-      ...finishedState(next, state.profiles, logs, nextTimeline),
+      ...finished.patch,
       replayEvents: appendReplayEvents(
         state.replayEvents,
         nextTimeline.length - 1,
         eventLines,
+        state.profiles,
       ),
     })
-    playSound('lose', state.settings.sound)
+    if (finished.newlyUnlocked.length > 0) {
+      state.showToast(unlockToastMessage(finished.newlyUnlocked))
+    }
+    playSound('lose', state.settings)
   },
 
   declineDraw: (reason) => {
@@ -1072,10 +1576,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       systemLogs: [...state.systemLogs, text],
       replayEvents: appendReplayEvents(state.replayEvents, state.timeline.length - 1, [
         text,
-      ]),
+      ], state.profiles),
     })
     get().showToast(timeout ? '求和请求超时，已取消' : '求和请求被拒绝')
-    playSound('select', state.settings.sound)
+    playSound('select', state.settings)
   },
 
   surrender: () => {
@@ -1103,6 +1607,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'surrender' })
       return
     }
+    if (state.paused) return
     const {
       stage,
       game,
@@ -1138,15 +1643,27 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const logs = [...systemLogs, ...eventLines]
 
     if (next.winner !== null) {
+      const finished = finishedState(
+        next,
+        profiles,
+        logs,
+        nextTimeline,
+        state.progress,
+        progressViewerSeat(state),
+      )
       set({
-        ...finishedState(next, profiles, logs, nextTimeline),
+        ...finished.patch,
         replayEvents: appendReplayEvents(
           replayEvents,
           nextTimeline.length - 1,
           eventLines,
+          profiles,
         ),
       })
-      playSound('dead', settings.sound)
+      if (finished.newlyUnlocked.length > 0) {
+        get().showToast(unlockToastMessage(finished.newlyUnlocked))
+      }
+      playSound('dead', settings)
       return
     }
 
@@ -1163,13 +1680,15 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         replayEvents,
         nextTimeline.length - 1,
         eventLines,
+        profiles,
       ),
     })
     get().showToast(`${name} 已投降`)
-    playSound('dead', settings.sound)
+    playSound('dead', settings)
   },
 
   setPieceMark: (pieceId, mark) => {
+    if (get().paused && get().settings.mode !== 'online') return
     const { marks } = get()
     if (mark === null) {
       if (!(pieceId in marks)) return
@@ -1197,6 +1716,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       replayIndex: 0,
       replayForward: false,
       replayOrigin: replayOrigin ?? 'live',
+      replaySpeed: DEFAULT_REPLAY_SPEED,
       autoPlay: false,
       selected: null,
       legalTargets: [],
@@ -1209,7 +1729,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
   },
 
-  setReplayIndex: (index) => {
+  setReplayIndex: (index, options) => {
     const { stage, timeline, replayIndex, settings } = get()
     if (stage !== 'end') return
     const clamped = Math.max(0, Math.min(index, timeline.length - 1))
@@ -1226,7 +1746,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         const recordChanged =
           Boolean(snapshot) && nextRecordIndex > 0 && nextRecordIndex !== previousRecordIndex
         if (recordChanged && snapshot) {
-          playOutcomeSound(snapshot, settings.sound)
+          playOutcomeSound(snapshot, settings)
         }
         // 复盘同样要补“无棋可走”淘汰音：夺旗淘汰已有军旗音，不重复播放
         const flagOwner = flagOwnerOfRecord(snapshot?.record ?? null)
@@ -1238,12 +1758,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             : []
         if (newlyEliminated.some((seat) => seat !== flagOwner) && snapshot) {
           window.setTimeout(
-            () => playSound('dead', settings.sound),
+            () => playSound('dead', settings),
             recordChanged ? eliminationSoundDelay(snapshot) : 0,
           )
         }
       } else {
-        playSound('select', settings.sound)
+        playSound('select', settings)
       }
     }
     set({
@@ -1252,6 +1772,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       selected: null,
       legalTargets: [],
       effect: null,
+      // 手动步进、滑杆、关键事件与战报定位都暂停自动播放；自动播放定时器显式传入 keepAutoPlay
+      ...(options?.keepAutoPlay ? {} : { autoPlay: false }),
     })
   },
 
@@ -1260,7 +1782,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (settings.mode === 'online' && mySeat !== null) {
       sendNet({ type: 'replay-status', active: false })
     }
-    if (replayOrigin === 'import') {
+    if (replayOrigin === 'import' || replayOrigin === 'archive') {
       set({
         stage: 'setup',
         game: null,
@@ -1269,8 +1791,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         replayIndex: null,
         replayForward: false,
         replayOrigin: null,
+        replaySpeed: DEFAULT_REPLAY_SPEED,
         replayEvents: [],
+        currentReplayId: null,
+        importedReplayName: null,
+        importedReplayFavorite: false,
         autoPlay: false,
+        comments: {},
         selected: null,
         legalTargets: [],
         effect: null,
@@ -1294,6 +1821,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   setAutoPlay: (value) => set({ autoPlay: value }),
 
+  setReplaySpeed: (speed) => {
+    const next = normalizeReplaySpeed(speed)
+    if (next === get().replaySpeed) return
+    set({ replaySpeed: next })
+  },
+
   toggleAutoPlay: () => {
     const { stage, autoPlay, replayIndex, timeline } = get()
     if (autoPlay) {
@@ -1313,6 +1846,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         replayIndex: 0,
         replayForward: false,
         replayOrigin: 'live',
+        replaySpeed: DEFAULT_REPLAY_SPEED,
         autoPlay: true,
         selected: null,
         legalTargets: [],
@@ -1322,12 +1856,170 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       })
       return
     }
+    // 已停在最后一步时再次播放，从第一步重新开始
+    if (replayIndex >= timeline.length - 1) {
+      set({
+        replayIndex: 0,
+        replayForward: false,
+        autoPlay: true,
+        selected: null,
+        legalTargets: [],
+        effect: null,
+      })
+      return
+    }
     set({ autoPlay: true })
+  },
+
+  saveCurrentReplayToLibrary: () => {
+    const state = get()
+    if (state.stage !== 'end' || state.timeline.length <= 1) {
+      state.showToast('暂无可收录的复盘')
+      return
+    }
+    if (
+      state.currentReplayId &&
+      state.replayArchive.some((item) => item.id === state.currentReplayId)
+    ) {
+      state.showToast('本局已在最近对局中')
+      return
+    }
+    const last = state.timeline[state.timeline.length - 1]
+    const entry = createArchivedReplay(
+      {
+        name: state.importedReplayName ?? undefined,
+        createdAt: Date.now(),
+        mode: state.replayOrigin === 'import' ? 'import' : state.settings.mode,
+        playerNames: state.profiles.map((profile) => profile.name),
+        moveCount: state.game?.moveCount ?? last?.moveCount ?? 0,
+        winner: state.game?.winner ?? last?.winner ?? null,
+        favorite:
+          state.currentReplayId === null && state.importedReplayName !== null
+            ? state.importedReplayFavorite
+            : false,
+        rulesVersion: RULES_VERSION,
+        timeline: state.timeline,
+        events: state.replayEvents,
+        comments: state.comments,
+        perspective: state.perspective,
+        instanceId: state.gameInstanceId ?? undefined,
+      },
+      state.replayArchive,
+    )
+    const next = addArchivedReplay(state.replayArchive, entry, REPLAY_ARCHIVE_LIMIT)
+    if (next.length === state.replayArchive.length && !next.some((item) => item.id === entry.id)) {
+      state.showToast('本局已在最近对局中')
+      return
+    }
+    saveReplayArchive(next)
+    set({ replayArchive: next, currentReplayId: entry.id })
+    state.showToast('已收录到最近对局')
+  },
+
+  renameReplayById: (id, name) => {
+    const state = get()
+    const next = renameArchivedReplay(state.replayArchive, id, name)
+    if (!state.replayArchive.some((item) => item.id === id)) return
+    if (!name.trim()) return
+    saveReplayArchive(next)
+    set({ replayArchive: next })
+  },
+
+  toggleReplayFavorite: (id) => {
+    const state = get()
+    if (!state.replayArchive.some((item) => item.id === id)) return
+    const next = toggleArchivedReplayFavorite(state.replayArchive, id)
+    saveReplayArchive(next)
+    set({ replayArchive: next })
+  },
+
+  deleteReplay: (id) => {
+    const state = get()
+    if (!state.replayArchive.some((item) => item.id === id)) return
+    const next = removeArchivedReplay(state.replayArchive, id)
+    saveReplayArchive(next)
+    set({
+      replayArchive: next,
+      ...(state.currentReplayId === id ? { currentReplayId: null } : {}),
+    })
+    state.showToast('已删除该对局')
+  },
+
+  openArchivedReplay: (id) => {
+    const state = get()
+    const entry = state.replayArchive.find((item) => item.id === id)
+    if (!entry) {
+      state.showToast('未找到该对局')
+      return
+    }
+    if (state.settings.mode === 'online') {
+      state.showToast('联机模式下不能打开最近对局')
+      return
+    }
+    if (entry.timeline.length === 0) {
+      state.showToast('该对局缺少可复盘的记录')
+      return
+    }
+    const timeline = entry.timeline.map((snapshot) => cloneGame(snapshot))
+    const last = timeline[timeline.length - 1]
+    syncReplayEventCounter(entry.events)
+    set({
+      stage: 'end',
+      game: cloneGame(last),
+      timeline,
+      marks: {},
+      replayIndex: 0,
+      replayForward: false,
+      replayOrigin: 'archive',
+      replaySpeed: DEFAULT_REPLAY_SPEED,
+      replayEvents: entry.events.map((event) => ({ ...event })),
+      currentReplayId: entry.id,
+      importedReplayName: null,
+      importedReplayFavorite: false,
+      autoPlay: false,
+      comments: { ...entry.comments },
+      perspective: entry.perspective,
+      selected: null,
+      legalTargets: [],
+      effect: null,
+      handoff: null,
+      modal: 'none',
+      lastScores: null,
+      lastScoreNote: null,
+      drawRequester: null,
+      drawDeadline: null,
+      systemLogs: [`正在查看最近对局：${entry.name}`],
+    })
+  },
+
+  exportReplayById: (id) => {
+    const state = get()
+    const entry = state.replayArchive.find((item) => item.id === id)
+    if (!entry) {
+      state.showToast('未找到该对局')
+      return
+    }
+    downloadJson(`四国军棋-复盘-${entry.name}.json`, {
+      version: 1,
+      kind: 'replay',
+      name: entry.name,
+      favorite: entry.favorite,
+      comments: entry.comments,
+      perspective: entry.perspective,
+      players: entry.playerNames,
+      timeline: entry.timeline,
+      events: entry.events,
+    })
+    state.showToast('复盘已导出')
   },
 
   setSettings: (patch) => {
     const current = get()
-    const next = { ...current.settings, ...patch }
+    const next = normalizeSettings({
+      ...current.settings,
+      ...patch,
+      volumes: { ...current.settings.volumes, ...(patch.volumes ?? {}) },
+    })
     saveSettings(next)
     const { game, stage, handoff, perspective } = current
     const modeChanged = next.mode !== current.settings.mode
@@ -1347,12 +2039,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         setupSeat: HUMAN_SEAT,
         setupSelected: null,
         setupErrors: [],
+        ...setupSessionFor(HUMAN_SEAT, layouts[HUMAN_SEAT]),
         lastDispatchSeat: null,
         game: null,
         timeline: [],
         replayIndex: null,
         replayOrigin: null,
+        replaySpeed: DEFAULT_REPLAY_SPEED,
         replayEvents: [],
+        currentReplayId: null,
+        importedReplayName: null,
+        importedReplayFavorite: false,
+        gameInstanceId: null,
+        comments: {},
         selected: null,
         legalTargets: [],
         perspective: HUMAN_SEAT,
@@ -1415,6 +2114,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
 
     // 切换对战模式时重置布阵进度：单机模式由电脑接管其余三家
+    const nextSetupLayouts =
+      modeChanged && stage === 'setup' && next.mode === 'ai'
+        ? replaceAiSeats(current.layouts)
+        : current.layouts
     const setupPatch =
       modeChanged && stage === 'setup'
         ? {
@@ -1422,7 +2125,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             setupSeat: HUMAN_SEAT,
             setupSelected: null,
             setupErrors: [] as SetupValidationError[],
-            ...(next.mode === 'ai' ? { layouts: replaceAiSeats(current.layouts) } : {}),
+            ...setupSessionFor(HUMAN_SEAT, nextSetupLayouts[HUMAN_SEAT]),
+            ...(next.mode === 'ai' ? { layouts: nextSetupLayouts } : {}),
           }
         : {}
 
@@ -1448,6 +2152,20 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   resetStats: () => {
     set({ profiles: resetProfiles() })
     get().showToast('战绩已重置')
+  },
+
+  equipUnlock: (seat, slot, id) => {
+    const state = get()
+    const next = equipProgressItem(state.progress, seat, slot, id)
+    if (next === state.progress) return
+    saveProgress(next)
+    set({ progress: next })
+  },
+
+  resetCollection: () => {
+    const fresh = resetStoredProgress()
+    set({ progress: fresh })
+    get().showToast('本地收藏已重置')
   },
 
   openModal: (modal) => set({ modal }),
@@ -1488,14 +2206,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       seat,
       cells,
     })
-    const saved: SavedLayout = {
-      id: `${Date.now().toString(36)}-${seat}`,
-      name: `${name}的布阵`,
+    const saved = createSavedLayoutEntry(
+      state.savedLayouts,
       seat,
-      createdAt: Date.now(),
+      `${name}的布阵`,
       cells,
-    }
-    const nextSaved = [saved, ...state.savedLayouts].slice(0, 30)
+      Date.now(),
+    )
+    const nextSaved = [saved, ...state.savedLayouts].slice(0, LAYOUT_LIBRARY_LIMIT)
     saveSavedLayouts(nextSaved)
     set({ savedLayouts: nextSaved })
     get().showToast('布局已导出并存入布局库')
@@ -1505,14 +2223,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const state = get()
     const seat = state.stage === 'setup' ? state.setupSeat : (state.game?.turn ?? state.perspective)
     const cells = toRelativeLayout(seat, state.layouts[seat])
-    const saved: SavedLayout = {
-      id: `${Date.now().toString(36)}-${seat}`,
-      name: name.trim() || `${seatName(state.profiles, seat)}的布阵`,
+    const saved = createSavedLayoutEntry(
+      state.savedLayouts,
       seat,
-      createdAt: Date.now(),
+      name.trim() || `${seatName(state.profiles, seat)}的布阵`,
       cells,
-    }
-    const nextSaved = [saved, ...state.savedLayouts].slice(0, 30)
+      Date.now(),
+    )
+    const nextSaved = [saved, ...state.savedLayouts].slice(0, LAYOUT_LIBRARY_LIMIT)
     saveSavedLayouts(nextSaved)
     set({ savedLayouts: nextSaved })
     get().showToast('布阵已保存到布局库')
@@ -1524,15 +2242,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       get().showToast('请在布阵阶段应用布局')
       return
     }
-    if (state.settings.mode === 'online') {
-      if (
-        state.roomStatus !== 'setup' ||
-        state.mySeat === null ||
-        state.confirmed[state.mySeat]
-      ) {
-        get().showToast('阵型已提交，不能继续修改')
-        return
+    if (!isSetupEditable(state)) {
+      if (state.settings.mode === 'online') get().showToast('阵型已提交，不能继续修改')
+      else if (state.settings.mode !== 'ai' || state.setupSeat === HUMAN_SEAT) {
+        get().showToast('当前阵型不可修改')
       }
+      return
     }
     const saved = state.savedLayouts.find((item) => item.id === id)
     if (!saved) return
@@ -1542,13 +2257,57 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       get().showToast(errors[0].message)
       return
     }
+    const nextSaved = touchSavedLayoutUsage(state.savedLayouts, id, Date.now())
+    saveSavedLayouts(nextSaved)
     set({
-      layouts: { ...state.layouts, [state.setupSeat]: layout },
-      setupSelected: null,
-      setupErrors: [],
+      ...commitSetupLayout(state, layout),
       modal: 'none',
+      savedLayouts: nextSaved,
     })
     get().showToast(`已应用「${saved.name}」`)
+  },
+
+  renameSavedLayout: (id, name) => {
+    const state = get()
+    const trimmed = name.trim()
+    if (!trimmed) {
+      get().showToast('布局名称不能为空')
+      return
+    }
+    const nextSaved = renameSavedLayoutEntry(state.savedLayouts, id, trimmed)
+    if (nextSaved === state.savedLayouts) return
+    saveSavedLayouts(nextSaved)
+    set({ savedLayouts: nextSaved })
+    get().showToast('布局已重命名')
+  },
+
+  overwriteSavedLayout: (id) => {
+    const state = get()
+    if (state.stage !== 'setup' || !isSetupEditable(state)) {
+      get().showToast('请在可编辑的布阵阶段覆盖布局')
+      return
+    }
+    const saved = state.savedLayouts.find((item) => item.id === id)
+    if (!saved) return
+    const layout = state.layouts[state.setupSeat]
+    const errors = validateLayout(state.setupSeat, layout)
+    if (errors.length) {
+      get().showToast('当前阵型尚不合规，不能覆盖布局')
+      return
+    }
+    const cells = toRelativeLayout(state.setupSeat, layout)
+    const nextSaved = overwriteSavedLayoutEntry(
+      state.savedLayouts,
+      id,
+      state.setupSeat,
+      cells,
+      Date.now(),
+    )
+    if (nextSaved === state.savedLayouts) return
+    const bounded = nextSaved.slice(0, LAYOUT_LIBRARY_LIMIT)
+    saveSavedLayouts(bounded)
+    set({ savedLayouts: bounded })
+    get().showToast(`已用当前阵型覆盖「${saved.name}」`)
   },
 
   deleteSavedLayout: (id) => {
@@ -1573,6 +2332,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           get().showToast('请在布阵阶段调入布局')
           return
         }
+        if (!isSetupEditable(state)) {
+          get().showToast('当前阵型不可修改')
+          return
+        }
         const cells = data.cells as RelativeLayout | undefined
         if (!cells) {
           get().showToast('布局文件格式不正确')
@@ -1585,9 +2348,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           return
         }
         set({
-          layouts: { ...state.layouts, [state.setupSeat]: layout },
-          setupSelected: null,
-          setupErrors: [],
+          ...commitSetupLayout(state, layout),
           modal: 'none',
         })
         get().showToast('布局调入成功')
@@ -1613,21 +2374,22 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         return
       }
       const last = timeline[timeline.length - 1]
-      const events: ReplayEvent[] = []
-      if (Array.isArray(data.events)) {
-        for (const raw of data.events) {
-          if (!raw || typeof raw !== 'object') continue
-          const item = raw as { step?: unknown; text?: unknown }
-          const step = Number(item.step)
-          const text = typeof item.text === 'string' ? item.text.trim() : ''
-          if (!Number.isFinite(step) || !text) continue
-          events.push({
-            id: (replayEventCounter += 1),
-            step: Math.max(0, Math.min(Math.round(step), timeline.length - 1)),
-            text,
-          })
-        }
-      }
+      const maxStep = timeline.length - 1
+      const events = normalizeArchiveEvents(data.events, maxStep).map((event) => ({
+        ...event,
+        id: (replayEventCounter += 1),
+      }))
+      const importedName =
+        typeof data.name === 'string' && data.name.trim()
+          ? data.name.trim().slice(0, 24)
+          : null
+      const importedPerspective =
+        typeof data.perspective === 'number' &&
+        Number.isInteger(data.perspective) &&
+        data.perspective >= 0 &&
+        data.perspective <= 3
+          ? (data.perspective as Seat)
+          : get().perspective
       set({
         game: cloneGame(last),
         timeline,
@@ -1635,7 +2397,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         replayIndex: 0,
         replayForward: false,
         replayOrigin: 'import',
+        replaySpeed: DEFAULT_REPLAY_SPEED,
         replayEvents: events,
+        currentReplayId: null,
+        importedReplayName: importedName,
+        importedReplayFavorite: data.favorite === true,
+        comments: normalizeReplayComments(data.comments, maxStep),
+        perspective: importedPerspective,
         stage: 'end',
         handoff: null,
         modal: 'none',
@@ -1652,7 +2420,17 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   exportReplay: () => {
-    const { stage, timeline, profiles, replayEvents } = get()
+    const {
+      stage,
+      timeline,
+      profiles,
+      replayEvents,
+      currentReplayId,
+      replayArchive,
+      importedReplayName,
+      comments,
+      perspective,
+    } = get()
     if (stage !== 'end') {
       get().showToast('对局结束后才能导出复盘')
       return
@@ -1661,9 +2439,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       get().showToast('暂无可导出的对局')
       return
     }
-    downloadJson(`四国军棋-复盘-${new Date().toLocaleDateString()}.json`, {
+    const archived = currentReplayId
+      ? replayArchive.find((item) => item.id === currentReplayId)
+      : undefined
+    const name = archived?.name ?? importedReplayName ?? undefined
+    const favorite = archived?.favorite ?? false
+    const safeName = (name ?? new Date().toLocaleDateString()).replace(/[\\/:*?"<>|]/g, '_')
+    downloadJson(`四国军棋-复盘-${safeName}.json`, {
       version: 1,
       kind: 'replay',
+      ...(name ? { name } : {}),
+      favorite,
+      comments,
+      perspective,
       players: profiles.map((profile) => profile.name),
       timeline,
       events: replayEvents,
@@ -1803,7 +2591,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const state = get()
     // 对局中主动退出视为逃跑，播放失败音
     if (state.roomStatus === 'play' && !state.spectating && state.mySeat !== null) {
-      playSound('dead', state.settings.sound)
+      playSound('dead', state.settings)
     }
     leaveNetRoom()
     const settings = { ...state.settings, mode: 'hotseat' as const }
@@ -1820,6 +2608,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       setupSeat: 0,
       setupSelected: null,
       setupErrors: [],
+      ...setupSessionFor(0, layouts[0]),
       lastDispatchSeat: null,
       game: null,
       timeline: [],
@@ -1964,12 +2753,21 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           confirmed: snapshot.confirmed,
           setupSelected: null,
           setupErrors: [],
+          setupHistory: emptySetupHistory(),
+          setupBaseline: null,
+          setupFocusNode: null,
+          setupRisks: [],
           lastDispatchSeat: null,
           game: null,
           timeline: [],
           marks: {},
           replayIndex: null,
           replayOrigin: null,
+          replaySpeed: DEFAULT_REPLAY_SPEED,
+          currentReplayId: null,
+          importedReplayName: null,
+          importedReplayFavorite: false,
+          gameInstanceId: null,
           replayEvents: [],
           handoff: null,
           selected: null,
@@ -2003,20 +2801,47 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         : state.modal === 'swap' || state.modal === 'result' || state.modal === 'draw'
           ? 'none'
           : state.modal
+      const sameEditingSession =
+        state.roomId === snapshot.roomId &&
+        state.mySeat === you &&
+        state.roomStatus === 'setup' &&
+        state.stage === 'setup' &&
+        state.settings.mode === 'online' &&
+        !state.confirmed[you]
+      const setupPatch = snapshot.confirmed[you]
+        ? {
+            setupHistory: emptySetupHistory(),
+            setupBaseline: null,
+            setupFocusNode: null,
+            setupRisks: [] as LayoutRisk[],
+            setupErrors: [] as SetupValidationError[],
+            setupSelected: null,
+          }
+        : sameEditingSession
+          ? { setupSelected: null }
+          : {
+              ...setupSessionFor(you, mine),
+              setupErrors: [] as SetupValidationError[],
+              setupSelected: null,
+            }
       set({
         ...base,
         stage: 'setup',
         layouts,
         confirmed: snapshot.confirmed,
         setupSeat: you,
-        setupSelected: null,
-        setupErrors: [],
+        ...setupPatch,
         lastDispatchSeat: null,
         game: null,
         timeline: [],
         marks: {},
         replayIndex: null,
         replayOrigin: null,
+        replaySpeed: DEFAULT_REPLAY_SPEED,
+        currentReplayId: null,
+        importedReplayName: null,
+        importedReplayFavorite: false,
+        gameInstanceId: null,
         replayEvents: [],
         handoff: null,
         selected: null,
@@ -2059,7 +2884,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         kind: effectForOutcome(incoming.record),
         nodeId: incoming.record.to,
       }
-      playOutcomeSound(incoming, state.settings.sound)
+      playOutcomeSound(incoming, state.settings)
       if (effectTimer) window.clearTimeout(effectTimer)
       const effectId = effect.id
       effectTimer = window.setTimeout(() => {
@@ -2070,9 +2895,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const finished = snapshot.status === 'end' || incoming.winner !== null
     const alreadyEnd = state.stage === 'end' && state.game?.winner != null
     const keepReplay = alreadyEnd && state.replayIndex !== null
+    // 只有亲历本房间从对局进行到结束的客户端才累计收藏进度，旁观、换房与重连不重复计数
+    const recordProgress =
+      finished &&
+      !alreadyEnd &&
+      state.roomId === snapshot.roomId &&
+      state.stage === 'play' &&
+      you !== null
+    const progressResult = recordProgress
+      ? finishedProgress(state.progress, you, incoming.winner, timeline, incoming.teams)
+      : null
 
     if (state.roomStatus === 'setup' && you !== null && snapshot.status === 'play') {
-      playSound('begin', state.settings.sound)
+      playSound('begin', state.settings)
     }
     // 只有日志连续增长时才用于判断是否有人投降 / 逃跑 / 判负结束
     const logsContinuous =
@@ -2082,18 +2917,26 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const newLogs = logsContinuous ? snapshot.logs.slice(state.systemLogs.length) : []
     // 复盘事件由服务端随操作序列归档，旁观者、后加入与重连玩家也能拿到完整步号
     const maxStep = Math.max(0, timeline.length - 1)
-    const replayEvents = (snapshot.replayEvents ?? []).map((event, index) => ({
-      id: index + 1,
-      step: Math.max(0, Math.min(event.step, maxStep)),
-      text: event.text,
-    }))
+    const seatNames = profiles.map((profile) => profile.name)
+    const replayEvents = (snapshot.replayEvents ?? []).map((event, index): ReplayEvent => {
+      const kind = inferReplayEventKind(event.text)
+      const seat = inferReplayEventSeat(event.text, seatNames)
+      const mapped: ReplayEvent = {
+        id: index + 1,
+        step: Math.max(0, Math.min(event.step, maxStep)),
+        text: event.text,
+        kind,
+      }
+      if (seat !== null) mapped.seat = seat
+      return mapped
+    })
     const defeatEnded =
       state.roomStatus === 'play' &&
       finished &&
       !alreadyEnd &&
       newLogs.some((line) => line.includes('投降') || line.includes('逃跑') || line.includes('判负'))
     if (defeatEnded) {
-      playSound('dead', state.settings.sound)
+      playSound('dead', state.settings)
     } else if (
       noMoveEliminated.length > 0 &&
       state.roomStatus === 'play' &&
@@ -2103,7 +2946,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       const recordChanged =
         Boolean(incoming.record) && (incoming.record?.index ?? 0) !== previousRecordIndex
       window.setTimeout(
-        () => playSound('dead', state.settings.sound),
+        () => playSound('dead', state.settings),
         recordChanged ? eliminationSoundDelay(incoming) : 0,
       )
     }
@@ -2119,15 +2962,27 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           ? 'none'
           : state.modal
 
+    const continuingOnlineGame =
+      state.settings.mode === 'online' &&
+      state.roomId === snapshot.roomId &&
+      state.roomStatus === 'play' &&
+      state.stage === 'play' &&
+      Boolean(state.gameInstanceId)
     set({
       ...base,
       stage: finished ? 'end' : 'play',
       game: incoming,
       timeline,
+      progress: progressResult?.progress ?? state.progress,
       replayIndex: keepReplay ? state.replayIndex : null,
       replayOrigin: keepReplay ? state.replayOrigin : null,
+      gameInstanceId: continuingOnlineGame
+        ? state.gameInstanceId
+        : nextGameInstanceId('online'),
       replayEvents,
       handoff: null,
+      paused: false,
+      pausedAt: null,
       selected: null,
       legalTargets: [],
       effect,
@@ -2136,14 +2991,128 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       lastScoreNote: snapshot.scoreNote,
     })
 
+    if (progressResult && progressResult.newlyUnlocked.length > 0) {
+      get().showToast(unlockToastMessage(progressResult.newlyUnlocked))
+    }
     if (finished) {
       window.setTimeout(
-        () => playSound(incoming.winner === 'draw' ? 'lose' : 'win', state.settings.sound),
+        () => playSound(incoming.winner === 'draw' ? 'lose' : 'win', state.settings),
         360,
       )
     }
   },
 }))
+
+const buildAutosaveDraft = (state: JunqiStore): LocalAutosaveDraft | null => {
+  if (state.settings.mode === 'online' || state.stage !== 'play' || !state.game) return null
+  if (state.game.winner !== null || state.replayIndex !== null) return null
+  const mode = state.settings.mode
+  if (mode !== 'ai' && mode !== 'hotseat') return null
+  const paused = state.paused && state.pausedAt !== null && !state.handoff
+  const effectiveNow = paused && state.pausedAt !== null ? state.pausedAt : Date.now()
+  const turnRemainingMs = state.handoff
+    ? LOCAL_TURN_MS
+    : Math.max(0, Math.min(LOCAL_TURN_MS, LOCAL_TURN_MS - (effectiveNow - state.turnStartedAt)))
+  return {
+    mode,
+    battleSettings: {
+      mode,
+      visibility: state.settings.visibility,
+      wordMode: state.settings.wordMode,
+      autoRotate: state.settings.autoRotate,
+      aiDifficulty: state.settings.aiDifficulty,
+      aiTimeBudgetMs: state.settings.aiTimeBudgetMs,
+    },
+    game: state.game,
+    timeline: state.timeline,
+    layouts: state.layouts,
+    marks: state.marks,
+    replayEvents: state.replayEvents,
+    systemLogs: state.systemLogs,
+    strikes: state.strikes,
+    perspective: state.perspective,
+    handoff: state.handoff,
+    paused,
+    turnRemainingMs,
+  }
+}
+
+let lastAutosaveRefs: unknown[] | null = null
+useJunqi.subscribe((state, prev) => {
+  // 实时对局（单机 / 热座 / 联机）首次进入结算时自动收录到最近对局，按实例标识防重复
+  if (
+    state.stage === 'end' &&
+    prev.stage === 'play' &&
+    state.game?.winner != null &&
+    state.replayOrigin === null
+  ) {
+    const alreadyArchived =
+      Boolean(state.gameInstanceId) &&
+      state.replayArchive.some((item) => item.instanceId === state.gameInstanceId)
+    if (!alreadyArchived) {
+      const entry = createArchivedReplay(
+        {
+          createdAt: Date.now(),
+          mode: state.settings.mode,
+          playerNames: state.profiles.map((profile) => profile.name),
+          moveCount: state.game.moveCount,
+          winner: state.game.winner,
+          favorite: false,
+          rulesVersion: RULES_VERSION,
+          timeline: state.timeline,
+          events: state.replayEvents,
+          comments: state.comments,
+          perspective: progressViewerSeat(state) ?? state.perspective,
+          instanceId: state.gameInstanceId ?? undefined,
+        },
+        state.replayArchive,
+      )
+      const nextArchive = addArchivedReplay(state.replayArchive, entry, REPLAY_ARCHIVE_LIMIT)
+      if (nextArchive.some((item) => item.id === entry.id)) {
+        saveReplayArchive(nextArchive)
+        useJunqi.setState({ replayArchive: nextArchive, currentReplayId: entry.id })
+      }
+    }
+  }
+  if (state.settings.mode === 'online') {
+    if (prev.settings.mode !== 'online') clearAutosave()
+    lastAutosaveRefs = null
+    return
+  }
+  if (state.stage === 'end') {
+    if (prev.stage !== 'end') clearAutosave()
+    lastAutosaveRefs = null
+    return
+  }
+  if (state.stage !== 'play' || !state.game || state.game.winner !== null || state.replayIndex !== null) {
+    lastAutosaveRefs = null
+    return
+  }
+  const refs = [
+    state.game,
+    state.timeline,
+    state.layouts,
+    state.marks,
+    state.replayEvents,
+    state.systemLogs,
+    state.strikes,
+    state.perspective,
+    state.handoff,
+    state.paused,
+    state.pausedAt,
+    state.turnStartedAt,
+    state.settings.mode,
+    state.settings.visibility,
+    state.settings.wordMode,
+    state.settings.autoRotate,
+    state.settings.aiDifficulty,
+    state.settings.aiTimeBudgetMs,
+  ]
+  if (lastAutosaveRefs && refs.every((ref, index) => ref === lastAutosaveRefs?.[index])) return
+  lastAutosaveRefs = refs
+  const draft = buildAutosaveDraft(state)
+  if (draft) saveAutosave(draft)
+})
 
 setNetHandlers({
   onSnapshot: (snapshot) => useJunqi.getState().applyNetSnapshot(snapshot),

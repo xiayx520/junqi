@@ -1,9 +1,22 @@
-import type { PlayerProfile, Seat, Settings } from '../game/types'
-import type { RelativeLayout } from '../game/setup'
+import type {
+  AnimationLevel,
+  BattleFxLevel,
+  PieceFontSize,
+  PlayerProfile,
+  Settings,
+  VolumeSettings,
+} from '../game/types'
+import { normalizeThemeId } from '../theme/themes'
+import { emptyProgress, normalizeProgress, type PlayerProgress } from './progress'
+import { normalizeSavedLayouts, type SavedLayout } from './layoutLibrary'
 
-const SETTINGS_KEY = 'junqi.settings.v1'
+export type { SavedLayout } from './layoutLibrary'
+
+const SETTINGS_KEY_V2 = 'junqi.settings.v2'
+const SETTINGS_KEY_V1 = 'junqi.settings.v1'
 const PROFILES_KEY = 'junqi.profiles.v1'
 const LAYOUTS_KEY = 'junqi.layouts.v1'
+const PROGRESS_KEY = 'junqi.progress.v1'
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'hotseat',
@@ -13,6 +26,45 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRotate: true,
   aiDifficulty: 'heuristic',
   aiTimeBudgetMs: 800,
+  colorBlindAssist: false,
+  animationLevel: 'full',
+  battleFxLevel: 'full',
+  lowPerformanceMode: false,
+  battleResultCard: true,
+  battleRuleHints: false,
+  theme: 'classic',
+  pieceSkin: 'theme',
+  materialTexture: true,
+  avatarAnimate: true,
+  characterDialogue: true,
+  showMovedMarker: false,
+  uiScale: 1,
+  pieceFontSize: 'medium',
+  highContrast: false,
+  volumes: { move: 1, battle: 1, countdown: 1 },
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+export const clampUiScale = (value: number): number => {
+  if (!Number.isFinite(value)) return 1
+  return Math.round(Math.min(1.15, Math.max(0.9, value)) * 100) / 100
+}
+
+export const normalizeVolume = (value: unknown, fallback = 1): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  return Math.min(1, Math.max(0, value))
+}
+
+export const normalizeVolumes = (raw: unknown): VolumeSettings => {
+  const fallback = DEFAULT_SETTINGS.volumes
+  if (!isRecord(raw)) return { ...fallback }
+  return {
+    move: normalizeVolume(raw.move, fallback.move),
+    battle: normalizeVolume(raw.battle, fallback.battle),
+    countdown: normalizeVolume(raw.countdown, fallback.countdown),
+  }
 }
 
 export const DEFAULT_PLAYERS: PlayerProfile[] = [
@@ -40,12 +92,85 @@ const writeJson = (key: string, value: unknown) => {
   }
 }
 
-export const loadSettings = (): Settings => ({
-  ...DEFAULT_SETTINGS,
-  ...readJson<Partial<Settings>>(SETTINGS_KEY, {}),
-})
+// 合并并校验任意来源的设置对象；旧版本或损坏字段回退默认值
+export const normalizeSettings = (raw: unknown): Settings => {
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS }
+  const bool = (key: keyof Settings, fallback: boolean) =>
+    typeof raw[key] === 'boolean' ? (raw[key] as boolean) : fallback
+  const oneOf = <T extends string>(
+    key: keyof Settings,
+    allowed: readonly T[],
+    fallback: T,
+  ): T => {
+    const value = raw[key]
+    return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+      ? (value as T)
+      : fallback
+  }
+  const budget = raw.aiTimeBudgetMs
+  const uiScale =
+    typeof raw.uiScale === 'number' && Number.isFinite(raw.uiScale)
+      ? clampUiScale(raw.uiScale)
+      : DEFAULT_SETTINGS.uiScale
+  return {
+    mode: oneOf('mode', ['hotseat', 'ai', 'online'] as const, DEFAULT_SETTINGS.mode),
+    visibility: oneOf('visibility', ['open', 'partner', 'dark'] as const, DEFAULT_SETTINGS.visibility),
+    wordMode: oneOf('wordMode', ['two', 'one'] as const, DEFAULT_SETTINGS.wordMode),
+    sound: bool('sound', DEFAULT_SETTINGS.sound),
+    autoRotate: bool('autoRotate', DEFAULT_SETTINGS.autoRotate),
+    aiDifficulty: oneOf(
+      'aiDifficulty',
+      ['random', 'heuristic', 'search', 'mcts'] as const,
+      DEFAULT_SETTINGS.aiDifficulty,
+    ),
+    aiTimeBudgetMs:
+      typeof budget === 'number' && Number.isFinite(budget) && budget > 0
+        ? Math.round(budget)
+        : DEFAULT_SETTINGS.aiTimeBudgetMs,
+    colorBlindAssist: bool('colorBlindAssist', DEFAULT_SETTINGS.colorBlindAssist),
+    animationLevel: oneOf<AnimationLevel>(
+      'animationLevel',
+      ['full', 'reduced'] as const,
+      DEFAULT_SETTINGS.animationLevel,
+    ),
+    battleFxLevel: oneOf<BattleFxLevel>(
+      'battleFxLevel',
+      ['full', 'simple'] as const,
+      DEFAULT_SETTINGS.battleFxLevel,
+    ),
+    lowPerformanceMode: bool('lowPerformanceMode', DEFAULT_SETTINGS.lowPerformanceMode),
+    battleResultCard: bool('battleResultCard', DEFAULT_SETTINGS.battleResultCard),
+    battleRuleHints: bool('battleRuleHints', DEFAULT_SETTINGS.battleRuleHints),
+    theme: normalizeThemeId(raw.theme),
+    pieceSkin: oneOf('pieceSkin', ['theme', 'classic'] as const, DEFAULT_SETTINGS.pieceSkin),
+    materialTexture: bool('materialTexture', DEFAULT_SETTINGS.materialTexture),
+    avatarAnimate: bool('avatarAnimate', DEFAULT_SETTINGS.avatarAnimate),
+    characterDialogue: bool('characterDialogue', DEFAULT_SETTINGS.characterDialogue),
+    showMovedMarker: bool('showMovedMarker', DEFAULT_SETTINGS.showMovedMarker),
+    uiScale,
+    pieceFontSize: oneOf<PieceFontSize>(
+      'pieceFontSize',
+      ['small', 'medium', 'large'] as const,
+      DEFAULT_SETTINGS.pieceFontSize,
+    ),
+    highContrast: bool('highContrast', DEFAULT_SETTINGS.highContrast),
+    volumes: normalizeVolumes(raw.volumes),
+  }
+}
 
-export const saveSettings = (settings: Settings) => writeJson(SETTINGS_KEY, settings)
+export const loadSettings = (): Settings => {
+  const current = readJson<unknown>(SETTINGS_KEY_V2, null)
+  if (isRecord(current)) return normalizeSettings(current)
+  const legacy = readJson<unknown>(SETTINGS_KEY_V1, null)
+  if (!isRecord(legacy)) return { ...DEFAULT_SETTINGS }
+  const migrated = normalizeSettings(legacy)
+  writeJson(SETTINGS_KEY_V2, migrated)
+  return migrated
+}
+
+export const saveSettings = (settings: Settings) => {
+  writeJson(SETTINGS_KEY_V2, normalizeSettings(settings))
+}
 
 export const loadProfiles = (): PlayerProfile[] => {
   const saved = readJson<PlayerProfile[]>(PROFILES_KEY, [])
@@ -63,16 +188,23 @@ export const resetProfiles = (): PlayerProfile[] => {
   return fresh
 }
 
-export interface SavedLayout {
-  id: string
-  name: string
-  seat: Seat
-  createdAt: number
-  cells: RelativeLayout
+export const loadProgress = (): PlayerProgress => {
+  const raw = readJson<unknown>(PROGRESS_KEY, null)
+  return raw === null ? emptyProgress() : normalizeProgress(raw)
+}
+
+export const saveProgress = (progress: PlayerProgress) => {
+  writeJson(PROGRESS_KEY, normalizeProgress(progress))
+}
+
+export const resetProgress = (): PlayerProgress => {
+  const fresh = emptyProgress()
+  saveProgress(fresh)
+  return fresh
 }
 
 export const loadSavedLayouts = (): SavedLayout[] =>
-  readJson<SavedLayout[]>(LAYOUTS_KEY, [])
+  normalizeSavedLayouts(readJson<unknown>(LAYOUTS_KEY, []))
 
 export const saveSavedLayouts = (layouts: SavedLayout[]) => writeJson(LAYOUTS_KEY, layouts)
 

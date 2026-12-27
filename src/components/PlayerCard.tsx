@@ -1,22 +1,165 @@
+import { memo, useEffect, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
-import { SEAT_NAMES } from '../game/pieces'
+import { deriveSeatEmotions } from '../game/emotions'
+import { SEAT_NAMES, teamOf } from '../game/pieces'
+import {
+  SEAT_SHAPE_LABELS,
+  seatRelation,
+  seatShape,
+  type SeatRelation,
+} from '../game/relations'
 import type { Seat } from '../game/types'
+import { findUnlockItem } from '../content/unlocks'
 import { useJunqi } from '../store/gameStore'
 import { Avatar } from './Avatar'
+import { SeatShapeIcon } from './SeatShapeIcon'
+import { UnlockGlyph } from './UnlockGlyph'
 
-export function PlayerCard({ seat }: { seat: Seat }) {
-  const state = useJunqi()
-  const profile = state.profiles.find((item) => item.seat === seat)
-  const online = state.settings.mode === 'online'
-  const seatInfo = online ? state.roomSeats[seat] : null
-  const displayPos = ((seat - state.perspective + 4) % 4) as Seat
+const RELATION_LABELS: Record<SeatRelation, string> = {
+  self: '我方',
+  ally: '队友',
+  enemy: '敌方',
+}
+
+function AllianceEmblem({ team }: { team: 0 | 1 }) {
+  return (
+    <span className={`alliance-emblem team-${team}`} aria-hidden="true">
+      <svg viewBox="0 0 100 100" focusable="false">
+        {team === 0 ? (
+          <>
+            <path
+              d="M50 6 82 20v28c0 22-13 36-32 46C31 84 18 70 18 48V20Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="4"
+            />
+            <path
+              d="M50 24 56 40l17 1-13 10 4 16-14-9-14 9 4-16-13-10 17-1Z"
+              fill="currentColor"
+            />
+          </>
+        ) : (
+          <>
+            <circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" strokeWidth="4" />
+            <circle
+              cx="50"
+              cy="50"
+              r="29"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeDasharray="4 5"
+            />
+            <path d="M50 22 75 68H25Z" fill="currentColor" />
+          </>
+        )}
+      </svg>
+    </span>
+  )
+}
+
+export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
+  const profile = useJunqi((state) => state.profiles.find((item) => item.seat === seat))
+  const equipped = useJunqi((state) => state.progress.equipped[seat])
+  const mode = useJunqi((state) => state.settings.mode)
+  const colorBlindAssist = useJunqi((state) => state.settings.colorBlindAssist)
+  const avatarAnimate = useJunqi((state) => state.settings.avatarAnimate)
+  const animationLevel = useJunqi((state) => state.settings.animationLevel)
+  const lowPerformanceMode = useJunqi((state) => state.settings.lowPerformanceMode)
+  const visibility = useJunqi((state) => state.settings.visibility)
+  const game = useJunqi((state) => state.game)
+  const gameTeams = game?.teams
+  const online = mode === 'online'
+  const seatInfo = useJunqi((state) => state.roomSeats[seat])
+  const perspective = useJunqi((state) => state.perspective)
+  const displayPos = ((seat - perspective + 4) % 4) as Seat
+  const roomStatus = useJunqi((state) => state.roomStatus)
+  const spectating = useJunqi((state) => state.spectating)
+  const mySeat = useJunqi((state) => state.mySeat)
+  const swapIdle = useJunqi((state) => state.swapRequest === null)
+  const onlineSwap = useJunqi((state) => state.onlineSwap)
+  const stage = useJunqi((state) => state.stage)
+  const replayIndex = useJunqi((state) => state.replayIndex)
+  const handoff = useJunqi((state) => state.handoff)
+  const handoffActive = handoff !== null
+  const winner = game?.winner ?? null
+  const gameLive = winner == null
+  const turnSeat = game?.turn ?? null
+  const eliminatedMap = game?.eliminated
+  const eliminated = Boolean(eliminatedMap?.[seat])
+  const mySeatEliminated = mySeat !== null ? Boolean(eliminatedMap?.[mySeat]) : false
+  const setupSeat = useJunqi((state) => state.setupSeat)
+  const roomDuel = useJunqi((state) => state.roomDuel)
+  const takeoverOn = useJunqi((state) => Boolean(state.takeover[seat]))
+  const restartVoted = useJunqi((state) => Boolean(state.restartVotes[seat]))
+  const onlineTakeover = useJunqi((state) => state.onlineTakeover)
+  const setPerspective = useJunqi((state) => state.setPerspective)
   const canSwapSeat =
     online &&
-    state.roomStatus === 'setup' &&
-    !state.spectating &&
-    state.mySeat !== null &&
-    seat !== state.mySeat &&
-    state.swapRequest === null
+    roomStatus === 'setup' &&
+    !spectating &&
+    mySeat !== null &&
+    seat !== mySeat &&
+    swapIdle
+  const viewerSeat: Seat | null =
+    mode === 'ai' ? HUMAN_SEAT : online ? mySeat : perspective
+  const relation = seatRelation(viewerSeat, seat, gameTeams)
+  const team = gameTeams?.[seat] ?? teamOf(seat)
+  const shape = seatShape(seat)
+
+  // 情绪只绑定公开事件；暗子可见性口径与棋盘、战斗结果卡保持一致
+  const visionViewerSeat: Seat | null =
+    stage === 'setup'
+      ? online && mySeat === null
+        ? null
+        : setupSeat
+      : replayIndex !== null || stage === 'end' || winner !== null
+        ? null
+        : mode === 'ai'
+          ? HUMAN_SEAT
+          : online
+            ? mySeat
+            : turnSeat
+  const publicOnly =
+    online && mySeat === null && stage === 'play' && replayIndex === null && winner === null
+  const seatEmotion = deriveSeatEmotions({
+    stage,
+    game,
+    handoff,
+    replayIndex,
+    viewerSeat: visionViewerSeat,
+    visibility,
+    eliminated: eliminatedMap,
+    teams: gameTeams,
+    lastMoveRecord: game?.record ?? null,
+    publicOnly,
+  })[seat]
+  const proudKey = seatEmotion.proudKey
+  const [proudWindow, setProudWindow] = useState<{ key: string | null; active: boolean }>({
+    key: null,
+    active: false,
+  })
+
+  // 渲染期同步“得意”计时窗口，保证键值变化的首帧就切到新表情
+  if (proudWindow.key !== proudKey) {
+    setProudWindow({ key: proudKey, active: proudKey !== null })
+  }
+  useEffect(() => {
+    if (!proudKey) return
+    const timer = window.setTimeout(() => {
+      setProudWindow((current) =>
+        current.key === proudKey ? { key: current.key, active: false } : current,
+      )
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [proudKey])
+  const emotion =
+    seatEmotion.emotion === 'proud' && proudKey
+      ? proudWindow.key === proudKey && proudWindow.active
+        ? 'proud'
+        : seatEmotion.baseEmotion
+      : seatEmotion.emotion
+  const avatarMotion = avatarAnimate && animationLevel !== 'reduced' && !lowPerformanceMode
 
   // 联机模式下空座位不显示本地默认昵称，用友好占位卡代替
   if (online && !seatInfo) {
@@ -27,7 +170,7 @@ export function PlayerCard({ seat }: { seat: Seat }) {
           <button
             type="button"
             className="card-swap"
-            onClick={() => state.onlineSwap(seat)}
+            onClick={() => onlineSwap(seat)}
           >
             移到空位
           </button>
@@ -46,49 +189,48 @@ export function PlayerCard({ seat }: { seat: Seat }) {
   if (!profile) return null
 
   const active =
-    state.stage === 'play' &&
-    state.replayIndex === null &&
-    !state.handoff &&
-    state.game?.winner == null &&
-    state.game?.turn === seat
+    stage === 'play' &&
+    replayIndex === null &&
+    !handoffActive &&
+    gameLive &&
+    turnSeat === seat
   const setupActive =
     !online &&
-    state.stage === 'setup' &&
-    state.setupSeat === seat
-  const eliminated = Boolean(state.game?.eliminated[seat])
-  const currentView = state.perspective === seat
+    stage === 'setup' &&
+    setupSeat === seat
+  const currentView = perspective === seat
   // 单机模式下除玩家座位外的三家由电脑控制
-  const isAi = state.settings.mode === 'ai' && seat !== HUMAN_SEAT
-  const isSelf = online && state.mySeat === seat
+  const isAi = mode === 'ai' && seat !== HUMAN_SEAT
+  const isSelf = online && mySeat === seat
   const disconnected = online && seatInfo !== null && !seatInfo.connected
   const displayName = online ? (seatInfo?.name ?? profile.name) : profile.name
   const canToggleTakeover =
     online &&
-    state.roomStatus === 'play' &&
-    !state.spectating &&
-    state.mySeat !== null &&
+    roomStatus === 'play' &&
+    !spectating &&
+    mySeat !== null &&
     seatInfo !== null &&
-    seat !== state.mySeat &&
+    seat !== mySeat &&
     !seatInfo.connected &&
-    !state.game?.eliminated[seat] &&
-    !state.game?.eliminated[state.mySeat] &&
-    (state.roomDuel || seat % 2 === state.mySeat % 2)
+    !eliminated &&
+    !mySeatEliminated &&
+    (roomDuel || seat % 2 === mySeat % 2)
   const onlineStatus =
     online && seatInfo
-      ? state.roomStatus === 'setup'
+      ? roomStatus === 'setup'
         ? seatInfo.confirmed
           ? '已提交阵型'
           : '布阵中'
-        : state.roomStatus === 'play'
+        : roomStatus === 'play'
           ? eliminated
             ? null
-            : state.takeover[seat]
+            : takeoverOn
               ? 'AI 代管'
-              : state.game?.turn === seat
+              : turnSeat === seat
                 ? '行动中'
                 : '等待中'
-          : state.roomStatus === 'end'
-            ? state.restartVotes[seat]
+          : roomStatus === 'end'
+            ? restartVoted
               ? '已准备新局'
               : seatInfo.replaying
                 ? '复盘中'
@@ -106,39 +248,67 @@ export function PlayerCard({ seat }: { seat: Seat }) {
             ? 'replay'
             : ''
 
-  return (
+  const mainCard = (
     <div
       className={[
         'player-card',
         `seat-${seat}`,
         `pos-${displayPos}`,
+        `team-${team}`,
+        relation ? `relation-${relation}` : '',
         isAi ? 'ai-player' : '',
         active ? 'active' : '',
         setupActive ? 'setup-active' : '',
         eliminated ? 'eliminated' : '',
         currentView ? 'current-view' : '',
         disconnected ? 'offline-player' : '',
+        takeoverOn ? 'takeover-active' : '',
+        `emotion-${emotion}`,
+        equipped.frame ?? '',
       ]
         .filter(Boolean)
         .join(' ')}
     >
       <div className="card-aura" />
-      <Avatar variant={profile.avatar} className="card-avatar" />
+      {equipped.frame && <div className="card-frame" aria-hidden="true" />}
+      <AllianceEmblem team={team} />
+      {equipped.badge && (
+        <span
+          className={`collect-badge ${equipped.badge}`}
+          title={findUnlockItem(equipped.badge)?.name}
+          aria-label={findUnlockItem(equipped.badge)?.name}
+        >
+          <UnlockGlyph id={equipped.badge} />
+        </span>
+      )}
+      <div className="card-avatar-wrap">
+        <Avatar
+          variant={profile.avatar}
+          className="card-avatar"
+          emotion={emotion}
+          animate={avatarMotion}
+        />
+        {takeoverOn ? (
+          <span className="avatar-status avatar-status-takeover">无线电接管</span>
+        ) : disconnected ? (
+          <span className="avatar-status avatar-status-offline">通讯中断</span>
+        ) : null}
+      </div>
       {canToggleTakeover && (
         <button
           type="button"
-          className={`card-takeover ${state.takeover[seat] ? 'is-on' : ''}`}
-          onClick={() => state.onlineTakeover(seat, !state.takeover[seat])}
+          className={`card-takeover ${takeoverOn ? 'is-on' : ''}`}
+          onClick={() => onlineTakeover(seat, !takeoverOn)}
           title="队友掉线后可由队友或双人局对手开启 AI 代管"
         >
-          {state.takeover[seat] ? '取消代管' : 'AI 代管'}
+          {takeoverOn ? '取消代管' : 'AI 代管'}
         </button>
       )}
       {canSwapSeat && (
         <button
           type="button"
           className="card-swap"
-          onClick={() => state.onlineSwap(seat)}
+          onClick={() => onlineSwap(seat)}
           title="向该玩家发起换位请求"
         >
           请求换位
@@ -148,18 +318,33 @@ export function PlayerCard({ seat }: { seat: Seat }) {
         <button
           type="button"
           className="view-switch"
-          onClick={() => state.setPerspective(seat)}
+          onClick={() => setPerspective(seat)}
           title={`切换到 ${profile.name} 的视角`}
         >
           切换视角
         </button>
       )}
       <div className="card-footer">
-        <span className="diamond">◆</span>
+        {relation ? (
+          <span className={`relation-tag relation-${relation}`}>
+            {RELATION_LABELS[relation]}
+          </span>
+        ) : (
+          <span className="diamond">◆</span>
+        )}
         <span className="player-name">{displayName}</span>
         {isAi && <span className="ai-chip">电脑</span>}
         {isSelf && <span className="ai-chip self-chip">你</span>}
         {disconnected && <span className="ai-chip offline-chip">掉线</span>}
+        {colorBlindAssist && (
+          <span
+            className={`seat-shape shape-${shape}`}
+            title={SEAT_SHAPE_LABELS[shape]}
+            aria-hidden="true"
+          >
+            <SeatShapeIcon shape={shape} />
+          </span>
+        )}
         <span className="seat-chip">{SEAT_NAMES[displayPos]}</span>
       </div>
       {(online ? onlineStatus !== null : active || setupActive) && (
@@ -177,4 +362,17 @@ export function PlayerCard({ seat }: { seat: Seat }) {
       {currentView && <div className="view-corner">当前视角</div>}
     </div>
   )
-}
+
+  if (!active) return mainCard
+
+  return (
+    <>
+      {mainCard}
+      <span className={`acting-arrow pos-${displayPos}`} aria-hidden="true">
+        <svg viewBox="0 0 24 16" focusable="false">
+          <path d="M12 1 L23 15 L12 10.5 L1 15 Z" />
+        </svg>
+      </span>
+    </>
+  )
+})
