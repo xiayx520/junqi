@@ -15,6 +15,7 @@ function ModalShell({
   children,
   wide,
   tabs,
+  closable = true,
 }: {
   title: string
   subtitle?: string
@@ -22,9 +23,10 @@ function ModalShell({
   children: ReactNode
   wide?: boolean
   tabs?: ReactNode
+  closable?: boolean
 }) {
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" onMouseDown={closable ? onClose : undefined}>
       <div
         className={`modal ${wide ? 'modal-wide' : ''}`}
         onMouseDown={(event) => event.stopPropagation()}
@@ -34,9 +36,11 @@ function ModalShell({
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
-            ×
-          </button>
+          {closable && (
+            <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
+              ×
+            </button>
+          )}
         </div>
         {tabs && (
           <div className="settings-tabs" role="tablist" aria-label="设置分类">
@@ -1447,9 +1451,61 @@ export function ImportModal({ mode }: { mode: 'layout' | 'replay' }) {
   )
 }
 
+function ResumeModal() {
+  const state = useJunqi()
+  const saved = state.resumeCandidate
+  if (!saved) return null
+  const modeLabel = saved.mode === 'ai' ? '单机对战' : '本地四人热座'
+  const turnName =
+    state.profiles.find((item) => item.seat === saved.game.turn)?.name ??
+    SEAT_NAMES[saved.game.turn]
+  const remaining = Math.max(0, Math.ceil(saved.turnRemainingMs / 1000))
+  const savedAt = new Date(saved.savedAt)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const timeText = `${savedAt.getMonth() + 1}月${savedAt.getDate()}日 ${pad(savedAt.getHours())}:${pad(savedAt.getMinutes())}`
+  return (
+    <ModalShell
+      title="继续上局"
+      subtitle="检测到一局尚未完成的本地对局"
+      closable={false}
+      onClose={() => {}}
+    >
+      <div className="resume-summary">
+        <div className="resume-row">
+          <span>对战模式</span>
+          <b>{modeLabel}</b>
+        </div>
+        <div className="resume-row">
+          <span>对局进度</span>
+          <b>
+            已走 {saved.game.moveCount} 步 · 轮到 {turnName}
+            {saved.paused ? ' · 已暂停' : ` · 剩余 ${remaining}s`}
+          </b>
+        </div>
+        <div className="resume-row">
+          <span>保存时间</span>
+          <b>{timeText}</b>
+        </div>
+      </div>
+      <p className="import-note">
+        继续上局会恢复棋盘、回合、时间线、复盘事件与标记；放弃后将删除这局存档并留在当前布阵界面。
+      </p>
+      <div className="modal-actions">
+        <button type="button" className="btn btn-gold" onClick={() => state.continueSavedGame()}>
+          继续上局
+        </button>
+        <button type="button" className="btn btn-orange" onClick={() => state.abandonSavedGame()}>
+          放弃并新开一局
+        </button>
+      </div>
+    </ModalShell>
+  )
+}
+
 export function Modals() {
   const modal = useJunqi((state) => state.modal)
   if (modal === 'none') return null
+  if (modal === 'resume') return <ResumeModal />
   if (modal === 'settings') return <SettingsModal />
   if (modal === 'help') return <HelpModal />
   if (modal === 'layouts') return <LayoutsModal />

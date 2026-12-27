@@ -36,6 +36,14 @@ import type {
   VisibilityMode,
 } from '../game/types'
 import {
+  clearAutosave,
+  loadAutosave,
+  LOCAL_TURN_MS,
+  saveAutosave,
+  type LocalAutosave,
+  type LocalAutosaveDraft,
+} from '../lib/autosave'
+import {
   downloadJson,
   loadProgress,
   loadProfiles,
@@ -97,6 +105,7 @@ export type ModalKind =
   | 'swap'
   | 'leave'
   | 'online'
+  | 'resume'
 export type ReplayOrigin = 'live' | 'import'
 export interface HandoffState {
   seat: Seat
@@ -137,6 +146,11 @@ interface JunqiStore {
   handoff: HandoffState | null
   strikes: Record<Seat, number>
   turnStartedAt: number
+  // 仅单机/热座生效：本地暂停冻结回合计时与 AI 调度；联机沿用服务端计时
+  paused: boolean
+  pausedAt: number | null
+  // 启动时读取到的本地未完成对局，等待玩家选择继续或放弃
+  resumeCandidate: LocalAutosave | null
   drawRequester: Seat | null
   drawDeadline: number | null
   modal: ModalKind
@@ -171,6 +185,9 @@ interface JunqiStore {
   marks: Record<string, PieceMark>
 
   newGame: () => void
+  continueSavedGame: () => void
+  abandonSavedGame: () => void
+  togglePause: () => void
   randomizeSetup: () => void
   randomizeAllAndStart: () => void
   selectSetupNode: (nodeId: string) => void
@@ -248,9 +265,11 @@ const seatName = (profiles: PlayerProfile[], seat: Seat) =>
 let effectCounter = 0
 let toastTimer: number | undefined
 let effectTimer: number | undefined
+let aiTurnInFlight: { game: GameState; key: string } | null = null
 
 const initialProfiles = loadProfiles()
 const initialSettings = loadSettings()
+const initialAutosave = initialSettings.mode === 'online' ? null : loadAutosave()
 const initialLayouts =
   initialSettings.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
 
@@ -278,6 +297,8 @@ const startPartial = (
     setupErrors: [] as SetupValidationError[],
     strikes: emptyStrikes(),
     turnStartedAt: Date.now(),
+    paused: false,
+    pausedAt: null,
     drawRequester: null,
     drawDeadline: null,
     modal: 'none' as ModalKind,
@@ -382,6 +403,13 @@ const finishedState = (
 }
 
 let replayEventCounter = 0
+const syncReplayEventCounter = (events: ReplayEvent[]) => {
+  for (const event of events) {
+    if (Number.isInteger(event.id) && event.id > replayEventCounter) {
+      replayEventCounter = event.id
+    }
+  }
+}
 // 战斗过程中的非走子事件归入当前复盘步，供复盘战报按步展示
 const appendReplayEvents = (
   events: ReplayEvent[],
@@ -478,9 +506,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   handoff: null,
   strikes: emptyStrikes(),
   turnStartedAt: Date.now(),
+  paused: false,
+  pausedAt: null,
+  resumeCandidate: initialAutosave,
   drawRequester: null,
   drawDeadline: null,
-  modal: 'none',
+  modal: initialAutosave ? 'resume' : 'none',
   toast: null,
   comments: {},
   effect: null,
@@ -517,6 +548,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
     const settings = current.settings
     const aiMode = settings.mode === 'ai'
+    clearAutosave()
     // 新开局沿用上一局阵型；单机模式只重新生成电脑三家，玩家阵型保留
     const layouts = aiMode ? replaceAiSeats(current.layouts) : current.layouts
     set({
@@ -546,11 +578,101 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       effect: null,
       lastScores: null,
       lastScoreNote: null,
+      paused: false,
+      pausedAt: null,
       systemLogs: [
         aiMode
           ? '新的一局开始，你的阵型已保留，电脑已重新布阵'
           : '新的一局开始，已保留上一局布阵，请确认或调整',
       ],
+    })
+  },
+
+  continueSavedGame: () => {
+    const state = get()
+    const saved = state.resumeCandidate
+    if (!saved) {
+      set({ modal: 'none' })
+      return
+    }
+    const nextSettings = normalizeSettings({
+      ...state.settings,
+      ...saved.battleSettings,
+    })
+    saveSettings(nextSettings)
+    const now = Date.now()
+    const elapsed = Math.max(0, Math.min(LOCAL_TURN_MS, LOCAL_TURN_MS - saved.turnRemainingMs))
+    const paused = saved.paused && !saved.handoff
+    syncReplayEventCounter(saved.replayEvents)
+    set({
+      settings: nextSettings,
+      stage: 'play',
+      layouts: saved.layouts,
+      confirmed: { 0: true, 1: true, 2: true, 3: true },
+      setupSeat: HUMAN_SEAT,
+      setupSelected: null,
+      setupErrors: [],
+      lastDispatchSeat: null,
+      game: saved.game,
+      timeline: saved.timeline,
+      replayIndex: null,
+      replayForward: false,
+      replayOrigin: null,
+      selected: null,
+      legalTargets: [],
+      perspective: saved.perspective,
+      handoff: saved.handoff,
+      strikes: saved.strikes,
+      turnStartedAt: now - elapsed,
+      paused,
+      pausedAt: paused ? now : null,
+      resumeCandidate: null,
+      drawRequester: null,
+      drawDeadline: null,
+      modal: 'none',
+      comments: {},
+      effect: null,
+      autoPlay: false,
+      lastScores: null,
+      lastScoreNote: null,
+      systemLogs: saved.systemLogs,
+      replayEvents: saved.replayEvents,
+      marks: saved.marks,
+    })
+    get().showToast(paused ? '已恢复上局，当前处于暂停' : '已继续上局')
+  },
+
+  abandonSavedGame: () => {
+    clearAutosave()
+    set({ resumeCandidate: null, modal: 'none' })
+  },
+
+  togglePause: () => {
+    const state = get()
+    if (
+      state.settings.mode === 'online' ||
+      state.stage !== 'play' ||
+      !state.game ||
+      state.game.winner !== null ||
+      state.replayIndex !== null ||
+      state.handoff ||
+      state.modal !== 'none'
+    ) {
+      return
+    }
+    const now = Date.now()
+    if (!state.paused) {
+      set({ paused: true, pausedAt: now, selected: null, legalTargets: [] })
+      return
+    }
+    const pausedAt = state.pausedAt ?? now
+    const elapsed = Math.max(0, Math.min(LOCAL_TURN_MS, pausedAt - state.turnStartedAt))
+    set({
+      paused: false,
+      pausedAt: null,
+      turnStartedAt: now - elapsed,
+      selected: null,
+      legalTargets: [],
     })
   },
 
@@ -701,8 +823,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   selectBoardNode: (nodeId) => {
-    const { stage, game, replayIndex, handoff, selected, legalTargets, settings } = get()
+    const { stage, game, replayIndex, handoff, selected, legalTargets, settings, paused } = get()
     if (stage !== 'play' || !game || replayIndex !== null || handoff || game.winner !== null) return
+    if (settings.mode !== 'online' && paused) return
     // 电脑回合锁定玩家输入
     if (settings.mode === 'ai' && game.turn !== HUMAN_SEAT) return
     if (settings.mode === 'online') {
@@ -748,6 +871,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       set({ selected: null, legalTargets: [] })
       return
     }
+    if (state.paused) return
 
     const path = findMovePath(game, selected, to)
     const result = applyMove(game, { from: selected, to, path })
@@ -851,13 +975,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   runAiTurn: () => {
     const state = get()
-    const { stage, game, replayIndex, handoff, settings } = state
-    if (stage !== 'play' || !game || replayIndex !== null || handoff) return
+    const { stage, game, replayIndex, handoff, settings, paused } = state
+    if (stage !== 'play' || !game || replayIndex !== null || handoff || paused) return
     if (settings.mode !== 'ai' || game.turn === HUMAN_SEAT || game.winner !== null) return
 
     const gameAtTurn = game
     const seat = game.turn
     const moveCount = game.moveCount
+    const turnKey = `${seat}:${moveCount}`
+    if (aiTurnInFlight && aiTurnInFlight.game === gameAtTurn && aiTurnInFlight.key === turnKey) {
+      return
+    }
+    const request = { game: gameAtTurn, key: turnKey }
+    aiTurnInFlight = request
     void chooseAiMoveAsync(gameAtTurn, seat, settings.visibility, {
       difficulty: settings.aiDifficulty,
       history: state.timeline,
@@ -874,6 +1004,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           current.settings.mode !== 'ai' ||
           current.replayIndex !== null ||
           current.handoff ||
+          current.paused ||
           currentGame !== gameAtTurn ||
           currentGame.turn !== seat ||
           currentGame.moveCount !== moveCount ||
@@ -887,6 +1018,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       })
       .catch(() => {
         // Worker 与同步降级都失败时保持当前局面，等待下一次回合触发
+      })
+      .finally(() => {
+        if (aiTurnInFlight === request) aiTurnInFlight = null
       })
   },
 
@@ -920,6 +1054,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'pass' })
       return
     }
+    if (state.paused) return
     const {
       stage,
       game,
@@ -1079,6 +1214,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'draw' })
       return
     }
+    if (state.paused) return
     const {
       stage,
       game,
@@ -1223,6 +1359,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'surrender' })
       return
     }
+    if (state.paused) return
     const {
       stage,
       game,
@@ -1301,6 +1438,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   setPieceMark: (pieceId, mark) => {
+    if (get().paused && get().settings.mode !== 'online') return
     const { marks } = get()
     if (mark === null) {
       if (!(pieceId in marks)) return
@@ -2288,6 +2426,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       replayOrigin: keepReplay ? state.replayOrigin : null,
       replayEvents,
       handoff: null,
+      paused: false,
+      pausedAt: null,
       selected: null,
       legalTargets: [],
       effect,
@@ -2307,6 +2447,82 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
   },
 }))
+
+const buildAutosaveDraft = (state: JunqiStore): LocalAutosaveDraft | null => {
+  if (state.settings.mode === 'online' || state.stage !== 'play' || !state.game) return null
+  if (state.game.winner !== null || state.replayIndex !== null) return null
+  const mode = state.settings.mode
+  if (mode !== 'ai' && mode !== 'hotseat') return null
+  const paused = state.paused && state.pausedAt !== null && !state.handoff
+  const effectiveNow = paused && state.pausedAt !== null ? state.pausedAt : Date.now()
+  const turnRemainingMs = state.handoff
+    ? LOCAL_TURN_MS
+    : Math.max(0, Math.min(LOCAL_TURN_MS, LOCAL_TURN_MS - (effectiveNow - state.turnStartedAt)))
+  return {
+    mode,
+    battleSettings: {
+      mode,
+      visibility: state.settings.visibility,
+      wordMode: state.settings.wordMode,
+      autoRotate: state.settings.autoRotate,
+      aiDifficulty: state.settings.aiDifficulty,
+      aiTimeBudgetMs: state.settings.aiTimeBudgetMs,
+    },
+    game: state.game,
+    timeline: state.timeline,
+    layouts: state.layouts,
+    marks: state.marks,
+    replayEvents: state.replayEvents,
+    systemLogs: state.systemLogs,
+    strikes: state.strikes,
+    perspective: state.perspective,
+    handoff: state.handoff,
+    paused,
+    turnRemainingMs,
+  }
+}
+
+let lastAutosaveRefs: unknown[] | null = null
+useJunqi.subscribe((state, prev) => {
+  if (state.settings.mode === 'online') {
+    if (prev.settings.mode !== 'online') clearAutosave()
+    lastAutosaveRefs = null
+    return
+  }
+  if (state.stage === 'end') {
+    if (prev.stage !== 'end') clearAutosave()
+    lastAutosaveRefs = null
+    return
+  }
+  if (state.stage !== 'play' || !state.game || state.game.winner !== null || state.replayIndex !== null) {
+    lastAutosaveRefs = null
+    return
+  }
+  const refs = [
+    state.game,
+    state.timeline,
+    state.layouts,
+    state.marks,
+    state.replayEvents,
+    state.systemLogs,
+    state.strikes,
+    state.perspective,
+    state.handoff,
+    state.paused,
+    state.pausedAt,
+    state.turnStartedAt,
+    state.settings.mode,
+    state.settings.visibility,
+    state.settings.wordMode,
+    state.settings.autoRotate,
+    state.settings.aiDifficulty,
+    state.settings.aiTimeBudgetMs,
+  ]
+  if (lastAutosaveRefs && refs.every((ref, index) => ref === lastAutosaveRefs?.[index])) return
+  lastAutosaveRefs = refs
+  const draft = buildAutosaveDraft(state)
+  if (draft) saveAutosave(draft)
+})
 
 setNetHandlers({
   onSnapshot: (snapshot) => useJunqi.getState().applyNetSnapshot(snapshot),

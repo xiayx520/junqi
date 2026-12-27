@@ -488,6 +488,7 @@ export const Board = memo(function Board() {
   const perspective = useJunqi((state) => state.perspective)
   const settings = useJunqi((state) => state.settings)
   const handoff = useJunqi((state) => state.handoff)
+  const paused = useJunqi((state) => state.paused)
   const setupErrors = useJunqi((state) => state.setupErrors)
   const setupSelected = useJunqi((state) => state.setupSelected)
   const selected = useJunqi((state) => state.selected)
@@ -546,7 +547,11 @@ export const Board = memo(function Board() {
             : (displayGame?.turn ?? null)
   const turnSeat = stage === 'play' && replayIndex === null ? (displayGame?.turn ?? null) : null
   const live =
-    stage === 'play' && replayIndex === null && !handoff && displayGame?.winner == null
+    stage === 'play' &&
+    replayIndex === null &&
+    !handoff &&
+    !paused &&
+    displayGame?.winner == null
   const setupInvalid = useMemo(
     () => (stage === 'setup' ? visibleLayoutErrorNodes(setupErrors) : EMPTY_STRING_SET),
     [stage, setupErrors],
@@ -554,8 +559,8 @@ export const Board = memo(function Board() {
   const selectedNode =
     stage === 'setup' ? setupSelected : replayIndex === null ? selected : null
   const legalTargets = useMemo(
-    () => new Set(stage === 'play' && replayIndex === null && !handoff ? legalTargetsState : []),
-    [stage, replayIndex, handoff, legalTargetsState],
+    () => new Set(stage === 'play' && replayIndex === null && !handoff && !paused ? legalTargetsState : []),
+    [stage, replayIndex, handoff, paused, legalTargetsState],
   )
   const [markTarget, setMarkTarget] = useState<{ nodeId: string; pieceId: string } | null>(null)
   const [hoveredNode, setHoveredNode] = useState<string | null>(null)
@@ -634,6 +639,7 @@ export const Board = memo(function Board() {
         currentStage === 'play' &&
         currentReplay === null &&
         !currentHandoff &&
+        !current.paused &&
         currentGame?.winner == null
       if (!liveNow) return
       const piece = currentGame?.board[nodeId]
@@ -679,6 +685,7 @@ export const Board = memo(function Board() {
         currentStage === 'play' &&
         currentReplay === null &&
         !currentHandoff &&
+        !current.paused &&
         currentGame?.winner == null
       if (!liveNow) return
       const piece = currentGame?.board[nodeId]
@@ -1095,6 +1102,20 @@ export const Board = memo(function Board() {
         >
           {delayedImpact.kind === 'boom' && !simpleFx && <FxParticles />}
           <span className="fx-core" />
+        </div>
+      )}
+
+      {paused && stage === 'play' && settings.mode !== 'online' && replayIndex === null && !handoff && (
+        <div className="board-paused" role="status" aria-live="polite">
+          <span className="board-paused-badge">已暂停</span>
+          <span className="board-paused-hint">回合计时与电脑思考已冻结</span>
+          <button
+            type="button"
+            className="btn btn-gold board-paused-btn"
+            onClick={() => useJunqi.getState().togglePause()}
+          >
+            继续
+          </button>
         </div>
       )}
 

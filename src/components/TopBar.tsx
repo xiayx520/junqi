@@ -14,6 +14,19 @@ export const TopBar = memo(function TopBar() {
   const replayIndex = useJunqi((state) => state.replayIndex)
   const roomId = useJunqi((state) => state.roomId)
   const openModal = useJunqi((state) => state.openModal)
+  const paused = useJunqi((state) => state.paused)
+  const handoff = useJunqi((state) => state.handoff)
+  const modal = useJunqi((state) => state.modal)
+  const game = useJunqi((state) => state.game)
+  const togglePause = useJunqi((state) => state.togglePause)
+  const canPause =
+    mode !== 'online' &&
+    stage === 'play' &&
+    replayIndex === null &&
+    !handoff &&
+    modal === 'none' &&
+    game !== null &&
+    game.winner === null
 
   return (
     <div className="topbar">
@@ -62,6 +75,16 @@ export const TopBar = memo(function TopBar() {
           <span className="mode-chip room-chip">房间 {roomId}</span>
         )}
         <TurnClock />
+        {canPause && (
+          <button
+            type="button"
+            className={`pause-chip${paused ? ' is-paused' : ''}`}
+            onClick={togglePause}
+            title={paused ? '恢复回合计时与电脑思考' : '暂停回合计时与电脑思考'}
+          >
+            {paused ? '继续对局' : '暂停'}
+          </button>
+        )}
       </div>
 
       <div className="topbar-actions">
