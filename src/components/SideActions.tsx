@@ -13,6 +13,7 @@ export const SideActions = memo(function SideActions() {
   const spectating = useJunqi((state) => state.spectating)
   const stage = useJunqi((state) => state.stage)
   const replayIndex = useJunqi((state) => state.replayIndex)
+  const replayOrigin = useJunqi((state) => state.replayOrigin)
   const autoPlay = useJunqi((state) => state.autoPlay)
   const mySeat = useJunqi((state) => state.mySeat)
   const roomId = useJunqi((state) => state.roomId)
@@ -49,6 +50,7 @@ export const SideActions = memo(function SideActions() {
   const surrender = useJunqi((state) => state.surrender)
   const toggleAutoPlay = useJunqi((state) => state.toggleAutoPlay)
   const startReplay = useJunqi((state) => state.startReplay)
+  const exitReplay = useJunqi((state) => state.exitReplay)
   const onlineRestart = useJunqi((state) => state.onlineRestart)
   const newGame = useJunqi((state) => state.newGame)
 
@@ -169,19 +171,26 @@ export const SideActions = memo(function SideActions() {
         <button type="button" className="btn btn-orange" onClick={() => openModal('online')}>
           联机房间
         </button>
-        {!spectating && (
+        {!spectating && !replaying && (
           <button type="button" className="btn btn-orange" onClick={() => openModal('saveLayout')}>
             保存布局
           </button>
         )}
         {replaying ? (
-          <button
-            type="button"
-            className={`btn btn-gold ${autoPlay ? 'is-on' : ''}`}
-            onClick={() => toggleAutoPlay()}
-          >
-            {autoPlay ? '暂停播放' : '自动播放'}
-          </button>
+          <>
+            <button
+              type="button"
+              className={`btn btn-gold ${autoPlay ? 'is-on' : ''}`}
+              onClick={() => toggleAutoPlay()}
+            >
+              {autoPlay ? '暂停播放' : '自动播放'}
+            </button>
+            {replayOrigin === 'live' && (
+              <button type="button" className="btn btn-orange" onClick={() => exitReplay()}>
+                退出复盘
+              </button>
+            )}
+          </>
         ) : (
           stage === 'end' && (
             <button type="button" className="btn btn-green" onClick={() => startReplay()}>
@@ -269,18 +278,28 @@ export const SideActions = memo(function SideActions() {
       <button type="button" className="btn btn-orange" onClick={() => openModal('importReplay')}>
         调入复盘
       </button>
-      <button type="button" className="btn btn-orange" onClick={() => openModal('saveLayout')}>
-        保存布局
-      </button>
-      {replaying ? (
-        <button
-          type="button"
-          className={`btn btn-gold ${autoPlay ? 'is-on' : ''} ${canReplay ? '' : 'is-disabled'}`}
-          onClick={() => toggleAutoPlay()}
-          title={canReplay ? '自动播放复盘' : '暂无复盘记录'}
-        >
-          {autoPlay ? '暂停播放' : '自动播放'}
+      {!replaying && (
+        <button type="button" className="btn btn-orange" onClick={() => openModal('saveLayout')}>
+          保存布局
         </button>
+      )}
+      {replaying ? (
+        <>
+          <button
+            type="button"
+            className={`btn btn-gold ${autoPlay ? 'is-on' : ''} ${canReplay ? '' : 'is-disabled'}`}
+            onClick={() => toggleAutoPlay()}
+            title={canReplay ? '自动播放复盘' : '暂无复盘记录'}
+          >
+            {autoPlay ? '暂停播放' : '自动播放'}
+          </button>
+          {/* 归档 / 导入复盘用「新开一局」回布阵即可；实时复盘退出后回到本局结算棋盘 */}
+          {replayOrigin === 'live' && (
+            <button type="button" className="btn btn-orange" onClick={() => exitReplay()}>
+              退出复盘
+            </button>
+          )}
+        </>
       ) : (
         <button type="button" className="btn btn-green" onClick={() => startReplay()}>
           查看复盘

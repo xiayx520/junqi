@@ -532,6 +532,130 @@ test('高对比度模式下水墨棋子保持深底浅字，Q版压暗面板且�
   expect(activeSegmentBg).toContain('rgb(255, 226, 138)')
 })
 
+test('四种主题下攻击大子被吃与同归于尽均使用统一的最后一步红框', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'junqi.settings.v2',
+      JSON.stringify({
+        mode: 'hotseat',
+        visibility: 'open',
+        wordMode: 'two',
+        sound: false,
+        autoRotate: false,
+        aiDifficulty: 'heuristic',
+        aiTimeBudgetMs: 800,
+        colorBlindAssist: false,
+        animationLevel: 'full',
+        battleFxLevel: 'simple',
+        lowPerformanceMode: false,
+        battleResultCard: false,
+        battleRuleHints: false,
+        theme: 'classic',
+        pieceSkin: 'theme',
+        materialTexture: true,
+        avatarAnimate: false,
+        showMovedMarker: false,
+        uiScale: 1,
+        pieceFontSize: 'medium',
+        highContrast: false,
+        volumes: { move: 1, battle: 1, countdown: 1 },
+      }),
+    )
+  })
+  await page.goto('/')
+  await completeHotseatSetup(page)
+
+  const prepareAttack = async (scenario: 'attacked' | 'bothDie') => {
+    await page.evaluate(async (kind) => {
+      const mod = await import('/src/store/gameStore.ts')
+      const state = mod.useJunqi.getState()
+      if (!state.game) throw new Error('当前没有可用的对局棋盘')
+      const game = structuredClone(state.game)
+      game.board['h0-5-2'] = {
+        id: 'last-move-attacker',
+        type: kind === 'bothDie' ? 'bomb' : 'platoonCommander',
+        owner: 0,
+      }
+      game.board['k2-1'] = {
+        id: 'last-move-defender',
+        type: 'regimentCommander',
+        owner: 1,
+      }
+      game.turn = 0
+      game.moveCount = 0
+      game.noCaptureMoves = 0
+      game.eliminated = { 0: false, 1: false, 2: false, 3: false }
+      game.revealedFlags = { 0: false, 1: false, 2: false, 3: false }
+      game.winner = null
+      game.lastMove = null
+      game.record = null
+      mod.useJunqi.setState({
+        stage: 'play',
+        game: structuredClone(game),
+        timeline: [structuredClone(game)],
+        handoff: null,
+        selected: null,
+        legalTargets: [],
+        marks: {},
+        perspective: 0,
+        replayIndex: null,
+        autoPlay: false,
+        modal: 'none',
+        effect: null,
+        paused: false,
+      })
+    }, scenario)
+    await page.locator('button.node-hit[data-node="h0-5-2"]').click()
+    await expect(page.locator('.move-marker').first()).toBeVisible()
+    await page.locator('button.node-hit[data-node="k2-1"]').click()
+  }
+
+  const themes = [
+    { id: 'classic', radius: '4px' },
+    { id: 'fieldHQ', radius: '3px' },
+    { id: 'chibiAcademy', radius: '12px' },
+    { id: 'inkLegion', radius: '5px' },
+  ] as const
+
+  for (const theme of themes) {
+    await openVisualSettings(page)
+    await page.locator(`.theme-card[data-theme-id="${theme.id}"]`).click()
+    await closeSettings(page)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme.id)
+
+    // 攻击比自己大的棋子被吃：防守方棋子直接复用移动 / 吃子的同款红框，不再绘制独立方框
+    await prepareAttack('attacked')
+    const targetPiece = page.locator('.piece.last-move-settled')
+    await expect(targetPiece).toHaveCount(1, { timeout: 2500 })
+    await expect(targetPiece).toHaveAttribute('data-node', 'k2-1')
+    await expect(page.locator('.last-move-frame')).toHaveCount(0)
+    const targetStyle = await targetPiece.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { borderRadius: style.borderRadius, boxShadow: style.boxShadow }
+    })
+    expect(targetStyle.borderRadius).toBe(theme.radius)
+    expect(targetStyle.boxShadow).toContain('rgb(255, 50, 38)')
+
+    // 同归于尽：目标格为空，用同圆角、同外描边规则的空位红框
+    await prepareAttack('bothDie')
+    const emptyFrame = page.locator('.last-move-frame')
+    await expect(emptyFrame).toHaveCount(1)
+    await expect(page.locator('.piece.last-move-settled')).toHaveCount(0)
+    const frameStyle = await emptyFrame.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return {
+        borderRadius: style.borderRadius,
+        boxShadow: style.boxShadow,
+        animationName: style.animationName,
+      }
+    })
+    expect(frameStyle.borderRadius).toBe(theme.radius)
+    expect(frameStyle.boxShadow).not.toBe('none')
+    expect(frameStyle.boxShadow).toContain('0px 0px 0px')
+    expect(frameStyle.animationName).toBe('lastMoveFrameFlash')
+  }
+})
+
 test.describe('移动端水墨军阵', () => {
   test.use({
     viewport: { width: 390, height: 844 },

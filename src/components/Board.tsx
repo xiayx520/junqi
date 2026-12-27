@@ -1026,12 +1026,11 @@ export const Board = memo(function Board() {
     animateMoveStep && lastMove !== null && moveRecord !== null && trailPoints.length > 1
       ? lastMove.to
       : null
-  const attackFramePos =
-    lastMove &&
-    (displayGame?.record?.outcome === 'bothDie' || displayGame?.record?.outcome === 'defenderWins')
-      ? positions[lastMove.to]
-      : null
-  const attackFrameVertical = lastMove ? isVerticalNode(lastMove.to) : false
+  // 同归于尽时目标格最终为空，用独立红框占位；被对方吃掉（defenderWins）时
+  // 目标格仍有防守棋子，直接在该棋子上复用与移动 / 吃子相同的最后一步红框
+  const emptyTargetFramePos =
+    lastMove && displayGame?.record?.outcome === 'bothDie' ? positions[lastMove.to] : null
+  const emptyTargetFrameVertical = lastMove ? isVerticalNode(lastMove.to) : false
 
   return (
     <>
@@ -1119,10 +1118,10 @@ export const Board = memo(function Board() {
         )
       })}
 
-      {attackFramePos && (
+      {emptyTargetFramePos && (
         <span
-          className={`last-move-frame${attackFrameVertical ? ' vertical' : ''}`}
-          style={{ left: attackFramePos.x, top: attackFramePos.y }}
+          className={`last-move-frame${emptyTargetFrameVertical ? ' vertical' : ''}`}
+          style={{ left: emptyTargetFramePos.x, top: emptyTargetFramePos.y }}
         />
       )}
 
@@ -1184,7 +1183,9 @@ export const Board = memo(function Board() {
               selectedNode !== nodeId
             }
             lastMoveState={
-              lastMove?.to === nodeId && moverSeat !== null && piece.owner === moverSeat
+              lastMove?.to === nodeId &&
+              moverSeat !== null &&
+              (piece.owner === moverSeat || moveRecord?.outcome === 'defenderWins')
                 ? flashMoveKey === moveRecord?.index
                   ? 'flash'
                   : 'settled'

@@ -12,6 +12,7 @@ import type {
   VisibilityMode,
 } from '../game/types'
 import { RULES_VERSION } from '../net/protocol'
+import { isReplayEventKind } from '../game/replayAnalysis'
 import type { HandoffState, ReplayEvent } from '../store/gameStore'
 
 export const AUTOSAVE_KEY = 'junqi.autosave.v1'
@@ -216,7 +217,14 @@ const normalizeReplayEvents = (raw: unknown, maxStep: number): ReplayEvent[] => 
       typeof item.id === 'number' && Number.isFinite(item.id) && item.id > 0
         ? Math.round(item.id)
         : index + 1
-    events.push({ id, step, text: item.text })
+    const text = item.text.trim()
+    if (!text) return
+    const event: ReplayEvent = { id, step, text }
+    if (isReplayEventKind(item.kind)) event.kind = item.kind
+    if (typeof item.seat === 'number' && [0, 1, 2, 3].includes(item.seat)) {
+      event.seat = item.seat as Seat
+    }
+    events.push(event)
   })
   return events
 }

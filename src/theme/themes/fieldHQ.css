@@ -64,6 +64,7 @@ html[data-theme='fieldHQ'] {
     repeating-linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
     linear-gradient(140deg, #a66fd0 0%, #7747a4 34%, #4d2b70 66%, #8f5bb8 100%);
   --piece-3-border: #edd0ff;
+  --piece-radius: 3px;
   --piece-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.5),
     inset 0 0 0 1px rgba(0, 0, 0, 0.25),
@@ -215,7 +216,7 @@ html[data-theme='fieldHQ'] .decor-field {
 
 /* 铝板棋子 */
 html[data-theme='fieldHQ'] .piece {
-  border-radius: 3px;
+  border-radius: var(--piece-radius);
   border-width: 1.5px;
 }
 

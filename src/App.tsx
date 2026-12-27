@@ -348,6 +348,40 @@ export default function App() {
     document.title = '四国军棋 · 角色版'
   }, [])
 
+  // 复盘快捷键：← / → 步进，空格播放 / 暂停；弹窗打开或输入框聚焦时不拦截
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+      const state = useJunqi.getState()
+      if (state.stage !== 'end' || state.replayIndex === null || state.modal !== 'none') return
+      const target = event.target as HTMLElement | null
+      if (target) {
+        const tag = target.tagName
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target.isContentEditable
+        ) {
+          return
+        }
+      }
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        state.setReplayIndex(state.replayIndex - 1)
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        state.setReplayIndex(state.replayIndex + 1)
+      } else if (event.key === ' ' || event.code === 'Space') {
+        event.preventDefault()
+        if (event.repeat) return
+        state.toggleAutoPlay()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
   const showChat = mode === 'online' || replaying
   // 联机房间退出或复盘结束后，聊天面板不再存在，避免留下空抽屉
   const activePanel = panel === 'chat' && !showChat ? 'none' : panel

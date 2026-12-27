@@ -91,6 +91,9 @@ export const TopBar = memo(function TopBar() {
         <button type="button" className="top-btn" onClick={() => openModal('online')}>
           {mode === 'online' && roomId ? '联机房间' : '联机大厅'}
         </button>
+        <button type="button" className="top-btn" onClick={() => openModal('replays')}>
+          最近对局
+        </button>
         <button type="button" className="top-btn" onClick={() => openModal('layouts')}>
           布局管理
         </button>

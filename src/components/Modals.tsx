@@ -10,6 +10,12 @@ import {
   LAYOUT_NAME_MAX_LENGTH,
   sortLayoutsByRecent,
 } from '../lib/layoutLibrary'
+import {
+  REPLAY_ARCHIVE_LIMIT,
+  REPLAY_NAME_MAX_LENGTH,
+  replayModeLabel,
+  replayWinnerText,
+} from '../lib/replayArchive'
 import { CharacterSettings } from './CharacterSettings'
 import { LayoutThumbnail } from './LayoutThumbnail'
 import { VisualSettings } from './VisualSettings'
@@ -1491,6 +1497,13 @@ export function ResultModal() {
         <button type="button" className="btn btn-ghost" onClick={() => state.exportReplay()}>
           保存复盘
         </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => state.openModal('replays')}
+        >
+          最近对局
+        </button>
         <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
           关闭
         </button>
@@ -1621,6 +1634,211 @@ function ResumeModal() {
   )
 }
 
+const formatReplayTime = (timestamp: number): string => {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`
+}
+
+export function ReplayLibraryModal() {
+  const state = useJunqi()
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draftName, setDraftName] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const archive = state.replayArchive
+  const startRename = (id: string, name: string) => {
+    setConfirmDeleteId(null)
+    setEditingId(id)
+    setDraftName(name)
+  }
+  const commitRename = () => {
+    if (editingId === null) return
+    const next = draftName.trim()
+    if (next) state.renameReplayById(editingId, next)
+    setEditingId(null)
+  }
+  const cancelRename = () => setEditingId(null)
+
+  return (
+    <ModalShell
+      title="最近对局"
+      subtitle={`自动保留最近 ${REPLAY_ARCHIVE_LIMIT} 局，收藏的对局不会被自动淘汰`}
+      onClose={() => state.closeModal()}
+      wide
+    >
+      {archive.length === 0 ? (
+        <div className="replay-empty">
+          <b>暂无最近对局</b>
+          <span>完成一局单机、热座或联机对战后会自动收录到这里，也可以把导入的复盘手动收录。</span>
+        </div>
+      ) : (
+        <div className="replay-list">
+          {archive.map((entry) => {
+            const editing = editingId === entry.id
+            const confirming = confirmDeleteId === entry.id
+            const current = state.currentReplayId === entry.id
+            return (
+              <div
+                className={`replay-row${entry.favorite ? ' favorite' : ''}${current ? ' current' : ''}`}
+                key={entry.id}
+                data-replay-id={entry.id}
+              >
+                <button
+                  type="button"
+                  className={`replay-star${entry.favorite ? ' active' : ''}`}
+                  aria-label={entry.favorite ? '取消收藏' : '收藏'}
+                  aria-pressed={entry.favorite}
+                  title={entry.favorite ? '取消收藏' : '收藏'}
+                  onClick={() => state.toggleReplayFavorite(entry.id)}
+                >
+                  {entry.favorite ? '★' : '☆'}
+                </button>
+                <div className="replay-row-main">
+                  {editing ? (
+                    <div className="replay-rename">
+                      <input
+                        aria-label="对局名称"
+                        value={draftName}
+                        maxLength={REPLAY_NAME_MAX_LENGTH}
+                        autoFocus
+                        onChange={(event) => setDraftName(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') commitRename()
+                          if (event.key === 'Escape') cancelRename()
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-mini btn-green"
+                        disabled={!draftName.trim()}
+                        onClick={commitRename}
+                      >
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-mini btn-ghost"
+                        onClick={cancelRename}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="replay-row-title">
+                      <b className="replay-name">{entry.name}</b>
+                      <span className="replay-mode">{replayModeLabel(entry.mode)}</span>
+                      {current && <span className="replay-current-tag">当前</span>}
+                    </div>
+                  )}
+                  <div className="replay-meta">
+                    <span className="replay-players">
+                      {entry.playerNames.length > 0
+                        ? entry.playerNames.join('、')
+                        : '未知玩家'}
+                    </span>
+                    <span>{formatReplayTime(entry.createdAt)}</span>
+                    <span>{entry.moveCount} 步</span>
+                    <span className="replay-result">{replayWinnerText(entry)}</span>
+                  </div>
+                </div>
+                {!editing && (
+                  <div className="replay-row-actions">
+                    {confirming ? (
+                      <>
+                        <span className="replay-confirm-text">确认删除？</span>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-orange"
+                          onClick={() => {
+                            state.deleteReplay(entry.id)
+                            setConfirmDeleteId(null)
+                          }}
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-ghost"
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-green"
+                          onClick={() => state.openArchivedReplay(entry.id)}
+                        >
+                          打开复盘
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-ghost"
+                          onClick={() => startRename(entry.id, entry.name)}
+                        >
+                          重命名
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-ghost"
+                          onClick={() => state.exportReplayById(entry.id)}
+                        >
+                          导出
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-mini btn-ghost replay-delete"
+                          onClick={() => {
+                            setEditingId(null)
+                            setConfirmDeleteId(entry.id)
+                          }}
+                        >
+                          删除
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      <div className="import-actions replay-modal-foot">
+        {state.stage === 'end' &&
+          state.timeline.length > 1 &&
+          !(
+            state.currentReplayId &&
+            state.replayArchive.some((item) => item.id === state.currentReplayId)
+          ) && (
+            <button
+              type="button"
+              className="btn btn-green"
+              onClick={() => state.saveCurrentReplayToLibrary()}
+            >
+              收录当前复盘
+            </button>
+          )}
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => state.openModal('importReplay')}
+        >
+          调入复盘
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => state.closeModal()}>
+          关闭
+        </button>
+      </div>
+    </ModalShell>
+  )
+}
+
 export function Modals() {
   const modal = useJunqi((state) => state.modal)
   if (modal === 'none') return null
@@ -1628,6 +1846,7 @@ export function Modals() {
   if (modal === 'settings') return <SettingsModal />
   if (modal === 'help') return <HelpModal />
   if (modal === 'layouts') return <LayoutsModal />
+  if (modal === 'replays') return <ReplayLibraryModal />
   if (modal === 'saveLayout') return <SaveLayoutModal />
   if (modal === 'draw') return <DrawModal />
   if (modal === 'swap') return <SwapModal />
