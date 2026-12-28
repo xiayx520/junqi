@@ -210,6 +210,15 @@ test('桌面端战斗结果卡短暂显示且不遮挡现有界面', async ({ pa
 
   await expect(card).toBeHidden({ timeout: 3500 })
   await expect(page.locator('.path-arrow').first()).toBeVisible()
+
+  await page.locator('.quick-chat-toggle').click()
+  const chatPanel = page.locator('.quick-chat-panel')
+  await expect(chatPanel).toBeVisible()
+  const chatReport = await chatPanel.evaluate(
+    visibleOverlapReport,
+    '.topbar, .score-banner, .player-card, .stats-panel, .side-actions, .step-panel',
+  )
+  expect(chatReport.hits).toEqual([])
 })
 
 test.describe('移动端体验适配', () => {
@@ -252,20 +261,164 @@ test.describe('移动端体验适配', () => {
     const card = page.locator('.battle-result-card')
     await expect(card).toBeVisible()
     await expect(card).toContainText(/胜|同归于尽/)
+    const bubble = page.locator('.dialogue-bubble')
+    await expect(bubble).toBeVisible()
 
     const report = await card.evaluate(
       visibleOverlapReport,
-      '.topbar, .player-card, .piece, .move-marker, .mobile-footer',
+      '.topbar, .player-card, .piece, .move-marker, .mobile-footer, .dialogue-bubble',
     )
     expect(report.hits).toEqual([])
 
-    const cardBox = await card.boundingBox()
+    const [cardBox, bubbleBox] = await Promise.all([card.boundingBox(), bubble.boundingBox()])
     const shellBox = await page.locator('.board-shell').boundingBox()
     expect(cardBox).not.toBeNull()
+    expect(bubbleBox).not.toBeNull()
     expect(shellBox).not.toBeNull()
-    if (cardBox && shellBox) {
+    if (cardBox && bubbleBox && shellBox) {
+      expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(bubbleBox.y + 1)
       expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(shellBox.y + 1)
     }
     await expect(card).toBeHidden({ timeout: 3500 })
+
+    await page.locator('.quick-chat-toggle').click()
+    const chatPanel = page.locator('.quick-chat-panel')
+    await expect(chatPanel).toBeVisible()
+    const panelBox = await chatPanel.boundingBox()
+    const footerBox = await page.locator('.mobile-footer').boundingBox()
+    const sideActionsBox = await page.locator('.mobile-footer .side-actions').boundingBox()
+    const stripBox = await page.locator('.player-strip').boundingBox()
+    expect(panelBox).not.toBeNull()
+    expect(footerBox).not.toBeNull()
+    expect(sideActionsBox).not.toBeNull()
+    expect(stripBox).not.toBeNull()
+    if (panelBox && footerBox && sideActionsBox && stripBox) {
+      expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(sideActionsBox.y + 1)
+      expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(footerBox.y + 1)
+      expect(panelBox.y).toBeGreaterThanOrEqual(stripBox.y + stripBox.height - 1)
+    }
+  })
+})
+
+async function seedFastHotseatSettings(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'junqi.settings.v2',
+      JSON.stringify({
+        mode: 'hotseat',
+        visibility: 'open',
+        wordMode: 'two',
+        sound: false,
+        autoRotate: false,
+        aiDifficulty: 'heuristic',
+        aiTimeBudgetMs: 800,
+        colorBlindAssist: true,
+        animationLevel: 'reduced',
+        battleFxLevel: 'simple',
+        lowPerformanceMode: false,
+        battleResultCard: true,
+        battleRuleHints: true,
+        characterDialogue: true,
+      }),
+    )
+  })
+}
+
+test.describe('移动端矮屏竖屏适配', () => {
+  test.use({
+    viewport: { width: 360, height: 640 },
+    hasTouch: true,
+    isMobile: true,
+  })
+
+  test('360x640 下通知栈并排显示且不压棋盘与快捷表情面板', async ({ page }) => {
+    await seedFastHotseatSettings(page)
+    await page.goto('/')
+    await expect(page.locator('.scene.mobile')).toBeVisible()
+    await completeHotseatSetup(page)
+    await playDeterministicCapture(page)
+
+    const card = page.locator('.battle-result-card')
+    const bubble = page.locator('.dialogue-bubble')
+    await expect(card).toBeVisible()
+    await expect(bubble).toBeVisible()
+    expect(
+      (await card.evaluate(visibleOverlapReport, '.player-strip, .piece, .dialogue-bubble')).hits,
+    ).toEqual([])
+    expect(
+      (await bubble.evaluate(visibleOverlapReport, '.player-strip, .piece, .battle-result-card'))
+        .hits,
+    ).toEqual([])
+
+    const [cardBox, bubbleBox, shellBox] = await Promise.all([
+      card.boundingBox(),
+      bubble.boundingBox(),
+      page.locator('.board-shell').boundingBox(),
+    ])
+    expect(cardBox).not.toBeNull()
+    expect(bubbleBox).not.toBeNull()
+    expect(shellBox).not.toBeNull()
+    if (cardBox && bubbleBox && shellBox) {
+      expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(bubbleBox.x + 1)
+      expect(Math.max(cardBox.y + cardBox.height, bubbleBox.y + bubbleBox.height)).toBeLessThanOrEqual(
+        shellBox.y + 1,
+      )
+    }
+    await expect(card).toBeHidden({ timeout: 3500 })
+
+    await page.locator('.quick-chat-toggle').click()
+    const chatPanel = page.locator('.quick-chat-panel')
+    await expect(chatPanel).toBeVisible()
+    expect(
+      (
+        await chatPanel.evaluate(
+          visibleOverlapReport,
+          '.topbar, .player-strip, .mobile-footer, .side-actions, .mobile-tools, .stats-panel',
+        )
+      ).hits,
+    ).toEqual([])
+  })
+})
+
+test.describe('移动端横屏适配', () => {
+  test.use({
+    viewport: { width: 844, height: 390 },
+    hasTouch: true,
+    isMobile: true,
+  })
+
+  test('横屏下结果卡与台词位于棋盘左侧留白，不压棋盘与右侧面板', async ({ page }) => {
+    await seedFastHotseatSettings(page)
+    await page.goto('/')
+    await expect(page.locator('.scene.mobile')).toBeVisible()
+    await completeHotseatSetup(page)
+    await playDeterministicCapture(page)
+
+    const card = page.locator('.battle-result-card')
+    const bubble = page.locator('.dialogue-bubble')
+    await expect(card).toBeVisible()
+    await expect(bubble).toBeVisible()
+    expect(
+      (await card.evaluate(visibleOverlapReport, '.topbar, .player-strip, .board-shell, .piece, .dialogue-bubble'))
+        .hits,
+    ).toEqual([])
+    expect(
+      (await bubble.evaluate(visibleOverlapReport, '.topbar, .player-strip, .board-shell, .piece, .battle-result-card'))
+        .hits,
+    ).toEqual([])
+
+    const [cardBox, bubbleBox, shellBox] = await Promise.all([
+      card.boundingBox(),
+      bubble.boundingBox(),
+      page.locator('.board-shell').boundingBox(),
+    ])
+    expect(cardBox).not.toBeNull()
+    expect(bubbleBox).not.toBeNull()
+    expect(shellBox).not.toBeNull()
+    if (cardBox && bubbleBox && shellBox) {
+      expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(shellBox.x + 1)
+      expect(bubbleBox.x + bubbleBox.width).toBeLessThanOrEqual(shellBox.x + 1)
+      expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(bubbleBox.y + 1)
+    }
   })
 })

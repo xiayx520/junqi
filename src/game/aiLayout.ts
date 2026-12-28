@@ -1,6 +1,6 @@
 import { homeNodeId, hqNodeIds, nodesById, nonCampNodeIds, railNodeIds } from './board.ts'
 import { PIECE_DEFS } from './pieces.ts'
-import { createRandomLayout, shuffle, type Rng } from './setup.ts'
+import { shuffle, type Rng } from './setup.ts'
 import type { Layout, PieceType, Seat } from './types.ts'
 
 type Coord = [number, number]
@@ -665,11 +665,12 @@ export const replaceAiSeats = (
   3: createAiLayout(3, rng),
 })
 
-// 单机模式：玩家座位保持随机，电脑三家使用规则化阵型
+// 单机、本地热座与联机：四家阵型都从 AI 阵型池随机，玩家不再使用纯随机散阵
+// 单机 AI 对真人座位仍使用通用信念先验，避免利用固定阵型结构读取玩家落子
 export const AI_LAYOUT_SEATS: readonly Seat[] = [1, 2, 3]
 
 export const createAiGameLayouts = (rng: Rng = Math.random): Record<Seat, Layout> => ({
-  0: createRandomLayout(0, rng),
+  0: createAiLayout(0, rng),
   1: createAiLayout(1, rng),
   2: createAiLayout(2, rng),
   3: createAiLayout(3, rng),

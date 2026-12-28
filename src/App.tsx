@@ -266,8 +266,10 @@ function MobileBoardStage({
           </div>
         )}
       </div>
-      <DialogueLayer mobile />
-      <BattleResultCard />
+      <div className="mobile-notice-stack">
+        <BattleResultCard />
+        <DialogueLayer mobile />
+      </div>
     </div>
   )
 }

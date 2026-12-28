@@ -65,11 +65,22 @@ describe('规则化 AI 布阵', () => {
     }
   })
 
-  it('单机开局中电脑三家使用规则阵型且全部合法', () => {
-    const layouts = createAiGameLayouts(mulberry32(99))
+  it('本地开局四家都使用规则阵型，玩家座位同样从 AI 阵型池随机', () => {
+    const rng = mulberry32(99)
+    const layouts = createAiGameLayouts(rng)
     for (const seat of [0, 1, 2, 3] as Seat[]) {
       expect(validateLayout(seat, layouts[seat])).toEqual([])
     }
+    // 玩家座位与单独调用 createAiLayout 的结果一致，不再是纯随机散阵
+    expect(layouts[0]).toEqual(createAiLayout(0, mulberry32(99)))
+    const playerMines = Object.entries(layouts[0])
+      .filter(([, type]) => type === 'mine')
+      .map(([nodeId]) => nodesById[nodeId].r)
+    expect(playerMines).toEqual([1, 1, 1])
+    const playerHq = hqNodeIds
+      .filter((nodeId) => nodesById[nodeId].seat === 0)
+      .map((nodeId) => layouts[0][nodeId])
+    expect(playerHq.filter((type) => type === 'platoonCommander')).toHaveLength(1)
   })
 
   it('十二套阵型倾向均合法，地雷 / 师长炸弹配合 / 工兵落点符合规则', () => {

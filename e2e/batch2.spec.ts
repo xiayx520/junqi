@@ -273,3 +273,24 @@ test('座位切换与取消调度后重置对应布阵历史，取消调度恢�
   await expect(page.getByRole('button', { name: '重做', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '恢复进入布阵时的阵型' })).toBeDisabled()
 })
+
+test('本地玩家初始阵型来自规则化 AI 阵型池', async ({ page }) => {
+  await page.goto('/')
+  const pieces = await page.locator('.board .piece[data-node^="h0-"]').evaluateAll((elements) =>
+    Object.fromEntries(
+      elements.map((element) => [
+        element.getAttribute('data-node') ?? '',
+        (element.getAttribute('title') ?? '').split('（')[0],
+      ]),
+    ),
+  )
+  expect(Object.keys(pieces)).toHaveLength(25)
+  const mines = Object.entries(pieces)
+    .filter(([, type]) => type === '地雷')
+    .map(([node]) => node)
+  expect(mines).toHaveLength(3)
+  expect(mines.every((node) => node.startsWith('h0-1-'))).toBe(true)
+  const hqTypes = ['h0-0-1', 'h0-0-3'].map((node) => pieces[node])
+  expect(hqTypes.filter((type) => type === '军旗')).toHaveLength(1)
+  expect(hqTypes.filter((type) => type === '排长')).toHaveLength(1)
+})
