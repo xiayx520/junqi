@@ -247,6 +247,29 @@ test('Q 版空位落点与棋盘方格清晰区分，四种主题下攻击红框
       expect(emptyStyle.animationDuration).toBe('1.15s')
     }
 
+    if (theme.id === 'inkLegion') {
+      const emptyStyle = await page.locator('.move-marker.empty').first().evaluate((element) => {
+        const style = getComputedStyle(element)
+        return {
+          width: style.width,
+          height: style.height,
+          borderColor: style.borderColor,
+          backgroundImage: style.backgroundImage,
+          boxShadow: style.boxShadow,
+          animationName: style.animationName,
+          animationDuration: style.animationDuration,
+        }
+      })
+      expect(emptyStyle.width).toBe('22px')
+      expect(emptyStyle.height).toBe('22px')
+      expect(emptyStyle.borderColor).toBe('rgb(12, 69, 43)')
+      expect(emptyStyle.backgroundImage).toContain('rgb(47, 162, 90)')
+      expect(emptyStyle.boxShadow).toContain('rgba(255, 250, 235, 0.94)')
+      expect(emptyStyle.backgroundImage).not.toContain('rgb(181, 74, 55)')
+      expect(emptyStyle.animationName).toBe('markerPulse')
+      expect(emptyStyle.animationDuration).toBe('1.15s')
+    }
+
     const captureReport = await page.evaluate(() => {
       const marker = document.querySelector('.move-marker.capture') as Element
       const piece = document.querySelector('.piece[data-node="k2-1"]') as Element
@@ -592,6 +615,13 @@ test('Q 版军校主题即时生效并刷新保留：圆角棋子、明快棋盘
     await expect(page.locator('.decor-classic')).toHaveCSS('display', 'none')
     await expect(page.locator('.decor-field')).toHaveCSS('display', 'none')
     await expect(page.locator('.piece.face-up').first()).toHaveCSS('border-radius', '12px')
+    const chibiPlayerPieceFill = await page
+      .locator('.piece.face-up.owner-0')
+      .first()
+      .evaluate((element) => getComputedStyle(element).backgroundImage)
+    // 玩家棋子改用草绿色调，避开青蓝铁路色相
+    expect(chibiPlayerPieceFill).toContain('rgb(51, 143, 63)')
+    expect(chibiPlayerPieceFill).not.toContain('rgb(15, 143, 115)')
     const pieceLabelStyle = await page
       .locator('.piece.face-up .piece-label')
       .first()
@@ -619,6 +649,47 @@ test('Q 版军校主题即时生效并刷新保留：圆角棋子、明快棋盘
     await page.reload()
     await expect(html).toHaveAttribute('data-theme', 'chibiAcademy')
     await expect(page.locator('.player-card svg.avatar-chibi')).toHaveCount(4)
+})
+
+test('Q 版联机空位角色卡使用浅青磨砂底且场景不显示白色半圆弧装饰', async ({ page }) => {
+  await page.goto('/')
+  await openVisualSettings(page)
+  await page.locator('.theme-card[data-theme-id="chibiAcademy"]').click()
+  await closeSettings(page)
+
+  await page.getByRole('button', { name: '设置' }).click()
+  await page.getByRole('button', { name: /联机对战/ }).click()
+  await expect(page.getByRole('heading', { name: '联机大厅' })).toBeVisible()
+  await page.getByPlaceholder('输入昵称').fill('空位检查')
+  await page.getByRole('button', { name: '创建房间' }).click()
+  await expect(page.locator('.room-code b')).toBeVisible()
+  await page.locator('.modal-close').click()
+
+  await expect(page.locator('.player-card.empty-player')).toHaveCount(3)
+  const report = await page.evaluate(() => {
+    const scene = document.querySelector('.scene') as Element
+    const cards = [...document.querySelectorAll('.player-card.empty-player')].map((card) => {
+      const style = getComputedStyle(card)
+      const aura = card.querySelector('.card-aura')
+      return {
+        backgroundImage: style.backgroundImage,
+        borderColor: style.borderColor,
+        auraDisplay: aura ? getComputedStyle(aura).display : null,
+        textColor: getComputedStyle(card.querySelector('.empty-seat-text') as Element).color,
+      }
+    })
+    return { sceneBg: getComputedStyle(scene).backgroundImage, cards }
+  })
+
+  // 场景背景只保留椭圆底色，不再有白色气泡圆片从计分牌 / 棋盘后露出半弧
+  expect(report.sceneBg).not.toContain('255, 255, 255')
+  for (const card of report.cards) {
+    expect(card.backgroundImage).toContain('rgba(228, 246, 250, 0.86)')
+    expect(card.backgroundImage).not.toContain('rgba(255, 253, 243, 0.72)')
+    expect(card.borderColor).toBe('rgba(64, 143, 168, 0.52)')
+    expect(card.auraDisplay).toBe('none')
+    expect(card.textColor).toBe('rgb(48, 95, 117)')
+  }
 })
 
 test('水墨军阵主题即时生效并刷新保留：宣纸棋盘、墨色线路、印章棋子与国画角色', async ({ page }) => {
