@@ -197,6 +197,7 @@ function PieceViewBase({
         </>
       )}
       <span className="piece-gloss" />
+      {lastMoveState === 'flash' && <span className="piece-last-move-ring" aria-hidden="true" />}
       {colorBlind && (
         <span
           className={`piece-seat-shape shape-${shape}${rotationClass}`}

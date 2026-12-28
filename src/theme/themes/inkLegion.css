@@ -251,6 +251,8 @@ html[data-theme='inkLegion'] .node-hit:hover {
 
 /* 印章棋子：深印泥色印面、纸白印文与深墨外沿，和宣纸棋盘拉开明暗对比 */
 html[data-theme='inkLegion'] .piece {
+  --piece-border: 2px;
+  --piece-ring-inset: 2px;
   border-radius: var(--piece-radius);
   border-width: 2px;
 }

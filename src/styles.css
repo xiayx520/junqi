@@ -1483,13 +1483,15 @@ html[data-low-performance='true'] .board-decor .decor-detail {
 }
 
 .piece {
+  --piece-border: 1.6px;
+  --piece-ring-inset: 1px;
   position: absolute;
   z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--piece-radius, 4px);
-  border: 1.6px solid rgba(184, 212, 231, 0.92);
+  border: var(--piece-border) solid rgba(184, 212, 231, 0.92);
   pointer-events: none;
   transition:
     left 0.18s ease,
@@ -2048,19 +2050,12 @@ html[data-piece-skin='classic'] .piece-glyph {
     0 3px 6px rgba(0, 0, 0, 0.5);
 }
 
-.piece.last-move-flash {
-  z-index: 4;
-  animation: lastMovePieceFlash 1.2s ease-out 1;
-}
-
+.piece.last-move-flash,
 .piece.last-move-settled {
   z-index: 4;
 }
 
-/* 主题的 hover / 高对比度规则权重更高；这里统一提升最后一步红框的权重，避免被 hover 描边盖掉 */
-.piece.last-move-flash,
-.piece.last-move-settled,
-html[data-theme] .piece.last-move-flash,
+/* 最后一步红框的静止态；闪烁亮光改由轻量子层做 opacity 动画，避开走子期间逐帧重绘整枚棋子 */
 html[data-theme] .piece.last-move-settled {
   box-shadow:
     0 0 0 2px #ff3226,
@@ -2068,24 +2063,35 @@ html[data-theme] .piece.last-move-settled {
     0 3px 6px rgba(0, 0, 0, 0.5);
 }
 
+html[data-theme] .piece.last-move-flash {
+  box-shadow:
+    0 0 0 2px rgba(255, 50, 38, 0.55),
+    0 0 6px 1px rgba(255, 55, 30, 0.25),
+    0 3px 6px rgba(0, 0, 0, 0.5);
+}
+
+.piece-last-move-ring {
+  position: absolute;
+  inset: calc(var(--piece-ring-inset, 1px) * -1);
+  z-index: 5;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2.5px #ff3226,
+    0 0 18px 6px rgba(255, 55, 30, 0.85);
+  animation: lastMovePieceFlash 1.2s ease-out 1 both;
+  will-change: opacity;
+}
+
 @keyframes lastMovePieceFlash {
   0% {
-    box-shadow:
-      0 0 0 2.5px #ff3226,
-      0 0 18px 6px rgba(255, 55, 30, 0.9),
-      0 3px 6px rgba(0, 0, 0, 0.5);
+    opacity: 1;
   }
   45% {
-    box-shadow:
-      0 0 0 2.5px #ff3226,
-      0 0 13px 4px rgba(255, 55, 30, 0.65),
-      0 3px 6px rgba(0, 0, 0, 0.5);
+    opacity: 0.62;
   }
   100% {
-    box-shadow:
-      0 0 0 2px rgba(255, 50, 38, 0.55),
-      0 0 6px 1px rgba(255, 55, 30, 0.25),
-      0 3px 6px rgba(0, 0, 0, 0.5);
+    opacity: 0;
   }
 }
 
@@ -6048,6 +6054,7 @@ html[data-animation='reduced'] .player-card.active,
 html[data-animation='reduced'] .player-card.setup-active,
 html[data-animation='reduced'] .piece.selected,
 html[data-animation='reduced'] .piece.last-move-flash,
+html[data-animation='reduced'] .piece-last-move-ring,
 html[data-animation='reduced'] .move-marker,
 html[data-animation='reduced'] .last-move-frame,
 html[data-animation='reduced'] .mobile-tool.has-unread,
@@ -6070,7 +6077,8 @@ html[data-animation='reduced'] .piece.selected {
   filter: brightness(1.04);
 }
 
-html[data-animation='reduced'] .move-marker.capture::after {
+html[data-animation='reduced'] .move-marker.capture::after,
+html[data-animation='reduced'] .piece-last-move-ring {
   display: none;
 }
 
@@ -6086,6 +6094,7 @@ html[data-animation='reduced'] .piece.last-move-flash {
   .player-card.setup-active,
   .piece.selected,
   .piece.last-move-flash,
+  .piece-last-move-ring,
   .move-marker,
   .last-move-frame,
   .mobile-tool.has-unread,
@@ -6118,8 +6127,16 @@ html[data-animation='reduced'] .piece.last-move-flash {
     filter: brightness(1.04);
   }
 
-  .move-marker.capture::after {
+  .move-marker.capture::after,
+  .piece-last-move-ring {
     display: none;
+  }
+
+  .piece.last-move-flash {
+    box-shadow:
+      0 0 0 2px #ff3226,
+      0 0 8px 2px rgba(255, 55, 30, 0.45),
+      0 3px 6px rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -6154,6 +6171,7 @@ html[data-low-performance='true'] .player-card.active,
 html[data-low-performance='true'] .player-card.setup-active,
 html[data-low-performance='true'] .piece.selected,
 html[data-low-performance='true'] .piece.last-move-flash,
+html[data-low-performance='true'] .piece-last-move-ring,
 html[data-low-performance='true'] .move-marker,
 html[data-low-performance='true'] .last-move-frame,
 html[data-low-performance='true'] .mobile-tool.has-unread,
@@ -6195,7 +6213,8 @@ html[data-low-performance='true'] .piece.last-move-flash {
     0 3px 6px rgba(0, 0, 0, 0.5);
 }
 
-html[data-low-performance='true'] .move-marker.capture::after {
+html[data-low-performance='true'] .move-marker.capture::after,
+html[data-low-performance='true'] .piece-last-move-ring {
   display: none;
 }
 

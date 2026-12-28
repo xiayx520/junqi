@@ -826,6 +826,13 @@ test('四种主题下攻击大子被吃与同归于尽均使用统一的最后�
 
     // 攻击比自己大的棋子被吃：防守方棋子直接复用移动 / 吃子的同款红框，不再绘制独立方框
     await prepareAttack('attacked')
+    const flashRing = page.locator('.piece.last-move-flash .piece-last-move-ring')
+    await expect(flashRing).toHaveCount(1)
+    const flashAnimations = await flashRing.evaluate((element) => ({
+      ring: getComputedStyle(element).animationName,
+      piece: getComputedStyle(element.parentElement!).animationName,
+    }))
+    expect(flashAnimations).toEqual({ ring: 'lastMovePieceFlash', piece: 'none' })
     const targetPiece = page.locator('.piece.last-move-settled')
     await expect(targetPiece).toHaveCount(1, { timeout: 2500 })
     await expect(targetPiece).toHaveAttribute('data-node', 'k2-1')

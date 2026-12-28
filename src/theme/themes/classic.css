@@ -98,7 +98,7 @@ html[data-theme='classic'][data-material-texture='true'] .scene {
   border-color: #2a1d0e;
 }
 
-html[data-theme='classic'][data-material-texture='true'] .board-svg .slots rect {
+html[data-theme='classic'][data-material-texture='true'] .board-svg .slots {
   filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.06));
 }
 

@@ -216,6 +216,8 @@ html[data-theme='fieldHQ'] .decor-field {
 
 /* 铝板棋子 */
 html[data-theme='fieldHQ'] .piece {
+  --piece-border: 1.5px;
+  --piece-ring-inset: 1px;
   border-radius: var(--piece-radius);
   border-width: 1.5px;
 }

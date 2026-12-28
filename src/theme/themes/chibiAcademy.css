@@ -230,6 +230,8 @@ html[data-theme='chibiAcademy'] .node-hit:hover {
 
 /* 圆角棋子：加粗白色边框，收紧字级，保证文字不顶到边框 */
 html[data-theme='chibiAcademy'] .piece {
+  --piece-border: 3px;
+  --piece-ring-inset: 3px;
   border-radius: var(--piece-radius);
   border-width: 3px;
 }

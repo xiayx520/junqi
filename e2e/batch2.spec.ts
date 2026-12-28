@@ -11,6 +11,36 @@ async function ownNodeOfType(page: Page, type: string): Promise<string> {
   return node
 }
 
+// 随机布阵可能把同棋种放在固定两格，交换前后阵型一致就不会产生撤销记录；这里按当前座位挑选两个不同棋种。
+// 只挑最后两排且避开大本营的格子（0-1 / 0-3），任意两枚棋子互换都不会触发军旗 / 地雷 / 炸弹的布阵硬校验。
+const SAFE_SWAP_NODES = [
+  '0-0',
+  '0-2',
+  '0-4',
+  '1-0',
+  '1-1',
+  '1-2',
+  '1-3',
+  '1-4',
+]
+
+async function distinctOwnNodes(page: Page, seat: number): Promise<[string, string]> {
+  const safeNodes = new Set(SAFE_SWAP_NODES.map((suffix) => `h${seat}-${suffix}`))
+  const pieces = await page
+    .locator(`.board .piece.face-up[data-node^="h${seat}-"]`)
+    .evaluateAll((elements) =>
+      elements.map((element) => ({
+        node: element.getAttribute('data-node') ?? '',
+        type: (element.getAttribute('title') ?? '').split('（')[0],
+      })),
+    )
+  const candidates = pieces.filter((piece) => safeNodes.has(piece.node))
+  const first = candidates[0]
+  const second = first ? candidates.find((piece) => piece.type !== first.type) : undefined
+  if (!first || !second) throw new Error(`座位 ${seat} 未找到两种不同棋种的可安全互换棋子`)
+  return [first.node, second.node]
+}
+
 async function layoutSnapshot(page: Page): Promise<Record<string, string>> {
   return page.locator('.board .piece[data-node^="h0-"]').evaluateAll((elements) =>
     Object.fromEntries(
@@ -214,8 +244,9 @@ test('布局库缩略预览、重命名、覆盖保存二次确认、应用排�
 
 test('座位切换与取消调度后重置对应布阵历史，取消调度恢复到该家初始阵型', async ({ page }) => {
   await page.goto('/')
-  await page.locator('.node-hit[data-node="h0-0-0"]').click()
-  await page.locator('.node-hit[data-node="h0-1-0"]').click()
+  const [first0, second0] = await distinctOwnNodes(page, 0)
+  await page.locator(`.node-hit[data-node="${first0}"]`).click()
+  await page.locator(`.node-hit[data-node="${second0}"]`).click()
   await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: '完成调度' }).click()
   await expect(page.locator('.handoff')).toBeVisible()
@@ -226,8 +257,9 @@ test('座位切换与取消调度后重置对应布阵历史，取消调度恢�
   await expect(page.locator('.setup-tag')).toContainText('布阵阶段')
   await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '重做', exact: true })).toBeDisabled()
-  await page.locator('.node-hit[data-node="h1-0-0"]').click()
-  await page.locator('.node-hit[data-node="h1-1-0"]').click()
+  const [first1, second1] = await distinctOwnNodes(page, 1)
+  await page.locator(`.node-hit[data-node="${first1}"]`).click()
+  await page.locator(`.node-hit[data-node="${second1}"]`).click()
   await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: '完成调度' }).click()
   await page.getByRole('button', { name: '我已准备好' }).click()

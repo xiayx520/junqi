@@ -121,28 +121,7 @@ const railPath = (
   return `M ${start.x} ${start.y} A ${radius} ${radius} 0 0 ${sweep} ${end.x} ${end.y}`
 }
 
-const BoardLines = memo(function BoardLines({
-  perspective,
-  board,
-  slotGhostId = null,
-  slotGhostKey = null,
-  slotGhostDelay = 0,
-}: {
-  perspective: Seat
-  board: BoardState
-  // 棋子正在走向目标格时，目标方框要保留到棋子真正落点
-  slotGhostId?: string | null
-  slotGhostKey?: number | null
-  slotGhostDelay?: number
-}) {
-  const occupied = useMemo(() => {
-    const result = new Set<string>()
-    for (const [nodeId, piece] of Object.entries(board)) {
-      if (piece) result.add(nodeId)
-    }
-    return result
-  }, [board])
-
+const BoardStaticLines = memo(function BoardStaticLines({ perspective }: { perspective: Seat }) {
   const positions = useMemo(() => {
     const result: Record<string, Vec> = {}
     for (const node of nodes) result[node.id] = toBoardPx(rotatedNodePos(node, perspective))
@@ -164,18 +143,13 @@ const BoardLines = memo(function BoardLines({
     [positions, perspective],
   )
 
+  // 独立静态层：铁路 / 公路带主题滤镜，只在视角旋转时重绘，走子更新棋子时不再连带重栅格化整张线路
   return (
-    <svg className="board-svg" viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`} aria-hidden="true">
-      <defs>
-        <linearGradient id="slot-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#1c2810" stopOpacity="0.5" />
-          <stop offset="100%" stopColor="#0e1707" stopOpacity="0.34" />
-        </linearGradient>
-        <linearGradient id="ring-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#243314" stopOpacity="0.42" />
-          <stop offset="100%" stopColor="#101a09" stopOpacity="0.5" />
-        </linearGradient>
-      </defs>
+    <svg
+      className="board-svg board-svg-static"
+      viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`}
+      aria-hidden="true"
+    >
       <g className="roads">
         {roadLines.map(({ key, a, b }) => (
           <line
@@ -239,6 +213,54 @@ const BoardLines = memo(function BoardLines({
           />
         ))}
       </g>
+    </svg>
+  )
+})
+
+const BoardLines = memo(function BoardLines({
+  perspective,
+  board,
+  slotGhostId = null,
+  slotGhostKey = null,
+  slotGhostDelay = 0,
+}: {
+  perspective: Seat
+  board: BoardState
+  // 棋子正在走向目标格时，目标方框要保留到棋子真正落点
+  slotGhostId?: string | null
+  slotGhostKey?: number | null
+  slotGhostDelay?: number
+}) {
+  const occupied = useMemo(() => {
+    const result = new Set<string>()
+    for (const [nodeId, piece] of Object.entries(board)) {
+      if (piece) result.add(nodeId)
+    }
+    return result
+  }, [board])
+
+  const positions = useMemo(() => {
+    const result: Record<string, Vec> = {}
+    for (const node of nodes) result[node.id] = toBoardPx(rotatedNodePos(node, perspective))
+    return result
+  }, [perspective])
+
+  return (
+    <svg
+      className="board-svg board-svg-dynamic"
+      viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="slot-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1c2810" stopOpacity="0.5" />
+          <stop offset="100%" stopColor="#0e1707" stopOpacity="0.34" />
+        </linearGradient>
+        <linearGradient id="ring-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#243314" stopOpacity="0.42" />
+          <stop offset="100%" stopColor="#101a09" stopOpacity="0.5" />
+        </linearGradient>
+      </defs>
 
       <g className="slots">
         {nodes.map((node) => {
@@ -1076,6 +1098,7 @@ export const Board = memo(function Board() {
       </div>
       <div className="board-vignette" />
       <BoardDecor />
+      <BoardStaticLines perspective={perspective} />
       <BoardLines
         perspective={perspective}
         board={displayBoard}
