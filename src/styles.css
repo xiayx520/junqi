@@ -2038,7 +2038,9 @@ html[data-piece-skin='classic'] .piece-glyph {
   line-height: 1.4;
 }
 
-.piece.hovered {
+/* 司令 / 军长 / 炸弹的 type 规则权重高于 .piece.hovered，补上 face-up.hovered 保证这些棋子悬停同样高亮 */
+.piece.hovered,
+.piece.face-up.hovered {
   z-index: 6;
   box-shadow:
     0 0 0 2px #ffffff,
@@ -2259,20 +2261,40 @@ html[data-low-performance='true'] .piece.setup-focus {
   animation: markerPulse 1.15s ease-in-out infinite;
 }
 
+/* 攻击红框的宽高在 Board 中与棋子共用 PIECE_W / PIECE_H，圆角跟随主题棋子，保证贴合实体棋子 */
 .move-marker.capture {
-  width: 44px;
-  height: 32px;
-  border-radius: 6px;
-  border: 2px solid #ff7058;
+  --capture-accent: #ff4a36;
+  border-radius: var(--piece-radius, 4px);
+  border: 2px solid var(--capture-accent);
   box-shadow:
-    0 0 10px rgba(255, 90, 60, 0.85),
-    inset 0 0 8px rgba(255, 90, 60, 0.35);
+    0 0 0 1.5px #ffffff,
+    0 0 10px 2px rgba(255, 74, 54, 0.82),
+    inset 0 0 8px rgba(255, 74, 54, 0.38);
   animation: markerPulse 0.9s ease-in-out infinite;
 }
 
-.move-marker.capture.vertical {
-  width: 32px;
-  height: 44px;
+/* 所有主题的攻击红框统一带持续外扩闪烁圈，周期与 markerPulse 一致为 0.9s */
+.move-marker.capture::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 2px solid var(--capture-accent);
+  box-shadow: 0 0 10px 2px rgba(255, 74, 54, 0.8);
+  pointer-events: none;
+  animation: captureRingPulse 0.9s ease-out infinite;
+}
+
+@keyframes captureRingPulse {
+  0% {
+    transform: scale(0.98);
+    opacity: 1;
+  }
+  70%,
+  100% {
+    transform: scale(1.34);
+    opacity: 0;
+  }
 }
 
 .slot-ghost {
@@ -6048,6 +6070,10 @@ html[data-animation='reduced'] .piece.selected {
   filter: brightness(1.04);
 }
 
+html[data-animation='reduced'] .move-marker.capture::after {
+  display: none;
+}
+
 html[data-animation='reduced'] .piece.last-move-flash {
   box-shadow:
     0 0 0 2px #ff3226,
@@ -6090,6 +6116,10 @@ html[data-animation='reduced'] .piece.last-move-flash {
       0 0 10px 3px rgba(255, 205, 80, 0.55),
       0 4px 8px rgba(0, 0, 0, 0.5);
     filter: brightness(1.04);
+  }
+
+  .move-marker.capture::after {
+    display: none;
   }
 }
 
@@ -6163,6 +6193,10 @@ html[data-low-performance='true'] .piece.last-move-flash {
     0 0 0 2px #ff3226,
     0 0 8px 2px rgba(255, 55, 30, 0.45),
     0 3px 6px rgba(0, 0, 0, 0.5);
+}
+
+html[data-low-performance='true'] .move-marker.capture::after {
+  display: none;
 }
 
 html[data-low-performance='true'] .scene::after {

@@ -27,6 +27,8 @@ import {
   CENTER_SIZE,
   HQ_RADIUS,
   NODE_HIT,
+  PIECE_H,
+  PIECE_W,
   toBoardPx,
   travelDuration,
 } from '../ui/constants'
@@ -1113,7 +1115,16 @@ export const Board = memo(function Board() {
           <span
             key={`target-${nodeId}`}
             className={`move-marker ${occupied ? 'capture' : 'empty'}${vertical ? ' vertical' : ''}`}
-            style={{ left: p.x, top: p.y }}
+            style={{
+              left: p.x,
+              top: p.y,
+              ...(occupied
+                ? {
+                    width: vertical ? PIECE_H : PIECE_W,
+                    height: vertical ? PIECE_W : PIECE_H,
+                  }
+                : {}),
+            }}
           />
         )
       })}

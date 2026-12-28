@@ -83,6 +83,207 @@ test('对局进行中切换主题不重置步数、选中棋子与合法落点',
   expect(await page.locator('.step-panel').innerText()).toBe(stepBefore)
 })
 
+test('经典与野战主题下司令、军长和炸弹悬停同样高亮', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'junqi.settings.v2',
+      JSON.stringify({
+        mode: 'hotseat',
+        visibility: 'open',
+        wordMode: 'two',
+        sound: false,
+        autoRotate: false,
+        aiDifficulty: 'heuristic',
+        aiTimeBudgetMs: 800,
+        colorBlindAssist: false,
+        animationLevel: 'full',
+        battleFxLevel: 'full',
+        lowPerformanceMode: false,
+        battleResultCard: false,
+        battleRuleHints: false,
+        theme: 'classic',
+        pieceSkin: 'theme',
+        materialTexture: true,
+        avatarAnimate: false,
+        showMovedMarker: false,
+        uiScale: 1,
+        pieceFontSize: 'medium',
+        highContrast: false,
+        volumes: { move: 1, battle: 1, countdown: 0 },
+      }),
+    )
+  })
+  await page.goto('/')
+  await completeHotseatSetup(page)
+
+  const selectors = [
+    '.piece.owner-0.face-up.type-commander[data-node]',
+    '.piece.owner-0.face-up.type-armyCommander[data-node]',
+    '.piece.owner-0.face-up.type-bomb[data-node]',
+  ]
+
+  for (const themeId of ['classic', 'fieldHQ'] as const) {
+    await openVisualSettings(page)
+    await page.locator(`.theme-card[data-theme-id="${themeId}"]`).click()
+    await closeSettings(page)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', themeId)
+
+    for (const selector of selectors) {
+      const piece = page.locator(selector).first()
+      await expect(piece).toBeVisible()
+      const node = await piece.getAttribute('data-node')
+      expect(node).toBeTruthy()
+      await page.locator(`button.node-hit[data-node="${node}"]`).hover()
+      await expect(piece).toHaveClass(/\bhovered\b/)
+      const hoverShadow = await piece.evaluate((element) => getComputedStyle(element).boxShadow)
+      expect(hoverShadow).toContain('rgb(255, 255, 255) 0px 0px 0px 2px')
+      await page.mouse.move(2, 2)
+      await expect(piece).not.toHaveClass(/\bhovered\b/)
+    }
+  }
+})
+
+test('Q 版空位落点与棋盘方格清晰区分，四种主题下攻击红框贴合目标棋子', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'junqi.settings.v2',
+      JSON.stringify({
+        mode: 'hotseat',
+        visibility: 'open',
+        wordMode: 'two',
+        sound: false,
+        autoRotate: false,
+        aiDifficulty: 'heuristic',
+        aiTimeBudgetMs: 800,
+        colorBlindAssist: false,
+        animationLevel: 'full',
+        battleFxLevel: 'simple',
+        lowPerformanceMode: false,
+        battleResultCard: false,
+        battleRuleHints: false,
+        theme: 'classic',
+        pieceSkin: 'theme',
+        materialTexture: true,
+        avatarAnimate: false,
+        showMovedMarker: false,
+        uiScale: 1,
+        pieceFontSize: 'medium',
+        highContrast: false,
+        volumes: { move: 1, battle: 1, countdown: 1 },
+      }),
+    )
+  })
+  await page.goto('/')
+  await completeHotseatSetup(page)
+  await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const state = mod.useJunqi.getState()
+    if (!state.game) throw new Error('当前没有可用的对局棋盘')
+    const game = structuredClone(state.game)
+    game.board['h0-5-2'] = { id: 'marker-attacker', type: 'platoonCommander', owner: 0 }
+    game.board['k2-1'] = { id: 'marker-defender', type: 'regimentCommander', owner: 1 }
+    game.turn = 0
+    game.moveCount = 0
+    game.noCaptureMoves = 0
+    game.eliminated = { 0: false, 1: false, 2: false, 3: false }
+    game.revealedFlags = { 0: false, 1: false, 2: false, 3: false }
+    game.winner = null
+    game.lastMove = null
+    game.record = null
+    mod.useJunqi.setState({
+      stage: 'play',
+      game: structuredClone(game),
+      timeline: [structuredClone(game)],
+      handoff: null,
+      selected: null,
+      legalTargets: [],
+      marks: {},
+      perspective: 0,
+      replayIndex: null,
+      autoPlay: false,
+      modal: 'none',
+      effect: null,
+      paused: false,
+    })
+  })
+  await page.locator('button.node-hit[data-node="h0-5-2"]').click()
+  await expect(page.locator('.move-marker.empty').first()).toBeVisible()
+  await expect(page.locator('.move-marker.capture')).toHaveCount(1)
+
+  const themes = [
+    { id: 'chibiAcademy', radius: '12px' },
+    { id: 'classic', radius: '4px' },
+    { id: 'fieldHQ', radius: '3px' },
+    { id: 'inkLegion', radius: '5px' },
+  ] as const
+
+  for (const theme of themes) {
+    await openVisualSettings(page)
+    await page.locator(`.theme-card[data-theme-id="${theme.id}"]`).click()
+    await closeSettings(page)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme.id)
+
+    if (theme.id === 'chibiAcademy') {
+      const emptyStyle = await page.locator('.move-marker.empty').first().evaluate((element) => {
+        const style = getComputedStyle(element)
+        return {
+          width: style.width,
+          height: style.height,
+          borderColor: style.borderColor,
+          backgroundImage: style.backgroundImage,
+          boxShadow: style.boxShadow,
+          animationName: style.animationName,
+          animationDuration: style.animationDuration,
+        }
+      })
+      expect(emptyStyle.width).toBe('22px')
+      expect(emptyStyle.height).toBe('22px')
+      expect(emptyStyle.borderColor).toBe('rgb(16, 47, 71)')
+      expect(emptyStyle.backgroundImage).toContain('rgb(255, 95, 20)')
+      expect(emptyStyle.boxShadow).toContain('rgb(255, 253, 244)')
+      expect(emptyStyle.boxShadow).toContain('rgba(255, 100, 20, 0.78)')
+      expect(emptyStyle.backgroundImage).not.toContain('rgb(84, 211, 223)')
+      expect(emptyStyle.animationName).toBe('markerPulse')
+      expect(emptyStyle.animationDuration).toBe('1.15s')
+    }
+
+    const captureReport = await page.evaluate(() => {
+      const marker = document.querySelector('.move-marker.capture') as Element
+      const piece = document.querySelector('.piece[data-node="k2-1"]') as Element
+      const markerRect = marker.getBoundingClientRect()
+      const pieceRect = piece.getBoundingClientRect()
+      const markerStyle = getComputedStyle(marker)
+      const ringStyle = getComputedStyle(marker, '::after')
+      return {
+        markerRadius: markerStyle.borderRadius,
+        markerAnimation: markerStyle.animationName,
+        markerAnimationDuration: markerStyle.animationDuration,
+        markerBorderColor: markerStyle.borderColor,
+        ringAnimation: ringStyle.animationName,
+        ringAnimationDuration: ringStyle.animationDuration,
+        ringBorderColor: ringStyle.borderColor,
+        markerRect: [markerRect.left, markerRect.top, markerRect.width, markerRect.height],
+        pieceRect: [pieceRect.left, pieceRect.top, pieceRect.width, pieceRect.height],
+      }
+    })
+    expect(captureReport.markerRadius).toBe(theme.radius)
+    expect(captureReport.markerAnimation).toBe('markerPulse')
+    expect(captureReport.markerAnimationDuration).toBe('0.9s')
+    expect(captureReport.ringAnimation).toBe('captureRingPulse')
+    expect(captureReport.ringAnimationDuration).toBe('0.9s')
+    if (theme.id === 'chibiAcademy') {
+      expect(captureReport.markerBorderColor).toBe('rgb(255, 51, 87)')
+      expect(captureReport.ringBorderColor).toBe('rgb(255, 51, 87)')
+    } else {
+      expect(captureReport.markerBorderColor).toBe('rgb(255, 74, 54)')
+      expect(captureReport.ringBorderColor).toBe('rgb(255, 74, 54)')
+    }
+    for (let i = 0; i < captureReport.markerRect.length; i += 1) {
+      expect(captureReport.markerRect[i]).toBeCloseTo(captureReport.pieceRect[i], 1)
+    }
+  }
+})
+
 test('暗棋背面四座位纹样一致且不泄露棋种，已机动标记只依赖公开走子记录', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem(

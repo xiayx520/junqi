@@ -85,7 +85,7 @@ html[data-theme='chibiAcademy'] {
   --piece-command-edge: #ffe17a;
   --piece-bomb-edge: #ffc2a4;
 
-  --marker-empty: #35b8d8;
+  --marker-empty: #ff8a3d;
   --marker-capture: #ff5f7b;
   --fx-capture: #ff9ec2;
   --fx-boom: #ffb04a;
@@ -369,12 +369,24 @@ html[data-theme='chibiAcademy'] .piece-glyph.glyph-platoonCommander svg {
   filter: none;
 }
 
+/* 落点尺寸与其它主题保持一致（22px），用深蓝外环与高饱和橙黄靶心拉开色差 */
 html[data-theme='chibiAcademy'] .move-marker.empty {
-  border-color: #ffffff;
-  background: radial-gradient(circle, #ffffff 0%, #54d3df 48%, rgba(56, 166, 201, 0.2) 74%);
+  border: 2px solid #102f47;
+  background:
+    radial-gradient(circle at 40% 35%, #ffffff 0 16%, rgba(255, 255, 255, 0) 20%),
+    radial-gradient(circle, #ffe36a 0%, #ffad1f 42%, #ff5f14 82%, #cf3600 100%);
   box-shadow:
-    0 0 0 3px rgba(255, 255, 255, 0.55),
-    0 0 10px rgba(65, 186, 214, 0.72);
+    inset 0 0 0 1px #fffdf4,
+    0 0 10px 2px rgba(255, 100, 20, 0.78);
+}
+
+/* 攻击目标红框沿用全局外扩闪烁圈，仅替换为更醒目的玫红色 */
+html[data-theme='chibiAcademy'] .move-marker.capture {
+  --capture-accent: #ff3357;
+  box-shadow:
+    0 0 0 1.5px #ffffff,
+    0 0 10px 2px rgba(255, 51, 87, 0.82),
+    inset 0 0 8px rgba(255, 51, 87, 0.38);
 }
 
 /* 轻快战斗反馈：糖果色、圆润粒子与更弹跳的节奏 */
