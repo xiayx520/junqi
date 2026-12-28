@@ -83,6 +83,230 @@ test('对局进行中切换主题不重置步数、选中棋子与合法落点',
   expect(await page.locator('.step-panel').innerText()).toBe(stepBefore)
 })
 
+test('经典与野战主题下司令、军长和炸弹悬停同样高亮', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'junqi.settings.v2',
+      JSON.stringify({
+        mode: 'hotseat',
+        visibility: 'open',
+        wordMode: 'two',
+        sound: false,
+        autoRotate: false,
+        aiDifficulty: 'heuristic',
+        aiTimeBudgetMs: 800,
+        colorBlindAssist: false,
+        animationLevel: 'full',
+        battleFxLevel: 'full',
+        lowPerformanceMode: false,
+        battleResultCard: false,
+        battleRuleHints: false,
+        theme: 'classic',
+        pieceSkin: 'theme',
+        materialTexture: true,
+        avatarAnimate: false,
+        showMovedMarker: false,
+        uiScale: 1,
+        pieceFontSize: 'medium',
+        highContrast: false,
+        volumes: { move: 1, battle: 1, countdown: 0 },
+      }),
+    )
+  })
+  await page.goto('/')
+  await completeHotseatSetup(page)
+
+  const selectors = [
+    '.piece.owner-0.face-up.type-commander[data-node]',
+    '.piece.owner-0.face-up.type-armyCommander[data-node]',
+    '.piece.owner-0.face-up.type-bomb[data-node]',
+  ]
+
+  for (const themeId of ['classic', 'fieldHQ'] as const) {
+    await openVisualSettings(page)
+    await page.locator(`.theme-card[data-theme-id="${themeId}"]`).click()
+    await closeSettings(page)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', themeId)
+
+    for (const selector of selectors) {
+      const piece = page.locator(selector).first()
+      await expect(piece).toBeVisible()
+      const node = await piece.getAttribute('data-node')
+      expect(node).toBeTruthy()
+      await page.locator(`button.node-hit[data-node="${node}"]`).hover()
+      await expect(piece).toHaveClass(/\bhovered\b/)
+      const hoverShadow = await piece.evaluate((element) => getComputedStyle(element).boxShadow)
+      expect(hoverShadow).toContain('rgb(255, 255, 255) 0px 0px 0px 2px')
+      await page.mouse.move(2, 2)
+      await expect(piece).not.toHaveClass(/\bhovered\b/)
+    }
+  }
+})
+
+test('Q 版空位落点与棋盘方格清晰区分，四种主题下攻击红框贴合目标棋子', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'junqi.settings.v2',
+      JSON.stringify({
+        mode: 'hotseat',
+        visibility: 'open',
+        wordMode: 'two',
+        sound: false,
+        autoRotate: false,
+        aiDifficulty: 'heuristic',
+        aiTimeBudgetMs: 800,
+        colorBlindAssist: false,
+        animationLevel: 'full',
+        battleFxLevel: 'simple',
+        lowPerformanceMode: false,
+        battleResultCard: false,
+        battleRuleHints: false,
+        theme: 'classic',
+        pieceSkin: 'theme',
+        materialTexture: true,
+        avatarAnimate: false,
+        showMovedMarker: false,
+        uiScale: 1,
+        pieceFontSize: 'medium',
+        highContrast: false,
+        volumes: { move: 1, battle: 1, countdown: 1 },
+      }),
+    )
+  })
+  await page.goto('/')
+  await completeHotseatSetup(page)
+  await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const state = mod.useJunqi.getState()
+    if (!state.game) throw new Error('当前没有可用的对局棋盘')
+    const game = structuredClone(state.game)
+    game.board['h0-5-2'] = { id: 'marker-attacker', type: 'platoonCommander', owner: 0 }
+    game.board['k2-1'] = { id: 'marker-defender', type: 'regimentCommander', owner: 1 }
+    game.turn = 0
+    game.moveCount = 0
+    game.noCaptureMoves = 0
+    game.eliminated = { 0: false, 1: false, 2: false, 3: false }
+    game.revealedFlags = { 0: false, 1: false, 2: false, 3: false }
+    game.winner = null
+    game.lastMove = null
+    game.record = null
+    mod.useJunqi.setState({
+      stage: 'play',
+      game: structuredClone(game),
+      timeline: [structuredClone(game)],
+      handoff: null,
+      selected: null,
+      legalTargets: [],
+      marks: {},
+      perspective: 0,
+      replayIndex: null,
+      autoPlay: false,
+      modal: 'none',
+      effect: null,
+      paused: false,
+    })
+  })
+  await page.locator('button.node-hit[data-node="h0-5-2"]').click()
+  await expect(page.locator('.move-marker.empty').first()).toBeVisible()
+  await expect(page.locator('.move-marker.capture')).toHaveCount(1)
+
+  const themes = [
+    { id: 'chibiAcademy', radius: '12px' },
+    { id: 'classic', radius: '4px' },
+    { id: 'fieldHQ', radius: '3px' },
+    { id: 'inkLegion', radius: '5px' },
+  ] as const
+
+  for (const theme of themes) {
+    await openVisualSettings(page)
+    await page.locator(`.theme-card[data-theme-id="${theme.id}"]`).click()
+    await closeSettings(page)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme.id)
+
+    if (theme.id === 'chibiAcademy') {
+      const emptyStyle = await page.locator('.move-marker.empty').first().evaluate((element) => {
+        const style = getComputedStyle(element)
+        return {
+          width: style.width,
+          height: style.height,
+          borderColor: style.borderColor,
+          backgroundImage: style.backgroundImage,
+          boxShadow: style.boxShadow,
+          animationName: style.animationName,
+          animationDuration: style.animationDuration,
+        }
+      })
+      expect(emptyStyle.width).toBe('22px')
+      expect(emptyStyle.height).toBe('22px')
+      expect(emptyStyle.borderColor).toBe('rgb(16, 47, 71)')
+      expect(emptyStyle.backgroundImage).toContain('rgb(255, 95, 20)')
+      expect(emptyStyle.boxShadow).toContain('rgb(255, 253, 244)')
+      expect(emptyStyle.boxShadow).toContain('rgba(255, 100, 20, 0.78)')
+      expect(emptyStyle.backgroundImage).not.toContain('rgb(84, 211, 223)')
+      expect(emptyStyle.animationName).toBe('markerPulse')
+      expect(emptyStyle.animationDuration).toBe('1.15s')
+    }
+
+    if (theme.id === 'inkLegion') {
+      const emptyStyle = await page.locator('.move-marker.empty').first().evaluate((element) => {
+        const style = getComputedStyle(element)
+        return {
+          width: style.width,
+          height: style.height,
+          borderColor: style.borderColor,
+          backgroundImage: style.backgroundImage,
+          boxShadow: style.boxShadow,
+          animationName: style.animationName,
+          animationDuration: style.animationDuration,
+        }
+      })
+      expect(emptyStyle.width).toBe('22px')
+      expect(emptyStyle.height).toBe('22px')
+      expect(emptyStyle.borderColor).toBe('rgb(12, 69, 43)')
+      expect(emptyStyle.backgroundImage).toContain('rgb(47, 162, 90)')
+      expect(emptyStyle.boxShadow).toContain('rgba(255, 250, 235, 0.94)')
+      expect(emptyStyle.backgroundImage).not.toContain('rgb(181, 74, 55)')
+      expect(emptyStyle.animationName).toBe('markerPulse')
+      expect(emptyStyle.animationDuration).toBe('1.15s')
+    }
+
+    const captureReport = await page.evaluate(() => {
+      const marker = document.querySelector('.move-marker.capture') as Element
+      const piece = document.querySelector('.piece[data-node="k2-1"]') as Element
+      const markerRect = marker.getBoundingClientRect()
+      const pieceRect = piece.getBoundingClientRect()
+      const markerStyle = getComputedStyle(marker)
+      const ringStyle = getComputedStyle(marker, '::after')
+      return {
+        markerRadius: markerStyle.borderRadius,
+        markerAnimation: markerStyle.animationName,
+        markerAnimationDuration: markerStyle.animationDuration,
+        markerBorderColor: markerStyle.borderColor,
+        ringAnimation: ringStyle.animationName,
+        ringAnimationDuration: ringStyle.animationDuration,
+        ringBorderColor: ringStyle.borderColor,
+        markerRect: [markerRect.left, markerRect.top, markerRect.width, markerRect.height],
+        pieceRect: [pieceRect.left, pieceRect.top, pieceRect.width, pieceRect.height],
+      }
+    })
+    expect(captureReport.markerRadius).toBe(theme.radius)
+    expect(captureReport.markerAnimation).toBe('markerPulse')
+    expect(captureReport.markerAnimationDuration).toBe('0.9s')
+    expect(captureReport.ringAnimation).toBe('captureRingPulse')
+    expect(captureReport.ringAnimationDuration).toBe('0.9s')
+    if (theme.id === 'chibiAcademy') {
+      expect(captureReport.markerBorderColor).toBe('rgb(255, 51, 87)')
+      expect(captureReport.ringBorderColor).toBe('rgb(255, 51, 87)')
+    } else {
+      expect(captureReport.markerBorderColor).toBe('rgb(255, 74, 54)')
+      expect(captureReport.ringBorderColor).toBe('rgb(255, 74, 54)')
+    }
+    for (let i = 0; i < captureReport.markerRect.length; i += 1) {
+      expect(captureReport.markerRect[i]).toBeCloseTo(captureReport.pieceRect[i], 1)
+    }
+  }
+})
+
 test('暗棋背面四座位纹样一致且不泄露棋种，已机动标记只依赖公开走子记录', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem(
@@ -391,6 +615,13 @@ test('Q 版军校主题即时生效并刷新保留：圆角棋子、明快棋盘
     await expect(page.locator('.decor-classic')).toHaveCSS('display', 'none')
     await expect(page.locator('.decor-field')).toHaveCSS('display', 'none')
     await expect(page.locator('.piece.face-up').first()).toHaveCSS('border-radius', '12px')
+    const chibiPlayerPieceFill = await page
+      .locator('.piece.face-up.owner-0')
+      .first()
+      .evaluate((element) => getComputedStyle(element).backgroundImage)
+    // 玩家棋子改用草绿色调，避开青蓝铁路色相
+    expect(chibiPlayerPieceFill).toContain('rgb(51, 143, 63)')
+    expect(chibiPlayerPieceFill).not.toContain('rgb(15, 143, 115)')
     const pieceLabelStyle = await page
       .locator('.piece.face-up .piece-label')
       .first()
@@ -418,6 +649,47 @@ test('Q 版军校主题即时生效并刷新保留：圆角棋子、明快棋盘
     await page.reload()
     await expect(html).toHaveAttribute('data-theme', 'chibiAcademy')
     await expect(page.locator('.player-card svg.avatar-chibi')).toHaveCount(4)
+})
+
+test('Q 版联机空位角色卡使用浅青磨砂底且场景不显示白色半圆弧装饰', async ({ page }) => {
+  await page.goto('/')
+  await openVisualSettings(page)
+  await page.locator('.theme-card[data-theme-id="chibiAcademy"]').click()
+  await closeSettings(page)
+
+  await page.getByRole('button', { name: '设置' }).click()
+  await page.getByRole('button', { name: /联机对战/ }).click()
+  await expect(page.getByRole('heading', { name: '联机大厅' })).toBeVisible()
+  await page.getByPlaceholder('输入昵称').fill('空位检查')
+  await page.getByRole('button', { name: '创建房间' }).click()
+  await expect(page.locator('.room-code b')).toBeVisible()
+  await page.locator('.modal-close').click()
+
+  await expect(page.locator('.player-card.empty-player')).toHaveCount(3)
+  const report = await page.evaluate(() => {
+    const scene = document.querySelector('.scene') as Element
+    const cards = [...document.querySelectorAll('.player-card.empty-player')].map((card) => {
+      const style = getComputedStyle(card)
+      const aura = card.querySelector('.card-aura')
+      return {
+        backgroundImage: style.backgroundImage,
+        borderColor: style.borderColor,
+        auraDisplay: aura ? getComputedStyle(aura).display : null,
+        textColor: getComputedStyle(card.querySelector('.empty-seat-text') as Element).color,
+      }
+    })
+    return { sceneBg: getComputedStyle(scene).backgroundImage, cards }
+  })
+
+  // 场景背景只保留椭圆底色，不再有白色气泡圆片从计分牌 / 棋盘后露出半弧
+  expect(report.sceneBg).not.toContain('255, 255, 255')
+  for (const card of report.cards) {
+    expect(card.backgroundImage).toContain('rgba(228, 246, 250, 0.86)')
+    expect(card.backgroundImage).not.toContain('rgba(255, 253, 243, 0.72)')
+    expect(card.borderColor).toBe('rgba(64, 143, 168, 0.52)')
+    expect(card.auraDisplay).toBe('none')
+    expect(card.textColor).toBe('rgb(48, 95, 117)')
+  }
 })
 
 test('水墨军阵主题即时生效并刷新保留：宣纸棋盘、墨色线路、印章棋子与国画角色', async ({ page }) => {
@@ -625,6 +897,13 @@ test('四种主题下攻击大子被吃与同归于尽均使用统一的最后�
 
     // 攻击比自己大的棋子被吃：防守方棋子直接复用移动 / 吃子的同款红框，不再绘制独立方框
     await prepareAttack('attacked')
+    const flashRing = page.locator('.piece.last-move-flash .piece-last-move-ring')
+    await expect(flashRing).toHaveCount(1)
+    const flashAnimations = await flashRing.evaluate((element) => ({
+      ring: getComputedStyle(element).animationName,
+      piece: getComputedStyle(element.parentElement!).animationName,
+    }))
+    expect(flashAnimations).toEqual({ ring: 'lastMovePieceFlash', piece: 'none' })
     const targetPiece = page.locator('.piece.last-move-settled')
     await expect(targetPiece).toHaveCount(1, { timeout: 2500 })
     await expect(targetPiece).toHaveAttribute('data-node', 'k2-1')

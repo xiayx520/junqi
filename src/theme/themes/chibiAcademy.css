@@ -17,9 +17,9 @@ html[data-theme='chibiAcademy'] {
   --color-info: #48b7e8;
   --color-success: #3cc39b;
 
-  --seat-0: #2fbf8f;
-  --seat-0-bright: #6ee7bd;
-  --seat-0-border: #e5fff4;
+  --seat-0: #3f9f46;
+  --seat-0-bright: #8be06c;
+  --seat-0-border: #efffe4;
   --seat-1: #3c9df0;
   --seat-1-bright: #7cc8ff;
   --seat-1-border: #e6f5ff;
@@ -30,10 +30,7 @@ html[data-theme='chibiAcademy'] {
   --seat-3-bright: #d0b3ff;
   --seat-3-border: #f4ebff;
 
-  --scene-bg:
-    radial-gradient(circle at 18% 16%, rgba(255, 255, 255, 0.72) 0 7%, transparent 7.3%),
-    radial-gradient(circle at 84% 24%, rgba(255, 255, 255, 0.45) 0 4%, transparent 4.3%),
-    radial-gradient(ellipse at 50% 44%, #fff7df 0%, #c5f1ee 48%, #8fd7ec 100%);
+  --scene-bg: radial-gradient(ellipse at 50% 44%, #fff7df 0%, #c5f1ee 48%, #8fd7ec 100%);
   --topbar-bg: linear-gradient(180deg, #fffdf6 0%, #fff0cf 58%, #ffdfad 100%);
   --player-card-bg: linear-gradient(180deg, #59cbd2 0%, #3da5cc 56%, #2b82b3 100%);
   --stats-panel-bg: linear-gradient(160deg, #59c9ba 0%, #3a9fc2 75%);
@@ -61,7 +58,8 @@ html[data-theme='chibiAcademy'] {
   --board-decor-ink: #d39b62;
   --board-stamp: #f06f87;
 
-  --piece-0-bg: linear-gradient(180deg, #43d6aa 0%, #0f8f73 48%, #096553 100%);
+  /* 玩家棋子用草绿色调，与青蓝铁路、蓝色对手和奶油棋盘都拉开色相与明度差 */
+  --piece-0-bg: linear-gradient(180deg, #9ce06a 0%, #338f3f 48%, #185f2b 100%);
   --piece-0-border: #ffffff;
   --piece-1-bg: linear-gradient(180deg, #56b8ff 0%, #1d74c9 48%, #11508f 100%);
   --piece-1-border: #ffffff;
@@ -85,7 +83,7 @@ html[data-theme='chibiAcademy'] {
   --piece-command-edge: #ffe17a;
   --piece-bomb-edge: #ffc2a4;
 
-  --marker-empty: #35b8d8;
+  --marker-empty: #ff8a3d;
   --marker-capture: #ff5f7b;
   --fx-capture: #ff9ec2;
   --fx-boom: #ffb04a;
@@ -230,6 +228,8 @@ html[data-theme='chibiAcademy'] .node-hit:hover {
 
 /* 圆角棋子：加粗白色边框，收紧字级，保证文字不顶到边框 */
 html[data-theme='chibiAcademy'] .piece {
+  --piece-border: 3px;
+  --piece-ring-inset: 3px;
   border-radius: var(--piece-radius);
   border-width: 3px;
 }
@@ -369,12 +369,24 @@ html[data-theme='chibiAcademy'] .piece-glyph.glyph-platoonCommander svg {
   filter: none;
 }
 
+/* 落点尺寸与其它主题保持一致（22px），用深蓝外环与高饱和橙黄靶心拉开色差 */
 html[data-theme='chibiAcademy'] .move-marker.empty {
-  border-color: #ffffff;
-  background: radial-gradient(circle, #ffffff 0%, #54d3df 48%, rgba(56, 166, 201, 0.2) 74%);
+  border: 2px solid #102f47;
+  background:
+    radial-gradient(circle at 40% 35%, #ffffff 0 16%, rgba(255, 255, 255, 0) 20%),
+    radial-gradient(circle, #ffe36a 0%, #ffad1f 42%, #ff5f14 82%, #cf3600 100%);
   box-shadow:
-    0 0 0 3px rgba(255, 255, 255, 0.55),
-    0 0 10px rgba(65, 186, 214, 0.72);
+    inset 0 0 0 1px #fffdf4,
+    0 0 10px 2px rgba(255, 100, 20, 0.78);
+}
+
+/* 攻击目标红框沿用全局外扩闪烁圈，仅替换为更醒目的玫红色 */
+html[data-theme='chibiAcademy'] .move-marker.capture {
+  --capture-accent: #ff3357;
+  box-shadow:
+    0 0 0 1.5px #ffffff,
+    0 0 10px 2px rgba(255, 51, 87, 0.82),
+    inset 0 0 8px rgba(255, 51, 87, 0.38);
 }
 
 /* 轻快战斗反馈：糖果色、圆润粒子与更弹跳的节奏 */
@@ -701,18 +713,27 @@ html[data-theme='chibiAcademy'] .player-card.setup-active {
     0 8px 16px rgba(47, 103, 131, 0.26);
 }
 
+/* 联机空位：用低饱和浅青磨砂底与青蓝虚线框表示等待席位，避免暖白高亮过曝；空位不渲染角色光晕 */
 html[data-theme='chibiAcademy'] .player-card.empty-player {
-  border-color: rgba(255, 255, 255, 0.62);
-  background: linear-gradient(180deg, rgba(255, 253, 243, 0.72), rgba(223, 246, 250, 0.72));
-  box-shadow: inset 0 0 18px rgba(72, 152, 178, 0.16);
+  border-color: rgba(64, 143, 168, 0.52);
+  background: linear-gradient(180deg, rgba(228, 246, 250, 0.86), rgba(185, 224, 236, 0.84));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 0 16px rgba(72, 152, 178, 0.12),
+    0 4px 0 rgba(34, 108, 141, 0.2),
+    0 8px 16px rgba(47, 103, 131, 0.16);
+}
+
+html[data-theme='chibiAcademy'] .player-card.empty-player .card-aura {
+  display: none;
 }
 
 html[data-theme='chibiAcademy'] .empty-seat-body {
-  color: #47788d;
+  color: #305f75;
 }
 
 html[data-theme='chibiAcademy'] .empty-seat-icon {
-  color: rgba(54, 136, 165, 0.55);
+  color: rgba(40, 112, 137, 0.62);
 }
 
 html[data-theme='chibiAcademy'] .card-footer {

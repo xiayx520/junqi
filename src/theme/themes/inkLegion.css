@@ -102,7 +102,7 @@ html[data-theme='inkLegion'] {
   --piece-command-edge: #e6c383;
   --piece-bomb-edge: #2f201a;
 
-  --marker-empty: #a14535;
+  --marker-empty: #2fa25a;
   --marker-capture: #b33d2d;
   --fx-capture: #e9d8b6;
   --fx-boom: #b65438;
@@ -251,6 +251,8 @@ html[data-theme='inkLegion'] .node-hit:hover {
 
 /* 印章棋子：深印泥色印面、纸白印文与深墨外沿，和宣纸棋盘拉开明暗对比 */
 html[data-theme='inkLegion'] .piece {
+  --piece-border: 2px;
+  --piece-ring-inset: 2px;
   border-radius: var(--piece-radius);
   border-width: 2px;
 }
@@ -477,12 +479,16 @@ html[data-theme='inkLegion'][data-high-contrast='true'] .btn-orange {
   color: #fff8ea;
 }
 
+/* 空位路径点用竹绿靶标，避开朱砂 / 靛青 / 赭石 / 紫墨四方棋子色，在宣纸上保持高对比 */
 html[data-theme='inkLegion'] .move-marker.empty {
-  border-color: #9b382c;
-  background: radial-gradient(circle, #fff8e8 0%, #b54a37 44%, rgba(155, 56, 44, 0.16) 74%);
+  border-color: #0c452b;
+  background:
+    radial-gradient(circle at 40% 35%, #fffef5 0 14%, rgba(255, 254, 245, 0) 20%),
+    radial-gradient(circle, #b5f0c0 0%, #2fa25a 38%, #14633c 72%, rgba(20, 99, 60, 0.18) 82%);
   box-shadow:
-    0 0 0 2px rgba(247, 236, 214, 0.72),
-    0 0 9px rgba(155, 56, 44, 0.48);
+    0 0 0 2px rgba(255, 250, 235, 0.94),
+    0 0 0 3px rgba(12, 69, 43, 0.34),
+    0 0 11px rgba(47, 162, 90, 0.64);
 }
 
 html[data-theme='inkLegion'] .fx-capture .fx-core {

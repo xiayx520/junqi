@@ -1483,13 +1483,15 @@ html[data-low-performance='true'] .board-decor .decor-detail {
 }
 
 .piece {
+  --piece-border: 1.6px;
+  --piece-ring-inset: 1px;
   position: absolute;
   z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--piece-radius, 4px);
-  border: 1.6px solid rgba(184, 212, 231, 0.92);
+  border: var(--piece-border) solid rgba(184, 212, 231, 0.92);
   pointer-events: none;
   transition:
     left 0.18s ease,
@@ -2038,7 +2040,9 @@ html[data-piece-skin='classic'] .piece-glyph {
   line-height: 1.4;
 }
 
-.piece.hovered {
+/* 司令 / 军长 / 炸弹的 type 规则权重高于 .piece.hovered，补上 face-up.hovered 保证这些棋子悬停同样高亮 */
+.piece.hovered,
+.piece.face-up.hovered {
   z-index: 6;
   box-shadow:
     0 0 0 2px #ffffff,
@@ -2046,19 +2050,12 @@ html[data-piece-skin='classic'] .piece-glyph {
     0 3px 6px rgba(0, 0, 0, 0.5);
 }
 
-.piece.last-move-flash {
-  z-index: 4;
-  animation: lastMovePieceFlash 1.2s ease-out 1;
-}
-
+.piece.last-move-flash,
 .piece.last-move-settled {
   z-index: 4;
 }
 
-/* 主题的 hover / 高对比度规则权重更高；这里统一提升最后一步红框的权重，避免被 hover 描边盖掉 */
-.piece.last-move-flash,
-.piece.last-move-settled,
-html[data-theme] .piece.last-move-flash,
+/* 最后一步红框的静止态；闪烁亮光改由轻量子层做 opacity 动画，避开走子期间逐帧重绘整枚棋子 */
 html[data-theme] .piece.last-move-settled {
   box-shadow:
     0 0 0 2px #ff3226,
@@ -2066,24 +2063,35 @@ html[data-theme] .piece.last-move-settled {
     0 3px 6px rgba(0, 0, 0, 0.5);
 }
 
+html[data-theme] .piece.last-move-flash {
+  box-shadow:
+    0 0 0 2px rgba(255, 50, 38, 0.55),
+    0 0 6px 1px rgba(255, 55, 30, 0.25),
+    0 3px 6px rgba(0, 0, 0, 0.5);
+}
+
+.piece-last-move-ring {
+  position: absolute;
+  inset: calc(var(--piece-ring-inset, 1px) * -1);
+  z-index: 5;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2.5px #ff3226,
+    0 0 18px 6px rgba(255, 55, 30, 0.85);
+  animation: lastMovePieceFlash 1.2s ease-out 1 both;
+  will-change: opacity;
+}
+
 @keyframes lastMovePieceFlash {
   0% {
-    box-shadow:
-      0 0 0 2.5px #ff3226,
-      0 0 18px 6px rgba(255, 55, 30, 0.9),
-      0 3px 6px rgba(0, 0, 0, 0.5);
+    opacity: 1;
   }
   45% {
-    box-shadow:
-      0 0 0 2.5px #ff3226,
-      0 0 13px 4px rgba(255, 55, 30, 0.65),
-      0 3px 6px rgba(0, 0, 0, 0.5);
+    opacity: 0.62;
   }
   100% {
-    box-shadow:
-      0 0 0 2px rgba(255, 50, 38, 0.55),
-      0 0 6px 1px rgba(255, 55, 30, 0.25),
-      0 3px 6px rgba(0, 0, 0, 0.5);
+    opacity: 0;
   }
 }
 
@@ -2259,20 +2267,40 @@ html[data-low-performance='true'] .piece.setup-focus {
   animation: markerPulse 1.15s ease-in-out infinite;
 }
 
+/* 攻击红框的宽高在 Board 中与棋子共用 PIECE_W / PIECE_H，圆角跟随主题棋子，保证贴合实体棋子 */
 .move-marker.capture {
-  width: 44px;
-  height: 32px;
-  border-radius: 6px;
-  border: 2px solid #ff7058;
+  --capture-accent: #ff4a36;
+  border-radius: var(--piece-radius, 4px);
+  border: 2px solid var(--capture-accent);
   box-shadow:
-    0 0 10px rgba(255, 90, 60, 0.85),
-    inset 0 0 8px rgba(255, 90, 60, 0.35);
+    0 0 0 1.5px #ffffff,
+    0 0 10px 2px rgba(255, 74, 54, 0.82),
+    inset 0 0 8px rgba(255, 74, 54, 0.38);
   animation: markerPulse 0.9s ease-in-out infinite;
 }
 
-.move-marker.capture.vertical {
-  width: 32px;
-  height: 44px;
+/* 所有主题的攻击红框统一带持续外扩闪烁圈，周期与 markerPulse 一致为 0.9s */
+.move-marker.capture::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 2px solid var(--capture-accent);
+  box-shadow: 0 0 10px 2px rgba(255, 74, 54, 0.8);
+  pointer-events: none;
+  animation: captureRingPulse 0.9s ease-out infinite;
+}
+
+@keyframes captureRingPulse {
+  0% {
+    transform: scale(0.98);
+    opacity: 1;
+  }
+  70%,
+  100% {
+    transform: scale(1.34);
+    opacity: 0;
+  }
 }
 
 .slot-ghost {
@@ -3160,9 +3188,12 @@ html[data-low-performance='true'] .piece.setup-focus {
 
 .quick-chat-panel {
   position: absolute;
-  left: 0;
+  left: 156px;
   bottom: 40px;
   width: 300px;
+  max-height: 315px;
+  display: flex;
+  flex-direction: column;
   padding-bottom: 8px;
   border-radius: 8px;
   border: 1px solid #c6a25a;
@@ -3226,9 +3257,15 @@ html[data-low-performance='true'] .piece.setup-focus {
 }
 
 .quick-phrase-list {
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 330px;
   overflow-y: auto;
   padding: 5px 0;
+}
+
+.quick-chat-panel .quick-phrase-list {
+  max-height: none;
 }
 
 .quick-phrase-list button {
@@ -4733,6 +4770,7 @@ html[data-low-performance='true'] .piece.setup-focus {
     inset 0 1px 0 rgba(255, 255, 255, 0.12);
   animation: toastIn 0.2s ease-out;
   white-space: nowrap;
+  pointer-events: none;
 }
 
 @keyframes toastIn {
@@ -5316,7 +5354,7 @@ html[data-low-performance='true'] .piece.setup-focus {
   left: 50%;
   right: auto;
   top: auto;
-  bottom: calc(env(safe-area-inset-bottom) + 70px);
+  bottom: calc(env(safe-area-inset-bottom) + 94px);
   transform: translateX(-50%);
   width: min(340px, calc(100vw - 24px));
   max-height: calc(100dvh - 180px);
@@ -5502,12 +5540,25 @@ html[data-low-performance='true'] .piece.setup-focus {
 /* 竖屏顶部的提示与弹窗 */
 
 .scene.mobile .toast {
-  top: calc(env(safe-area-inset-top) + 10px);
+  top: 44%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   max-width: calc(100vw - 24px);
   font-size: 12.5px;
   line-height: 1.5;
   text-align: center;
   white-space: normal;
+  pointer-events: none;
+  animation: mobileToastFade 0.2s ease-out;
+}
+
+@keyframes mobileToastFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .scene.mobile .modal-backdrop {
@@ -5783,6 +5834,10 @@ html[data-low-performance='true'] .piece.setup-focus {
   .scene.mobile .ai-chip {
     display: none;
   }
+
+  .scene.mobile .quick-chat-panel {
+    max-height: calc(100dvh - 235px);
+  }
 }
 
 /* 手机横屏：棋盘在左，玩家与操作区在右 */
@@ -5831,6 +5886,13 @@ html[data-low-performance='true'] .piece.setup-focus {
 
   .scene.mobile .mobile-tools {
     gap: 5px;
+  }
+
+  .scene.mobile .quick-chat-panel {
+    left: calc((100vw - max(190px, 30vw)) / 2);
+    width: min(340px, calc(100vw - max(190px, 30vw) - 16px));
+    bottom: 10px;
+    max-height: calc(100dvh - 60px);
   }
 
   .scene.mobile .mobile-tool,
@@ -6008,6 +6070,44 @@ html[data-low-performance='true'] .piece.setup-focus {
   transform: translateX(-50%);
 }
 
+.scene.mobile .mobile-notice-stack {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  right: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  pointer-events: none;
+}
+
+.scene.mobile .mobile-notice-stack .battle-result-card {
+  position: static;
+  left: auto;
+  top: auto;
+  flex: none;
+  width: auto;
+  max-width: min(300px, 100%);
+  transform: none;
+}
+
+.scene.mobile .mobile-notice-stack .dialogue-layer.is-mobile {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  width: 100%;
+  padding: 0;
+  justify-content: center;
+}
+
+.scene.mobile .mobile-notice-stack .dialogue-bubble.is-mobile {
+  max-width: min(300px, 100%);
+  margin-top: 0;
+}
+
 .scene.mobile .battle-result-title {
   font-size: 11.5px;
   white-space: nowrap;
@@ -6020,12 +6120,104 @@ html[data-low-performance='true'] .piece.setup-focus {
   line-height: 1.25;
 }
 
+@media (orientation: portrait) and (max-height: 700px),
+  (orientation: landscape) and (max-height: 620px) {
+  .scene.mobile .mobile-notice-stack {
+    top: 2px;
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .scene.mobile .mobile-notice-stack .battle-result-card {
+    flex: 0 1 auto;
+    max-width: 42%;
+    padding: 3px 8px;
+  }
+
+  .scene.mobile .mobile-notice-stack .dialogue-layer.is-mobile {
+    width: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .scene.mobile .mobile-notice-stack .dialogue-bubble.is-mobile {
+    max-width: 100%;
+    padding: 3px 8px 4px;
+    font-size: 11px;
+  }
+
+  .scene.mobile .mobile-notice-stack .dialogue-speaker {
+    font-size: 9px;
+  }
+
+  .scene.mobile .mobile-notice-stack .dialogue-text {
+    line-height: 1.3;
+  }
+}
+
+/* 手机横屏：通知栈放到棋盘左侧留白，避免压住棋子与交叉点 */
+
+@media (orientation: landscape) and (max-height: 620px) {
+  .scene.mobile .mobile-notice-stack {
+    top: 50%;
+    left: 6px;
+    right: auto;
+    width: clamp(
+      64px,
+      calc(
+        (100vw - max(190px, 30vw) - min(calc(100vw - max(190px, 30vw)), calc(100dvh - 53px))) / 2 -
+          12px
+      ),
+      116px
+    );
+    transform: translateY(-50%);
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 5px;
+    padding: 0;
+  }
+
+  .scene.mobile .mobile-notice-stack .battle-result-card {
+    flex: none;
+    width: 100%;
+    max-width: 100%;
+    padding: 3px 4px;
+  }
+
+  .scene.mobile .mobile-notice-stack .dialogue-layer.is-mobile {
+    width: 100%;
+    flex: none;
+  }
+
+  .scene.mobile .mobile-notice-stack .dialogue-bubble.is-mobile {
+    width: 100%;
+    max-width: 100%;
+    padding: 3px 5px 4px;
+    font-size: 10px;
+  }
+
+  .scene.mobile .mobile-notice-stack .battle-result-title {
+    font-size: 10px;
+    white-space: normal;
+  }
+
+  .scene.mobile .mobile-notice-stack .battle-result-detail,
+  .scene.mobile .mobile-notice-stack .battle-result-hint {
+    font-size: 9px;
+  }
+}
+
 /* ---------------- 减少动画 / 低性能模式 ---------------- */
 
 html[data-animation='reduced'] .player-card.active,
 html[data-animation='reduced'] .player-card.setup-active,
 html[data-animation='reduced'] .piece.selected,
 html[data-animation='reduced'] .piece.last-move-flash,
+html[data-animation='reduced'] .piece-last-move-ring,
 html[data-animation='reduced'] .move-marker,
 html[data-animation='reduced'] .last-move-frame,
 html[data-animation='reduced'] .mobile-tool.has-unread,
@@ -6048,6 +6240,11 @@ html[data-animation='reduced'] .piece.selected {
   filter: brightness(1.04);
 }
 
+html[data-animation='reduced'] .move-marker.capture::after,
+html[data-animation='reduced'] .piece-last-move-ring {
+  display: none;
+}
+
 html[data-animation='reduced'] .piece.last-move-flash {
   box-shadow:
     0 0 0 2px #ff3226,
@@ -6060,6 +6257,7 @@ html[data-animation='reduced'] .piece.last-move-flash {
   .player-card.setup-active,
   .piece.selected,
   .piece.last-move-flash,
+  .piece-last-move-ring,
   .move-marker,
   .last-move-frame,
   .mobile-tool.has-unread,
@@ -6090,6 +6288,18 @@ html[data-animation='reduced'] .piece.last-move-flash {
       0 0 10px 3px rgba(255, 205, 80, 0.55),
       0 4px 8px rgba(0, 0, 0, 0.5);
     filter: brightness(1.04);
+  }
+
+  .move-marker.capture::after,
+  .piece-last-move-ring {
+    display: none;
+  }
+
+  .piece.last-move-flash {
+    box-shadow:
+      0 0 0 2px #ff3226,
+      0 0 8px 2px rgba(255, 55, 30, 0.45),
+      0 3px 6px rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -6124,6 +6334,7 @@ html[data-low-performance='true'] .player-card.active,
 html[data-low-performance='true'] .player-card.setup-active,
 html[data-low-performance='true'] .piece.selected,
 html[data-low-performance='true'] .piece.last-move-flash,
+html[data-low-performance='true'] .piece-last-move-ring,
 html[data-low-performance='true'] .move-marker,
 html[data-low-performance='true'] .last-move-frame,
 html[data-low-performance='true'] .mobile-tool.has-unread,
@@ -6163,6 +6374,11 @@ html[data-low-performance='true'] .piece.last-move-flash {
     0 0 0 2px #ff3226,
     0 0 8px 2px rgba(255, 55, 30, 0.45),
     0 3px 6px rgba(0, 0, 0, 0.5);
+}
+
+html[data-low-performance='true'] .move-marker.capture::after,
+html[data-low-performance='true'] .piece-last-move-ring {
+  display: none;
 }
 
 html[data-low-performance='true'] .scene::after {

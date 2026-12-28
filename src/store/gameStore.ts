@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { HUMAN_SEAT } from '../game/ai'
 import { chooseAiMoveAsync } from '../game/aiClient'
-import { AI_LAYOUT_SEATS, createAiGameLayouts, replaceAiSeats } from '../game/aiLayout'
+import { AI_LAYOUT_SEATS, createAiGameLayouts, createAiLayout, replaceAiSeats } from '../game/aiLayout'
 import {
   advanceTurnFrom,
   applyMove,
@@ -35,8 +35,6 @@ import {
 import { mergeOnlineTimeline } from '../game/onlineTimeline.ts'
 import { teamOf } from '../game/pieces'
 import {
-  createRandomLayout,
-  createRandomLayouts,
   evaluateLayoutRisks,
   fromRelativeLayout,
   layoutErrorsForNodes,
@@ -414,8 +412,7 @@ const nextGameInstanceId = (prefix: string) =>
 const initialProfiles = loadProfiles()
 const initialSettings = loadSettings()
 const initialAutosave = initialSettings.mode === 'online' ? null : loadAutosave()
-const initialLayouts =
-  initialSettings.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
+const initialLayouts = createAiGameLayouts()
 
 const startPartial = (
   layouts: Record<Seat, Layout>,
@@ -857,15 +854,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const state = get()
     if (!isSetupEditable(state)) return
     const { setupSeat, settings } = state
-    const nextLayout = createRandomLayout(setupSeat)
+    const nextLayout = createAiLayout(setupSeat)
     set(commitSetupLayout(state, nextLayout))
     playSound('move', settings)
   },
 
   randomizeAllAndStart: () => {
     const { settings, profiles, systemLogs } = get()
-    const layouts =
-      settings.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
+    const layouts = createAiGameLayouts()
     set({
       layouts,
       ...startPartial(layouts, settings, profiles, [...systemLogs, '四家已随机布阵']),
@@ -2027,7 +2023,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     // 离开联机模式时断开房间，并回到本地布阵
     if (modeChanged && current.settings.mode === 'online' && next.mode !== 'online') {
       leaveNetRoom()
-      const layouts = next.mode === 'ai' ? createAiGameLayouts() : createRandomLayouts()
+      const layouts = createAiGameLayouts()
       set({
         settings: next,
         stage: 'setup',
@@ -2596,7 +2592,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     leaveNetRoom()
     const settings = { ...state.settings, mode: 'hotseat' as const }
     saveSettings(settings)
-    const layouts = createRandomLayouts()
+    const layouts = createAiGameLayouts()
     set({
       settings,
       stage: 'setup',
@@ -2791,7 +2787,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           ? snapshotMine
           : state.roomStatus === 'setup' && Object.keys(localMine ?? {}).length > 0
             ? localMine
-            : createRandomLayout(you)
+            : createAiLayout(you)
       const layouts = { ...snapshot.layouts, [you]: mine }
       const request = snapshot.swapRequest ?? null
       const swapInvolved =

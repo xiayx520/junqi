@@ -1,4 +1,25 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+
+async function expectAiPoolOnlineLayout(page: Page) {
+  await expect(page.locator('.board .piece[data-node^="h"]')).toHaveCount(25)
+  const pieces = await page.locator('.board .piece[data-node^="h"]').evaluateAll((elements) =>
+    Object.fromEntries(
+      elements.map((element) => [
+        element.getAttribute('data-node') ?? '',
+        (element.getAttribute('title') ?? '').split('（')[0],
+      ]),
+    ),
+  )
+  const prefix = Object.keys(pieces)[0].slice(0, 2)
+  const mines = Object.entries(pieces)
+    .filter(([, type]) => type === '地雷')
+    .map(([node]) => node)
+  expect(mines).toHaveLength(3)
+  expect(mines.every((node) => node.startsWith(`${prefix}-1-`))).toBe(true)
+  const hqTypes = [`${prefix}-0-1`, `${prefix}-0-3`].map((node) => pieces[node])
+  expect(hqTypes.filter((type) => type === '军旗')).toHaveLength(1)
+  expect(hqTypes.filter((type) => type === '排长')).toHaveLength(1)
+}
 
 test('本地热座完成四家调度并进入对局', async ({ page }) => {
   await page.goto('/')
@@ -64,6 +85,8 @@ test('联机模式支持创建/加入房间、聊天与双方提交布阵', asyn
 
   await pageA.locator('.modal-close').click()
   await pageB.locator('.modal-close').click()
+  await expectAiPoolOnlineLayout(pageA)
+  await expectAiPoolOnlineLayout(pageB)
 
   const chatInput = pageA.getByPlaceholder('输入聊天内容，回车发送')
   await chatInput.fill('联机端到端测试消息')
