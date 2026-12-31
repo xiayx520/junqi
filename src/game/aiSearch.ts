@@ -565,14 +565,15 @@ const selectPuctChild = (
   return best
 }
 
-// 当前抽样世界的合法着法集合：必须同时校验当前回合、座位出局状态与真实走子规则
-const isMoveLegalForTurn = (
+// 抽样世界的合法着法集合：必须同时校验指定座位、座位出局状态与真实走子规则
+const isMoveLegalForSeat = (
   state: GameState,
   move: Move,
   targetsCache: Map<string, Set<string>>,
+  mover: Seat,
 ): boolean => {
   const piece = state.board[move.from]
-  if (!piece || piece.owner !== state.turn || state.eliminated[piece.owner]) return false
+  if (!piece || piece.owner !== mover || state.eliminated[piece.owner]) return false
   let targets = targetsCache.get(move.from)
   if (!targets) {
     targets = new Set(getLegalMoves(state, move.from).map((candidate) => candidate.to))
@@ -580,6 +581,12 @@ const isMoveLegalForTurn = (
   }
   return targets.has(move.to)
 }
+
+const isMoveLegalForTurn = (
+  state: GameState,
+  move: Move,
+  targetsCache: Map<string, Set<string>>,
+): boolean => isMoveLegalForSeat(state, move, targetsCache, state.turn)
 
 // 共享树子节点在当前世界全部非法时，从当前世界合法着法动态补齐候选：
 // 先提升 pending 中合法的候选，再从合法着法里按快速评分取前几个建立新子节点。
@@ -660,17 +667,25 @@ export const runPuctSimulation = (
   let noMoveGuard = 0
 
   while (state.winner === null && node.depth < maxDepth) {
-    if (node.depth > 0 && node.children && node.children.length > 0) {
+    const isRoot = node.depth === 0
+    if (!isRoot && node.children && node.children.length > 0) {
       growPuctNode(node)
     }
-    const maximizing = teamOfSeat(state, state.turn) === rootTeam
+    // 根层轮到根座位本方（rootTeam），不依赖模拟世界里的 state.turn；内部节点按当前回合方阵营判定
+    const maximizing = isRoot
+      ? teamOfSeat(state, seat) === rootTeam
+      : teamOfSeat(state, state.turn) === rootTeam
     const legalTargets = new Map<string, Set<string>>()
+    const legalCheck = isRoot
+      ? (move: Move) => isMoveLegalForSeat(state, move, legalTargets, seat)
+      : (move: Move) => isMoveLegalForTurn(state, move, legalTargets)
     let child = node.children?.length
-      ? selectPuctChild(node, rng, puctC, maximizing, (move) =>
-          isMoveLegalForTurn(state, move, legalTargets),
-        )
+      ? selectPuctChild(node, rng, puctC, maximizing, legalCheck)
       : null
     if (!child) {
+      // 根节点子节点只来自根座位的合法着法：根层不动态补入当前回合方着法；
+      // 抽样世界中根子着法全部失效时直接结束本次模拟，沿用静态估值。
+      if (isRoot) break
       const legalMoves = getAllLegalMoves(state, state.turn)
       if (legalMoves.length === 0) {
         if (noMoveGuard >= 8) break
@@ -684,19 +699,22 @@ export const runPuctSimulation = (
         }
         continue
       }
-      if (!node.expanded && node.depth > 0) {
+      if (!node.expanded) {
         expandPuctNode(node, state, PUCT_BRANCH, tuning, legalMoves)
       } else {
         addDynamicLegalChildren(node, state, legalMoves, tuning)
       }
       legalTargets.clear()
-      child = selectPuctChild(node, rng, puctC, maximizing, (move) =>
-        isMoveLegalForTurn(state, move, legalTargets),
-      )
+      child = selectPuctChild(node, rng, puctC, maximizing, legalCheck)
       if (!child) break
     }
     if (!child.move) break
-    state = applyFast(state, child.move)
+    if (isRoot) {
+      // 根着法属于 seat：先把模拟世界回合对齐到 seat，走子后再按正式轮转结算
+      state = applyFast({ ...state, turn: seat }, child.move)
+    } else {
+      state = applyFast(state, child.move)
+    }
     node = child
     path.push(node)
   }

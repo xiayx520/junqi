@@ -5,10 +5,22 @@ import {
   isReplayEventKind,
   type ReplayEvent,
 } from '../game/replayAnalysis'
+import {
+  MAX_COMMENT_LENGTH,
+  MAX_EVENT_TEXT_LENGTH,
+  MAX_REPLAY_NAME_LENGTH,
+  normalizePlayerNames,
+  normalizeTimestamp,
+  normalizeDisplayName,
+  truncateGrapheme,
+} from './text'
 
 export const REPLAY_ARCHIVE_KEY = 'junqi.replays.v1'
 export const REPLAY_ARCHIVE_LIMIT = 12
-export const REPLAY_NAME_MAX_LENGTH = 24
+export const REPLAY_NAME_MAX_LENGTH = MAX_REPLAY_NAME_LENGTH
+// 导入复盘的安全上限：单文件体积与时间线帧数，避免超大文件进入内存 / 撑爆配额
+export const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024
+export const MAX_IMPORT_TIMELINE_FRAMES = 500
 
 export type ReplayArchiveMode = 'hotseat' | 'ai' | 'online' | 'import'
 export type ReplayArchiveWinner = Team | 'draw' | null
@@ -77,10 +89,8 @@ export const defaultReplayName = (
   )}:${pad2(date.getMinutes())}`
 }
 
-export const normalizeReplayName = (name: string, fallback = '未命名对局'): string => {
-  const trimmed = name.trim().slice(0, REPLAY_NAME_MAX_LENGTH)
-  return trimmed || fallback
-}
+export const normalizeReplayName = (name: string, fallback = '未命名对局'): string =>
+  normalizeDisplayName(name, MAX_REPLAY_NAME_LENGTH, fallback)
 
 export const nextReplayId = (
   existing: readonly ArchivedReplay[],
@@ -109,7 +119,7 @@ export const normalizeReplayComments = (
     if (!Number.isInteger(step) || step < 0) continue
     if (maxStep !== undefined && step > maxStep) continue
     if (typeof value !== 'string') continue
-    const text = value.trim()
+    const text = truncateGrapheme(value.trim(), MAX_COMMENT_LENGTH)
     if (text) comments[step] = text
   }
   return comments
@@ -123,7 +133,7 @@ export const normalizeArchiveEvents = (
   const events: ReplayEvent[] = []
   raw.forEach((item, index) => {
     if (!isRecord(item) || typeof item.text !== 'string') return
-    const text = item.text.trim()
+    const text = truncateGrapheme(item.text.trim(), MAX_EVENT_TEXT_LENGTH)
     if (!text) return
     const step = Math.max(
       0,
@@ -161,21 +171,12 @@ const normalizeEntry = (raw: unknown): ArchivedReplay | null => {
   if (typeof raw.id !== 'string' || !raw.id.trim()) return null
   const timeline = normalizeTimeline(raw.timeline)
   if (!timeline) return null
-  const createdAt =
-    typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)
-      ? raw.createdAt
-      : 0
+  const createdAt = normalizeTimestamp(raw.createdAt) ?? 0
   const mode =
     typeof raw.mode === 'string' && (MODES as readonly string[]).includes(raw.mode)
       ? (raw.mode as ReplayArchiveMode)
       : 'hotseat'
-  const playerNames = Array.isArray(raw.playerNames)
-    ? raw.playerNames
-        .filter((name): name is string => typeof name === 'string')
-        .map((name) => name.trim())
-        .filter(Boolean)
-        .slice(0, 4)
-    : []
+  const playerNames = normalizePlayerNames(raw.playerNames)
   const events = normalizeArchiveEvents(raw.events, timeline.length - 1)
   const maxStep = timeline.length - 1
   const entry: ArchivedReplay = {
@@ -277,7 +278,7 @@ export const createArchivedReplay = (
     ),
     createdAt,
     mode: input.mode,
-    playerNames: input.playerNames.map((name) => name.trim()).filter(Boolean).slice(0, 4),
+    playerNames: normalizePlayerNames(input.playerNames),
     moveCount: Math.max(0, Math.round(input.moveCount)),
     winner: normalizeArchiveWinner(input.winner),
     favorite: input.favorite === true,
@@ -310,7 +311,7 @@ export const renameArchivedReplay = (
   id: string,
   name: string,
 ): ArchivedReplay[] => {
-  const trimmed = name.trim().slice(0, REPLAY_NAME_MAX_LENGTH)
+  const trimmed = truncateGrapheme(name.trim(), MAX_REPLAY_NAME_LENGTH)
   if (!trimmed) return [...replays]
   return replays.map((item) => (item.id === id ? { ...item, name: trimmed } : item))
 }
@@ -354,12 +355,33 @@ export const loadReplayArchive = (): ArchivedReplay[] => {
   }
 }
 
-export const saveReplayArchive = (replays: readonly ArchivedReplay[]): void => {
+export const saveReplayArchive = (replays: readonly ArchivedReplay[]): boolean => {
   const storage = archiveStorage()
-  if (!storage) return
+  if (!storage) return false
   try {
     storage.setItem(REPLAY_ARCHIVE_KEY, JSON.stringify(replays))
+    return true
   } catch {
-    // 忽略隐私模式或容量不足导致的保存失败
+    return false
   }
+}
+
+// 归档总体积预算：超出时优先淘汰最旧的非收藏条目，缓解持续收录复盘撑爆 localStorage
+export const ARCHIVE_BYTE_BUDGET = 4.5 * 1024 * 1024
+
+export const pruneArchiveByBudget = (
+  replays: readonly ArchivedReplay[],
+  budget: number = ARCHIVE_BYTE_BUDGET,
+): ArchivedReplay[] => {
+  const kept = [...replays].sort((a, b) => b.createdAt - a.createdAt)
+  const removable = kept.filter((item) => !item.favorite)
+  let estimate = JSON.stringify(kept).length
+  while (estimate > budget && removable.length > 0) {
+    const oldest = removable.pop()
+    if (!oldest) break
+    const index = kept.indexOf(oldest)
+    if (index >= 0) kept.splice(index, 1)
+    estimate = JSON.stringify(kept).length
+  }
+  return kept
 }

@@ -14,7 +14,9 @@ import {
   roadEdges,
 } from '../game/board'
 import { HUMAN_SEAT } from '../game/ai'
+import { PIECE_DEFS } from '../game/pieces'
 import { canSeePiece } from '../game/view'
+import { describeNode } from '../ui/boardA11y'
 import type { Board as BoardState, BoardNode, Piece, RailEdge, Seat, Vec } from '../game/types'
 import { useJunqi, visibleLayoutErrorNodes, type BoardEffect } from '../store/gameStore'
 import {
@@ -456,6 +458,7 @@ interface NodeHitHandlers {
   onContextMenu: (event: MouseEvent<HTMLButtonElement>, nodeId: string) => void
   onMouseEnter: (nodeId: string) => void
   onMouseLeave: (nodeId: string) => void
+  onFocus: (nodeId: string) => void
 }
 
 // 落点按钮：props 全部稳定，悬停/选子引起的重渲染不会重新渲染 129 个按钮
@@ -464,18 +467,23 @@ const NodeHit = memo(function NodeHit({
   x,
   y,
   handlers,
+  ariaLabel,
+  tabIndex,
 }: {
   nodeId: string
   x: number
   y: number
   handlers: NodeHitHandlers
+  ariaLabel: string
+  tabIndex: number
 }) {
   return (
     <button
       type="button"
       className="node-hit"
       data-node={nodeId}
-      aria-label="棋盘落点"
+      aria-label={ariaLabel}
+      tabIndex={tabIndex}
       style={{
         left: x - NODE_HIT / 2,
         top: y - NODE_HIT / 2,
@@ -491,6 +499,7 @@ const NodeHit = memo(function NodeHit({
       onContextMenu={(event) => handlers.onContextMenu(event, nodeId)}
       onMouseEnter={() => handlers.onMouseEnter(nodeId)}
       onMouseLeave={() => handlers.onMouseLeave(nodeId)}
+      onFocus={() => handlers.onFocus(nodeId)}
     />
   )
 })
@@ -618,6 +627,8 @@ export const Board = memo(function Board() {
   )
   const [markTarget, setMarkTarget] = useState<{ nodeId: string; pieceId: string } | null>(null)
   const [hoveredNode, setHoveredNode] = useState<string | null>(null)
+  // 棋盘落点使用 roving tabindex：同一时刻只有一个落点进入 Tab 序，避免 129 个重复停靠点
+  const [rovingNodeId, setRovingNodeId] = useState<string | null>(null)
   const [setupDrag, setSetupDrag] = useState<{
     from: string
     x: number
@@ -890,6 +901,7 @@ export const Board = memo(function Board() {
     (nodeId: string) => setHoveredNode((current) => (current === nodeId ? null : current)),
     [],
   )
+  const handleNodeFocus = useCallback((nodeId: string) => setRovingNodeId(nodeId), [])
   const nodeHitHandlers = useMemo<NodeHitHandlers>(
     () => ({
       onClick: handleNodeClick,
@@ -901,6 +913,7 @@ export const Board = memo(function Board() {
       onContextMenu: handleContextMenu,
       onMouseEnter: handleNodeEnter,
       onMouseLeave: handleNodeLeave,
+      onFocus: handleNodeFocus,
     }),
     [
       handleNodeClick,
@@ -912,6 +925,7 @@ export const Board = memo(function Board() {
       handleContextMenu,
       handleNodeEnter,
       handleNodeLeave,
+      handleNodeFocus,
     ],
   )
 
@@ -1094,6 +1108,10 @@ export const Board = memo(function Board() {
     lastMove && displayGame?.record?.outcome === 'bothDie' ? positions[lastMove.to] : null
   const emptyTargetFrameVertical = lastMove ? isVerticalNode(lastMove.to) : false
 
+  const defaultNodeId = nodes[0]?.id ?? null
+  const tabbableNodeId =
+    rovingNodeId && nodesById[rovingNodeId] ? rovingNodeId : defaultNodeId
+
   return (
     <>
       <div
@@ -1101,10 +1119,12 @@ export const Board = memo(function Board() {
         className={`board stage-${stage}${handoff ? ' is-handoff' : ''}${
           replayBackward ? ' is-replay-back' : ''
         }${setupDrag ? ' is-setup-dragging' : ''}`}
+        role="group"
+        aria-label="军棋棋盘"
         style={{ left: BOARD_LEFT, top: BOARD_TOP, width: BOARD_SIZE, height: BOARD_SIZE }}
       >
       <div className="board-emblem" aria-hidden="true">
-        <svg viewBox="0 0 220 220">
+        <svg viewBox="0 0 220 220" aria-hidden="true" focusable="false">
           <circle cx="110" cy="110" r="94" fill="none" stroke="#d8ca8c" strokeWidth="1.2" strokeDasharray="2 7" />
           <circle cx="110" cy="110" r="76" fill="none" stroke="#d8ca8c" strokeWidth="1.6" opacity="0.75" />
           <path
@@ -1199,6 +1219,16 @@ export const Board = memo(function Board() {
 
       {nodes.map((node: BoardNode) => {
         const p = positions[node.id]
+        const hitPiece = displayBoard[node.id]
+        const pieceLabel = hitPiece
+          ? isPieceFaceUp(hitPiece)
+            ? PIECE_DEFS[hitPiece.type].name
+            : '未知棋子'
+          : null
+        const ariaLabel = describeNode(
+          { seat: node.seat, row: node.r, col: node.c, kind: node.kind },
+          pieceLabel,
+        )
         return (
           <NodeHit
             key={`hit-${node.id}`}
@@ -1206,6 +1236,8 @@ export const Board = memo(function Board() {
             x={p.x}
             y={p.y}
             handlers={nodeHitHandlers}
+            ariaLabel={ariaLabel}
+            tabIndex={node.id === tabbableNodeId ? 0 : -1}
           />
         )
       })}

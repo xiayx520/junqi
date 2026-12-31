@@ -89,7 +89,9 @@ describe('SQLite 联机持久化', () => {
     expect(restored.timeline).toEqual([])
     expect(restored.seats[0]?.connected).toBe(false)
     expect(normalizeRestoredRoom(restored)).toBe(true)
-    expect(restored.timeline).toHaveLength(1)
+    expect(restored.timeline).toHaveLength(2)
+    expect(restored.timeline[0]?.moveCount).toBe(0)
+    expect(restored.timeline[1]?.moveCount).toBe(1)
     expect(restored.game?.moveCount).toBe(1)
   })
 
@@ -161,6 +163,50 @@ describe('SQLite 联机持久化', () => {
     }))
     const loaded = openStore(dir).load()
     expect(loaded?.rooms.map((room) => room.id)).toEqual(['AAAA'])
+  })
+
+  it('残缺房间行在读取层被跳过，不影响其他房间恢复（SRV-05）', () => {
+    const dir = makeDir()
+    const room = createPlayRoom()
+    const store = openStore(dir)
+    store.saveNow(() => ({
+      schemaVersion: PERSIST_SCHEMA_VERSION,
+      rulesVersion: RULES_VERSION,
+      rooms: [room],
+      ratings: {},
+    }))
+    const db = new DatabaseSync(join(dir, 'junqi.sqlite'))
+    db.prepare('INSERT INTO rooms (id, data) VALUES (?, ?)').run(
+      'BAD1',
+      JSON.stringify({ id: 'BAD1', status: 'play', seats: [null] }),
+    )
+    db.close()
+    const reopened = openStore(dir)
+    const loaded = reopened.load()
+    expect(loaded?.rooms.map((item) => item.id)).toEqual(['PERS'])
+  })
+
+  it('flush 落盘失败返回 false，解除故障后重试成功（SRV-12）', () => {
+    const dir = makeDir()
+    const room = createRoom('FFFF', TOKENS[0], NAMES[0], 'dark')
+    const store = openStore(dir)
+    const provider = () => ({
+      schemaVersion: PERSIST_SCHEMA_VERSION,
+      rulesVersion: RULES_VERSION,
+      rooms: [room],
+      ratings: {},
+    })
+    expect(store.saveNow(provider)).toBe(true)
+    const db = new DatabaseSync(join(dir, 'junqi.sqlite'))
+    db.exec(`
+      CREATE TRIGGER fail_update BEFORE UPDATE ON rooms
+      WHEN OLD.id = 'FFFF' BEGIN SELECT RAISE(ABORT, 'locked'); END;
+    `)
+    sendChat(room, TOKENS[0], '写入失败')
+    expect(store.saveNow(provider)).toBe(false)
+    db.exec('DROP TRIGGER fail_update')
+    db.close()
+    expect(store.saveNow(provider)).toBe(true)
   })
 
   it('事务失败后保留脏快照，下次 flush 自动重试', () => {

@@ -2,6 +2,7 @@ import { memo } from 'react'
 import { findUnlockItem } from '../content/unlocks'
 import { deriveSeatEmotions } from '../game/emotions'
 import { useJunqi } from '../store/gameStore'
+import { useDialogFocus } from '../ui/useDialogFocus'
 import { Avatar } from './Avatar'
 import { UnlockGlyph } from './UnlockGlyph'
 
@@ -20,6 +21,10 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
   const cancelDispatch = useJunqi((state) => state.cancelDispatch)
   const handoffSeat = handoff?.seat ?? 0
   const equipped = useJunqi((state) => state.progress.equipped[handoffSeat])
+  const { ref } = useDialogFocus<HTMLDivElement>({
+    open: handoff !== null,
+    onClose: dismissHandoff,
+  })
   if (!handoff) return null
   const profile = profiles.find((item) => item.seat === handoff.seat)
   const dispatchedProfile =
@@ -39,7 +44,14 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
   const avatarMotion = avatarAnimate && animationLevel !== 'reduced' && !lowPerformanceMode
 
   return (
-    <div className="handoff">
+    <div
+      ref={ref}
+      className="handoff"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="handoff-title"
+      aria-describedby="handoff-tip"
+    >
       <div
         className={`handoff-panel${equipped.frame ? ` ${equipped.frame}` : ''}`}
       >
@@ -58,7 +70,7 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
         {dispatchedProfile && (
           <div className="handoff-done">✓ {dispatchedProfile.name} 完成调度</div>
         )}
-        <h2>请将设备交给</h2>
+        <h2 id="handoff-title">请将设备交给</h2>
         <div className="handoff-avatar">
           <Avatar variant={profile?.avatar ?? 0} emotion={emotion} animate={avatarMotion} />
         </div>
@@ -66,7 +78,7 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
         <div className="handoff-role">
           {handoff.kind === 'setup' ? '请布置你的阵型' : '轮到你行棋了'}
         </div>
-        <p className="handoff-tip">
+        <p className="handoff-tip" id="handoff-tip">
           {handoff.kind === 'setup'
             ? '上一位玩家已完成调度，请下一位继续布阵。'
             : visibility === 'open'

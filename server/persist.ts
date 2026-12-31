@@ -64,6 +64,25 @@ const safeRatings = (ratings: Record<string, number>): Record<string, number> =>
   return result
 }
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// 读取层做浅结构校验：残缺行直接跳过，避免把非法结构带到恢复阶段。
+const isValidPersistedRoom = (parsed: unknown): parsed is JunqiRoom => {
+  if (!isPlainRecord(parsed)) return false
+  if (typeof parsed.id !== 'string' || !parsed.id) return false
+  if (!Array.isArray(parsed.seats) || parsed.seats.length !== 4) return false
+  for (const slot of parsed.seats) {
+    if (slot === null) continue
+    if (!isPlainRecord(slot) || typeof slot.token !== 'string' || typeof slot.name !== 'string') {
+      return false
+    }
+  }
+  return (
+    parsed.status === 'setup' || parsed.status === 'play' || parsed.status === 'end'
+  )
+}
+
 export class Persistence {
   private readonly dbPath: string
   private readonly debounceMs: number
@@ -175,12 +194,7 @@ export class Persistence {
       this.savedRooms.forEach((data) => {
         try {
           const parsed = JSON.parse(data) as JunqiRoom
-          if (
-            parsed &&
-            typeof parsed.id === 'string' &&
-            Array.isArray(parsed.seats) &&
-            parsed.seats.length === 4
-          ) {
+          if (isValidPersistedRoom(parsed)) {
             rooms.push(parsed)
           }
         } catch {
@@ -205,8 +219,8 @@ export class Persistence {
     }
   }
 
-  private write(state: PersistedState) {
-    if (!this.db || !this.statements) return
+  private write(state: PersistedState): boolean {
+    if (!this.db || !this.statements) return true
     this.primeSnapshot()
     const currentRooms = new Map<string, string>()
     state.rooms.forEach((room) => {
@@ -234,7 +248,7 @@ export class Persistence {
       !schemaChanged &&
       !rulesChanged
     ) {
-      return
+      return true
     }
 
     const savedAt = String(Date.now())
@@ -259,6 +273,7 @@ export class Persistence {
     this.savedMeta.set('schema_version', String(PERSIST_SCHEMA_VERSION))
     this.savedMeta.set('rules_version', String(state.rulesVersion))
     this.savedMeta.set('saved_at', savedAt)
+    return true
   }
 
   // 防抖保存：走子、聊天等高频操作合并写入
@@ -273,23 +288,25 @@ export class Persistence {
     this.timer.unref?.()
   }
 
-  // 立即保存：令牌轮换、结算、进出房间、服务关闭等关键节点
-  saveNow(provider: () => PersistedState) {
+  // 立即保存：令牌轮换、结算、进出房间、服务关闭等关键节点；返回是否落盘成功
+  saveNow(provider: () => PersistedState): boolean {
     this.provider = provider
-    this.flush()
+    return this.flush()
   }
 
-  flush() {
+  flush(): boolean {
     if (this.timer) {
       clearTimeout(this.timer)
       this.timer = null
     }
-    if (this.closed || !this.provider) return
+    if (this.closed || !this.provider) return true
     try {
       this.write(this.provider())
+      return true
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       this.warnOnce(`[junqi] 写入 SQLite 失败：${reason}`)
+      return false
     }
   }
 

@@ -5,6 +5,7 @@ import {
   type ServerMessage,
   type Snapshot,
 } from './protocol'
+import { MAX_PLAYER_NAME_LENGTH, truncateGrapheme } from '../lib/text'
 
 export type NetStatus = 'idle' | 'connecting' | 'open' | 'closed'
 
@@ -100,7 +101,7 @@ export const getOnlineName = (): string => {
 }
 
 export const setOnlineName = (name: string) => {
-  const trimmed = name.trim().slice(0, 8)
+  const trimmed = truncateGrapheme(name.trim(), MAX_PLAYER_NAME_LENGTH)
   if (!trimmed) return
   try {
     localStorage.setItem(NAME_KEY, trimmed)
@@ -254,7 +255,7 @@ export const forgetRoom = () => {
   }
 }
 
-export const leaveRoom = (notifyServer = true) => {
+const teardownConnection = (notifyServer: boolean) => {
   shouldReconnect = false
   retryCount = 0
   if (reconnectTimer !== undefined) {
@@ -267,15 +268,25 @@ export const leaveRoom = (notifyServer = true) => {
   queue = []
   awaitingSnapshot = false
   currentRoom = null
+  const closing = socket
+  socket = null
+  closing?.close()
+  setStatus('idle')
+}
+
+export const leaveRoom = (notifyServer = true) => {
+  teardownConnection(notifyServer)
   try {
     localStorage.removeItem(ROOM_KEY)
   } catch {
     // 忽略存储失败
   }
-  const closing = socket
-  socket = null
-  closing?.close()
-  setStatus('idle')
+}
+
+// 同一座位在其他标签页接管后，旧标签页只断开自身连接与内存房间上下文，
+// 保留共享 localStorage 中的房间重连记录与设置，避免覆盖新标签页的联机状态。
+export const detachRoom = () => {
+  teardownConnection(false)
 }
 
 export const restoreSession = (enabled: boolean) => {

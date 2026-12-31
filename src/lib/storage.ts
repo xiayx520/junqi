@@ -3,12 +3,14 @@ import type {
   BattleFxLevel,
   PieceFontSize,
   PlayerProfile,
+  Seat,
   Settings,
   VolumeSettings,
 } from '../game/types'
 import { normalizeThemeId } from '../theme/themes'
 import { emptyProgress, normalizeProgress, type PlayerProgress } from './progress'
 import { normalizeSavedLayouts, type SavedLayout } from './layoutLibrary'
+import { normalizeDisplayName } from './text'
 
 export type { SavedLayout } from './layoutLibrary'
 
@@ -74,9 +76,21 @@ export const DEFAULT_PLAYERS: PlayerProfile[] = [
   { seat: 3, name: '听雨', score: 0, games: 0, wins: 0, avatar: 3 },
 ]
 
-const readJson = <T,>(key: string, fallback: T): T => {
+// 部分受限环境（禁用站点数据 / 受限 iframe）访问 localStorage 本身会抛 SecurityError，
+// 此处统一兜底为 null，避免 getter 异常冲出到首屏渲染。
+const safeStorage = (): Storage | null => {
   try {
-    const raw = localStorage.getItem(key)
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
+const readJson = <T,>(key: string, fallback: T): T => {
+  const target = safeStorage()
+  if (!target) return fallback
+  try {
+    const raw = target.getItem(key)
     if (!raw) return fallback
     return JSON.parse(raw) as T
   } catch {
@@ -84,11 +98,15 @@ const readJson = <T,>(key: string, fallback: T): T => {
   }
 }
 
-const writeJson = (key: string, value: unknown) => {
+// 返回写入是否成功：调用方据此决定是否提示保存失败 / 回滚内存状态，而不是静默假成功。
+const writeJson = (key: string, value: unknown): boolean => {
+  const target = safeStorage()
+  if (!target) return false
   try {
-    localStorage.setItem(key, JSON.stringify(value))
+    target.setItem(key, JSON.stringify(value))
+    return true
   } catch {
-    // 忽略存储失败（隐私模式等）
+    return false
   }
 }
 
@@ -125,7 +143,7 @@ export const normalizeSettings = (raw: unknown): Settings => {
     ),
     aiTimeBudgetMs:
       typeof budget === 'number' && Number.isFinite(budget) && budget > 0
-        ? Math.round(budget)
+        ? Math.min(60_000, Math.max(50, Math.round(budget)))
         : DEFAULT_SETTINGS.aiTimeBudgetMs,
     colorBlindAssist: bool('colorBlindAssist', DEFAULT_SETTINGS.colorBlindAssist),
     animationLevel: oneOf<AnimationLevel>(
@@ -168,22 +186,58 @@ export const loadSettings = (): Settings => {
   return migrated
 }
 
-export const saveSettings = (settings: Settings) => {
+export const saveSettings = (settings: Settings): boolean =>
   writeJson(SETTINGS_KEY_V2, normalizeSettings(settings))
-}
 
-export const loadProfiles = (): PlayerProfile[] => {
-  const saved = readJson<PlayerProfile[]>(PROFILES_KEY, [])
+const isValidSeat = (value: unknown): value is Seat =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 3
+
+const nonNegativeInt = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : 0
+
+// 逐字段校验 / 回退：非数组、null 节点、对象型 name、字符串数值等损坏数据不再击穿渲染或污染统计
+export const normalizeProfiles = (raw: unknown): PlayerProfile[] => {
+  const saved = Array.isArray(raw) ? raw : []
   return DEFAULT_PLAYERS.map((base) => {
-    const found = saved.find((item) => item.seat === base.seat)
-    return found ? { ...base, ...found } : { ...base }
+    const found = saved.find(
+      (item): item is Record<string, unknown> =>
+        typeof item === 'object' && item !== null && isValidSeat(item.seat) && item.seat === base.seat,
+    )
+    if (!found) return { ...base }
+    const avatar =
+      typeof found.avatar === 'number' &&
+      Number.isInteger(found.avatar) &&
+      found.avatar >= 0 &&
+      found.avatar <= 3
+        ? found.avatar
+        : base.avatar
+    return {
+      seat: base.seat,
+      name: normalizeDisplayName(found.name, 8, base.name),
+      score: nonNegativeInt(found.score),
+      games: nonNegativeInt(found.games),
+      wins: nonNegativeInt(found.wins),
+      avatar,
+    }
   })
 }
 
-export const saveProfiles = (profiles: PlayerProfile[]) => writeJson(PROFILES_KEY, profiles)
+export const loadProfiles = (): PlayerProfile[] =>
+  normalizeProfiles(readJson<unknown>(PROFILES_KEY, null))
 
+export const saveProfiles = (profiles: PlayerProfile[]): boolean =>
+  writeJson(PROFILES_KEY, profiles)
+
+// 重置战绩只清零 score/games/wins，保留用户自定义昵称与头像；旧版全量恢复默认档案的行为已废弃
 export const resetProfiles = (): PlayerProfile[] => {
-  const fresh = DEFAULT_PLAYERS.map((item) => ({ ...item }))
+  const fresh = loadProfiles().map((profile) => ({
+    ...profile,
+    score: 0,
+    games: 0,
+    wins: 0,
+  }))
   saveProfiles(fresh)
   return fresh
 }
@@ -193,9 +247,8 @@ export const loadProgress = (): PlayerProgress => {
   return raw === null ? emptyProgress() : normalizeProgress(raw)
 }
 
-export const saveProgress = (progress: PlayerProgress) => {
+export const saveProgress = (progress: PlayerProgress): boolean =>
   writeJson(PROGRESS_KEY, normalizeProgress(progress))
-}
 
 export const resetProgress = (): PlayerProgress => {
   const fresh = emptyProgress()
@@ -206,7 +259,8 @@ export const resetProgress = (): PlayerProgress => {
 export const loadSavedLayouts = (): SavedLayout[] =>
   normalizeSavedLayouts(readJson<unknown>(LAYOUTS_KEY, []))
 
-export const saveSavedLayouts = (layouts: SavedLayout[]) => writeJson(LAYOUTS_KEY, layouts)
+export const saveSavedLayouts = (layouts: SavedLayout[]): boolean =>
+  writeJson(LAYOUTS_KEY, layouts)
 
 export const downloadJson = (filename: string, value: unknown) => {
   const blob = new Blob([JSON.stringify(value, null, 2)], {

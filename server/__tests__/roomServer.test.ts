@@ -327,6 +327,172 @@ describe('WebSocket 网关边界', () => {
     )
   })
 
+  it('同一连接同房换令牌重入先释放旧座位，不产生幽灵占位（SRV-02）', async () => {
+    const a = await openClient()
+    const b = await openClient()
+    const queues = new Map<WebSocket, ServerMessage[]>()
+    for (const ws of [a, b]) {
+      const queue: ServerMessage[] = []
+      queues.set(ws, queue)
+      ws.on('message', (raw) => queue.push(JSON.parse(raw.toString()) as ServerMessage))
+    }
+    const waitFor = async (ws: WebSocket, predicate: (message: ServerMessage) => boolean) => {
+      await vi.waitFor(
+        () => expect(queues.get(ws)!.findLast(predicate)).toBeTruthy(),
+        { timeout: 5000, interval: 10 },
+      )
+      return queues.get(ws)!.findLast(predicate)!
+    }
+
+    a.send(
+      JSON.stringify({ type: 'create', name: '甲', visibility: 'open', token: 'ghost-a', version: RULES_VERSION }),
+    )
+    const roomId = String(
+      ((await waitFor(a, (m) => m.type === 'snapshot')) as Snapshot).roomId,
+    )
+    b.send(
+      JSON.stringify({ type: 'join', roomId, name: '乙', token: 'ghost-b', version: RULES_VERSION }),
+    )
+    await waitFor(b, (m) => m.type === 'snapshot' && m.roomId === roomId)
+
+    // 同一连接用新令牌再次加入同房：旧座位必须被释放，不能留下在线幽灵
+    a.send(
+      JSON.stringify({ type: 'join', roomId, name: '甲新', token: 'ghost-a-2', version: RULES_VERSION }),
+    )
+    await vi.waitFor(
+      () => {
+        const latest = queues.get(a)!.findLast((m) => m.type === 'snapshot') as Snapshot | undefined
+        expect(latest?.seats[0]).toBeNull()
+      },
+      { timeout: 5000, interval: 10 },
+    )
+    const snapshotA = queues.get(a)!.findLast((m) => m.type === 'snapshot') as Snapshot
+    expect(snapshotA.seats.filter((seat) => seat !== null)).toHaveLength(2)
+    expect(snapshotA.seats[0]).toBeNull()
+
+    a.send(JSON.stringify({ type: 'rooms' }))
+    const list = (await receive(a)) as { rooms: Array<{ id: string; players: number }> }
+    expect(list.rooms.find((room) => room.id === roomId)?.players).toBe(2)
+  })
+
+  it('同一连接同房换旁观令牌重入先释放旧旁观槽位（SRV-02）', async () => {
+    const owner = await openClient()
+    const spec = await openClient()
+    const ownerQueue: ServerMessage[] = []
+    owner.on('message', (raw) => ownerQueue.push(JSON.parse(raw.toString()) as ServerMessage))
+    const waitOwner = async (predicate: (s: Snapshot) => boolean) => {
+      await vi.waitFor(
+        () => {
+          const latest = ownerQueue.findLast((m) => m.type === 'snapshot') as Snapshot | undefined
+          expect(latest && predicate(latest)).toBe(true)
+        },
+        { timeout: 5000, interval: 10 },
+      )
+    }
+    owner.send(
+      JSON.stringify({ type: 'create', name: '房主', visibility: 'open', token: 'spec-host', version: RULES_VERSION }),
+    )
+    await waitOwner(() => true)
+    const roomId = ownerQueue.findLast((m) => m.type === 'snapshot')!.roomId
+
+    spec.send(
+      JSON.stringify({ type: 'join', roomId, name: '旁观', token: 'spec-old', spectate: true, version: RULES_VERSION }),
+    )
+    await waitOwner((snapshot) => snapshot.spectators.length === 1)
+    // 换令牌再次旁观：旧旁观槽位被释放，不会留下离线幽灵
+    spec.send(
+      JSON.stringify({ type: 'join', roomId, name: '旁观', token: 'spec-new', spectate: true, version: RULES_VERSION }),
+    )
+    await waitOwner((snapshot) => snapshot.spectators.length === 1 && snapshot.spectators[0]?.connected === true)
+    const snapshot = ownerQueue.findLast((m) => m.type === 'snapshot') as Snapshot
+    expect(snapshot.spectators).toHaveLength(1)
+    expect(snapshot.spectators[0]?.name).toBe('旁观')
+  })
+
+  it('失败请求不占用 actionId，同 id 重试合法请求会执行（SRV-11）', async () => {
+    const ws = await openClient()
+    const queue: ServerMessage[] = []
+    ws.on('message', (raw) => queue.push(JSON.parse(raw.toString()) as ServerMessage))
+    const waitFor = async (predicate: (message: ServerMessage) => boolean) => {
+      await vi.waitFor(
+        () => expect(queue.findLast(predicate)).toBeTruthy(),
+        { timeout: 5000, interval: 10 },
+      )
+      return queue.findLast(predicate)!
+    }
+
+    ws.send(
+      JSON.stringify({ type: 'create', name: '甲', visibility: 'open', token: 'retry-host', version: RULES_VERSION }),
+    )
+    await waitFor((m) => m.type === 'snapshot')
+
+    // 非法布阵先失败一次，占用同一 actionId
+    ws.send(JSON.stringify({ type: 'layout', layout: {}, actionId: 'retry-1' }))
+    await waitFor((m) => m.type === 'error')
+    // 同一 actionId 重试合法布阵：必须被正常执行，而不是静默返回旧快照
+    const layouts = createRandomLayouts()
+    ws.send(JSON.stringify({ type: 'layout', layout: layouts[0], actionId: 'retry-1' }))
+    const snapshot = (await waitFor(
+      (m) => m.type === 'snapshot' && m.confirmed[0] === true,
+    )) as Snapshot
+    expect(snapshot.confirmed[0]).toBe(true)
+  })
+
+  it('共享旁观令牌的多条连接全部断开才标记离线（SRV-08）', async () => {
+    const owner = await openClient()
+    const c1 = await openClient()
+    const c2 = await openClient()
+    const ownerQueue: ServerMessage[] = []
+    owner.on('message', (raw) => ownerQueue.push(JSON.parse(raw.toString()) as ServerMessage))
+    const waitForOwner = async (predicate: (message: Snapshot) => boolean) => {
+      await vi.waitFor(
+        () => {
+          const matched = ownerQueue.some((m) => m.type === 'snapshot' && predicate(m as Snapshot))
+          expect(matched).toBe(true)
+        },
+        { timeout: 5000, interval: 10 },
+      )
+      return ownerQueue.findLast((m) => m.type === 'snapshot') as Snapshot
+    }
+
+    owner.send(
+      JSON.stringify({ type: 'create', name: '房主', visibility: 'open', token: 'spec-host', version: RULES_VERSION }),
+    )
+    const roomId = String((await waitForOwner(() => true)).roomId)
+    for (const client of [c1, c2]) {
+      client.send(
+        JSON.stringify({
+          type: 'join',
+          roomId,
+          name: '共享观',
+          token: 'shared-spec',
+          spectate: true,
+          version: RULES_VERSION,
+        }),
+      )
+    }
+    await waitForOwner((snapshot) => snapshot.spectators.length === 1)
+
+    // 关闭第一条连接：第二条仍持有该旁观身份，不能误判离线
+    const c1Closed = once(c1, 'close')
+    c1.close()
+    await c1Closed
+    const afterFirst = await waitForOwner((snapshot) => snapshot.spectators[0]?.connected === true)
+    expect(afterFirst.spectators[0]?.connected).toBe(true)
+
+    // 第二条连接关闭后才标记离线
+    const c2Closed = once(c2, 'close')
+    c2.close()
+    await c2Closed
+    await vi.waitFor(
+      () => {
+        const latest = ownerQueue.findLast((m) => m.type === 'snapshot') as Snapshot | undefined
+        expect(latest?.spectators[0]?.connected).toBe(false)
+      },
+      { timeout: 5000, interval: 10 },
+    )
+  })
+
   it('正常客户端自动回应心跳并保持连接', async () => {
     const ws = await openClient()
     await new Promise((resolve) => setTimeout(resolve, HEARTBEAT_INTERVAL_MS * 3))

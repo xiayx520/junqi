@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { levelForScore, winRate } from '../game/levels'
 import { SEAT_NAMES } from '../game/pieces'
@@ -16,9 +23,13 @@ import {
   replayModeLabel,
   replayWinnerText,
 } from '../lib/replayArchive'
+import { cleanRoomCode } from '../lib/text'
+import { winnerTeamSeats } from '../lib/resultRoster'
 import { CharacterSettings } from './CharacterSettings'
 import { LayoutThumbnail } from './LayoutThumbnail'
 import { VisualSettings } from './VisualSettings'
+import { isCompositionEnter } from '../ui/keyboard'
+import { useDialogFocus } from '../ui/useDialogFocus'
 function ModalShell({
   title,
   subtitle,
@@ -36,16 +47,29 @@ function ModalShell({
   tabs?: ReactNode
   closable?: boolean
 }) {
+  const titleId = useId()
+  const descId = useId()
+  const { ref } = useDialogFocus<HTMLDivElement>({
+    open: true,
+    closeOnEscape: closable,
+    onClose,
+    inertBackground: true,
+  })
   return (
     <div className="modal-backdrop" onMouseDown={closable ? onClose : undefined}>
       <div
+        ref={ref}
         className={`modal ${wide ? 'modal-wide' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={subtitle ? descId : undefined}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="modal-head">
           <div>
-            <h2>{title}</h2>
-            {subtitle && <p>{subtitle}</p>}
+            <h2 id={titleId}>{title}</h2>
+            {subtitle && <p id={descId}>{subtitle}</p>}
           </div>
           {closable && (
             <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
@@ -90,6 +114,7 @@ function NameEditor({ seat, name }: { seat: Seat; name: string }) {
           updateName(seat, value)
         }}
         onKeyDown={(event) => {
+          if (isCompositionEnter(event)) return
           if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
         }}
       />
@@ -108,45 +133,54 @@ export function SettingsModal() {
     { value: 'dark', title: '四暗', desc: '只看见自己的棋，回合之间会出现交接幕布。' },
   ]
 
+  const settingsTabs: Array<{
+    key: 'system' | 'visual' | 'collection'
+    label: string
+    panelId: string
+    tabId: string
+  }> = [
+    { key: 'system', label: '对战与系统', panelId: 'settings-panel-system', tabId: 'settings-tab-system' },
+    { key: 'visual', label: '视觉与体验', panelId: 'settings-panel-visual', tabId: 'settings-tab-visual' },
+    { key: 'collection', label: '角色与收藏', panelId: 'settings-panel-collection', tabId: 'settings-tab-collection' },
+  ]
+  const onTabKeyDown = (event: KeyboardEvent, index: number) => {
+    const count = settingsTabs.length
+    let next: number | null = null
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % count
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + count) % count
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = count - 1
+    if (next === null) return
+    event.preventDefault()
+    setTab(settingsTabs[next].key)
+    document.getElementById(settingsTabs[next].tabId)?.focus({ preventScroll: true })
+  }
+
   return (
     <ModalShell
       title="设置"
       subtitle="所有设置自动保存在本机浏览器"
       onClose={() => state.closeModal()}
       wide={tab === 'visual' || tab === 'collection'}
-      tabs={
-        <>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'system'}
-            className={`settings-tab${tab === 'system' ? ' active' : ''}`}
-            onClick={() => setTab('system')}
-          >
-            对战与系统
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'visual'}
-            className={`settings-tab${tab === 'visual' ? ' active' : ''}`}
-            onClick={() => setTab('visual')}
-          >
-            视觉与体验
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'collection'}
-            className={`settings-tab${tab === 'collection' ? ' active' : ''}`}
-            onClick={() => setTab('collection')}
-          >
-            角色与收藏
-          </button>
-        </>
-      }
+      tabs={settingsTabs.map((cfg, index) => (
+        <button
+          key={cfg.key}
+          type="button"
+          role="tab"
+          id={cfg.tabId}
+          aria-selected={tab === cfg.key}
+          aria-controls={cfg.panelId}
+          tabIndex={tab === cfg.key ? 0 : -1}
+          className={`settings-tab${tab === cfg.key ? ' active' : ''}`}
+          onClick={() => setTab(cfg.key)}
+          onKeyDown={(event) => onTabKeyDown(event, index)}
+        >
+          {cfg.label}
+        </button>
+      ))}
     >
       {tab === 'system' ? (
+        <div role="tabpanel" id="settings-panel-system" aria-labelledby="settings-tab-system">
         <>
       <section className="settings-section">
         <h3>对战模式</h3>
@@ -316,10 +350,15 @@ export function SettingsModal() {
         </button>
       </section>
         </>
+        </div>
       ) : tab === 'visual' ? (
-        <VisualSettings />
+        <div role="tabpanel" id="settings-panel-visual" aria-labelledby="settings-tab-visual">
+          <VisualSettings />
+        </div>
       ) : (
-        <CharacterSettings />
+        <div role="tabpanel" id="settings-panel-collection" aria-labelledby="settings-tab-collection">
+          <CharacterSettings />
+        </div>
       )}
     </ModalShell>
   )
@@ -438,7 +477,12 @@ export function HelpModal() {
   )
 }
 
-const formatLayoutTime = (value: number) => (value > 0 ? new Date(value).toLocaleString() : '')
+const safeLocaleTime = (value: number): string => {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
+}
+
+const formatLayoutTime = (value: number) => (value > 0 ? safeLocaleTime(value) : '')
 
 export function LayoutsModal() {
   const state = useJunqi()
@@ -525,6 +569,7 @@ export function LayoutsModal() {
                     value={renameValue}
                     onChange={(event) => setRenameValue(event.target.value)}
                     onKeyDown={(event) => {
+                      if (isCompositionEnter(event)) return
                       if (event.key === 'Enter') submitRename(saved.id)
                       if (event.key === 'Escape') setRenamingId(null)
                     }}
@@ -634,7 +679,7 @@ export function LayoutsModal() {
 const inviteRoomFromUrl = (): string => {
   try {
     const code = new URLSearchParams(window.location.search).get('room') ?? ''
-    return code.trim().toUpperCase().slice(0, 4)
+    return cleanRoomCode(code)
   } catch {
     return ''
   }
@@ -706,7 +751,7 @@ export function OnlineModal() {
       return
     }
     setOnlineName(name)
-    state.onlineJoin(code)
+    state.onlineJoin(cleanRoomCode(code))
   }
 
   const joinListedRoom = (roomId: string) => {
@@ -803,6 +848,7 @@ export function OnlineModal() {
               placeholder="输入 4 位房间码"
               onChange={(event) => setCode(event.target.value.toUpperCase())}
               onKeyDown={(event) => {
+                if (isCompositionEnter(event)) return
                 if (event.key === 'Enter') joinRoom()
               }}
             />
@@ -1405,18 +1451,14 @@ export function ResultModal() {
   const state = useJunqi()
   const winner = state.game?.winner
   if (winner === null || winner === undefined) return null
-  const teamSeats: Seat[] =
-    winner === 'draw'
-      ? []
-      : state.settings.mode === 'online'
-        ? ([0, 1, 2, 3] as Seat[]).filter(
-            (seat) =>
-              state.roomSeats[seat] !== null &&
-              (state.game?.teams?.[seat] ?? (seat % 2 === 0 ? 0 : 1)) === winner,
-          )
-        : winner === 0
-          ? [0, 2]
-          : [1, 3]
+  // 胜负阵营按参战名单（roomParticipants / 本地 profiles）与 teams 判定，
+  // 不依赖结算后座位是否仍被占用，避免胜方队友离开房间被误标为负方
+  const participantSeats: Seat[] =
+    state.settings.mode === 'online'
+      ? state.roomParticipants.map((item) => item.seat)
+      : ([0, 1, 2, 3] as Seat[])
+  const teamSeats = winnerTeamSeats(participantSeats, state.game?.teams, winner)
+  const replayNames = state.replayPlayerNames
   const resultPlayers =
     state.settings.mode === 'online'
       ? state.roomParticipants.length > 0
@@ -1424,7 +1466,10 @@ export function ResultModal() {
         : state.profiles
             .filter((profile) => state.roomSeats[profile.seat] !== null)
             .map((profile) => ({ seat: profile.seat, name: profile.name }))
-      : state.profiles.map((profile) => ({ seat: profile.seat, name: profile.name }))
+      : ([0, 1, 2, 3] as Seat[]).map((seat) => ({
+          seat,
+          name: replayNames?.[seat] ?? state.profiles.find((profile) => profile.seat === seat)?.name ?? SEAT_NAMES[seat],
+        }))
   const playerName = (seat: Seat) =>
     resultPlayers.find((item) => item.seat === seat)?.name ?? SEAT_NAMES[seat]
   const title =
@@ -1601,7 +1646,9 @@ function ResumeModal() {
   const remaining = Math.max(0, Math.ceil(saved.turnRemainingMs / 1000))
   const savedAt = new Date(saved.savedAt)
   const pad = (value: number) => String(value).padStart(2, '0')
-  const timeText = `${savedAt.getMonth() + 1}月${savedAt.getDate()}日 ${pad(savedAt.getHours())}:${pad(savedAt.getMinutes())}`
+  const timeText = Number.isNaN(savedAt.getTime())
+    ? '—'
+    : `${savedAt.getMonth() + 1}月${savedAt.getDate()}日 ${pad(savedAt.getHours())}:${pad(savedAt.getMinutes())}`
   return (
     <ModalShell
       title="继续上局"
@@ -1713,6 +1760,7 @@ export function ReplayLibraryModal() {
                         autoFocus
                         onChange={(event) => setDraftName(event.target.value)}
                         onKeyDown={(event) => {
+                          if (isCompositionEnter(event)) return
                           if (event.key === 'Enter') commitRename()
                           if (event.key === 'Escape') cancelRename()
                         }}

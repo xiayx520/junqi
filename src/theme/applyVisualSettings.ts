@@ -36,6 +36,28 @@ export const clampUiScale = (value: number): number => {
   return Math.min(UI_SCALE_MAX, Math.max(UI_SCALE_MIN, value))
 }
 
+/** 读取系统「减少动态效果」偏好；非浏览器环境返回 false */
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+/**
+ * 解析实际生效的动画档位：
+ * 用户已选择 reduced 时保持 reduced；否则系统开启「减少动态效果」时默认落到 reduced，
+ * 尊重用户后续手动改回 full。
+ */
+export function resolveAnimationLevel(
+  stored: AnimationLevel,
+  prefersReducedMotion: boolean,
+): AnimationLevel {
+  if (stored === 'reduced') return 'reduced'
+  return prefersReducedMotion ? 'reduced' : 'full'
+}
+
 // 单一入口：所有视觉设置都写到 html 根节点，组件只消费 CSS 变量 / data 属性
 export const applyVisualSettingsToDocument = (
   settings: AppliedVisualSettings,
@@ -43,7 +65,10 @@ export const applyVisualSettingsToDocument = (
 ) => {
   const theme: ThemeId = getTheme(settings.theme).id
   const pieceSkin: PieceSkinId = settings.pieceSkin === 'classic' ? 'classic' : 'theme'
-  const animationLevel: AnimationLevel = settings.animationLevel === 'reduced' ? 'reduced' : 'full'
+  const animationLevel: AnimationLevel = resolveAnimationLevel(
+    settings.animationLevel,
+    prefersReducedMotion(),
+  )
   const uiScale = clampUiScale(settings.uiScale)
 
   root.dataset.theme = theme

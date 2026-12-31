@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RULES_VERSION, type Snapshot } from './protocol'
 import {
   connect,
+  detachRoom,
   leaveRoom,
   reconnect,
   rememberRoom,
@@ -133,6 +134,20 @@ describe('联机重连消息顺序', () => {
     expect(move.actionId).toEqual(expect.any(String))
     expect(move.actionId).not.toBe('')
     expect(chat.actionId).toBeUndefined()
+  })
+
+  it('detachRoom 只断开本页连接，不发送 leave 也不清除共享房间记录', () => {
+    rememberRoom('ABCD', '玩家')
+    connect()
+    const ws = FakeWebSocket.instances[0]!
+    ws.open()
+    expect(sentTypes(ws)).toEqual(['join'])
+
+    detachRoom()
+    expect(sentTypes(ws)).not.toContain('leave')
+    expect(ws.readyState).toBe(FakeWebSocket.CLOSED)
+    expect(localStorage.getItem('junqi.online.room')).toContain('ABCD')
+    expect(vi.mocked(window.setTimeout).mock.calls.length).toBe(0)
   })
 
   it('重连退避指数增长，手动重连会取消定时器并复位退避', () => {

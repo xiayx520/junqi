@@ -82,9 +82,17 @@ const normalizeZoomState = (input: Partial<MobileZoomState> | null | undefined):
   centerY: clampCenterRatio(typeof input?.centerY === 'number' ? input.centerY : 0.5),
 })
 
+const resolveStorage = (): Storage | null => {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null
+  } catch {
+    // 受限环境下访问 localStorage 本身可能抛 SecurityError
+    return null
+  }
+}
+
 export const readMobileZoomState = (storage?: Pick<Storage, 'getItem'> | null): MobileZoomState => {
-  const target =
-    storage ?? (typeof window !== 'undefined' ? window.localStorage : null)
+  const target = storage ?? resolveStorage()
   try {
     const raw = target?.getItem(MOBILE_ZOOM_STORAGE_KEY)
     if (!raw) return { ...DEFAULT_MOBILE_ZOOM }
@@ -99,8 +107,7 @@ export const writeMobileZoomState = (
   state: MobileZoomState,
   storage?: Pick<Storage, 'setItem'> | null,
 ): void => {
-  const target =
-    storage ?? (typeof window !== 'undefined' ? window.localStorage : null)
+  const target = storage ?? resolveStorage()
   if (!target) return
   try {
     target.setItem(MOBILE_ZOOM_STORAGE_KEY, JSON.stringify(normalizeZoomState(state)))

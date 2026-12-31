@@ -240,7 +240,8 @@ export const chooseEndgameSearch = (
       if (context.timedOut) break
       let totalScore = 0
       for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex += 1) {
-        const sampled: GameState = { ...game, board: samples[sampleIndex] }
+        // 根着法属于 seat：抽样世界回合先对齐到 seat，走子后再按正式轮转结算
+        const sampled: GameState = { ...game, board: samples[sampleIndex], turn: seat }
         const { child, bonus } = applyWithFlagBonus(sampled, move, seat)
         totalScore +=
           search(
@@ -353,7 +354,8 @@ export const chooseFlagConversionSearch = (
     let totalScore = 0
     let completedSamples = 0
     for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex += 1) {
-      const sampled: GameState = { ...game, board: samples[sampleIndex] }
+      // 根着法属于 seat：抽样世界回合先对齐到 seat，走子后再按正式轮转结算
+      const sampled: GameState = { ...game, board: samples[sampleIndex], turn: seat }
       const { child, bonus } = applyWithFlagBonus(sampled, move, seat)
       totalScore +=
         search(

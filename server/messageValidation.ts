@@ -9,7 +9,9 @@ const isObject = (value: unknown): value is MessageObject =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const isString = (value: unknown, maxLength: number, allowEmpty = true): value is string =>
-  typeof value === 'string' && value.length <= maxLength && (allowEmpty || value.length > 0)
+  typeof value === 'string' &&
+  value.length <= maxLength &&
+  (allowEmpty || value.trim().length > 0)
 
 const isInteger = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value)
@@ -76,7 +78,7 @@ const parseMessageObject = (value: MessageObject): ClientMessage | null => {
       if (
         !isString(value.roomId, 16, false) ||
         !isString(value.name, 64) ||
-        !isString(value.token, 64) ||
+        !isString(value.token, 64, false) ||
         !isInteger(value.version) ||
         (value.spectate !== undefined && typeof value.spectate !== 'boolean')
       ) {

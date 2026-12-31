@@ -21,6 +21,8 @@ export const TAKEOVER_AI_BUDGET_MS = 1600
 const MAX_LOGS = 200
 const MAX_CHAT = 100
 const MAX_SPECTATORS = 8
+// 复盘事件设置容量上限，避免反复重连 / 聊天把快照与持久化数据撑大
+const MAX_REPLAY_EVENTS = 500
 
 export type RoomAction =
   | { kind: 'move'; seat: Seat; from: string; to: string }
@@ -134,6 +136,9 @@ const REPLAY_EVENT_PATTERN = /(超时|跳过|投降|逃跑|求和|和棋|判负|
 const recordReplayEvent = (room: JunqiRoom, text: string, step: number) => {
   if (step < 0 || !REPLAY_EVENT_PATTERN.test(text)) return
   room.replayEvents.push({ step, text })
+  if (room.replayEvents.length > MAX_REPLAY_EVENTS) {
+    room.replayEvents = room.replayEvents.slice(-MAX_REPLAY_EVENTS)
+  }
 }
 
 // 对局中的系统日志同时归档为复盘事件；可传入即将进入的步号（走子 / 跳过等会追加新步骤）
@@ -202,6 +207,21 @@ export const rotateRoomTokens = (
     rotation.set(previous, rotateSeatToken(room, seat))
   }
   return rotation
+}
+
+// 回滚对局开始时的令牌轮换：落盘失败时恢复旧令牌与积分归属，避免下发未落盘的凭证
+export const rollbackTokenRotation = (
+  room: JunqiRoom,
+  rotation: Map<string, string>,
+) => {
+  rotation.forEach((next, previous) => {
+    const slot = room.seats.find((item) => item?.token === next)
+    if (!slot) return
+    slot.token = previous
+    if (room.hostToken === next) room.hostToken = previous
+    playerRatings.set(previous, playerRatings.get(next) ?? slot.score)
+    playerRatings.delete(next)
+  })
 }
 
 export const createRoom = (
@@ -320,8 +340,11 @@ export const joinSpectator = (
   if (nameTaken(room, name) || spectatorNameTaken(room, name)) {
     return { ok: false, error: '昵称已被其他玩家使用，请换一个昵称' }
   }
+  // 旁观名额只统计在线旁观者；槽位占满时回收最久离线槽位，保留同令牌刷新重连能力
   if (room.spectators.length >= MAX_SPECTATORS) {
-    return { ok: false, error: '旁观人数已满' }
+    const stale = room.spectators.find((slot) => !slot.connected)
+    if (stale) removeSpectator(room, stale.token)
+    else return { ok: false, error: '旁观人数已满' }
   }
   room.spectators.push({ token, name, connected: true })
   pushLog(room, `${name} 进入旁观`)
@@ -405,11 +428,13 @@ export const markConnected = (room: JunqiRoom, token: string, connected: boolean
   }
 }
 
-// 玩家重连：取消 AI 代管并把当前回合操作权交还
-export const markReconnected = (room: JunqiRoom, seat: Seat) => {
+// 玩家重连：取消 AI 代管并把当前回合操作权交还。
+// wasConnected 为 false 表示原本掉线后真正重连；在线连接反复重入不应续期回合或重复记事件。
+export const markReconnected = (room: JunqiRoom, seat: Seat, wasConnected = false) => {
   const slot = room.seats[seat]
   if (!slot) return
   slot.connected = true
+  if (wasConnected) return
   if (room.takeover[seat]) {
     room.takeover[seat] = false
     pushGameLog(room, `${slot.name} 已重连，AI 代管自动取消`)
@@ -508,13 +533,32 @@ export const ensureHost = (room: JunqiRoom) => {
   }
 }
 
+// 释放座位并清理该座位的布阵 / 投票 / 代管等运行时状态；联机积分保留到令牌上。
+const clearSeat = (room: JunqiRoom, seat: Seat) => {
+  const slot = room.seats[seat]
+  if (!slot) return
+  playerRatings.set(slot.token, slot.score)
+  room.seats[seat] = null
+  room.takeover[seat] = false
+  room.layouts[seat] = {}
+  room.confirmed[seat] = false
+  room.strikes[seat] = 0
+  room.replaying[seat] = false
+  room.restartVotes[seat] = false
+  if (room.swapRequest && (room.swapRequest.from === seat || room.swapRequest.to === seat)) {
+    room.swapRequest = null
+  }
+}
+
 export const leaveRoom = (room: JunqiRoom, token: string) => {
   const seat = seatOfToken(room, token)
   if (seat === null) return
   const slot = room.seats[seat] as SeatSlot
   const game = room.game
-  // 对局中主动退出视为逃跑：本局立即结束并按逃跑规则判定胜负
-  if (room.status === 'play' && game && game.winner === null) {
+  const eliminated = game?.eliminated[seat] ?? false
+  // 对局中仍在场的玩家主动退出视为逃跑：本局立即结束并按逃跑规则判定胜负；
+  // 已经出局的玩家离开只释放座位，对局继续，不产生逃跑结算。
+  if (room.status === 'play' && game && game.winner === null && !eliminated) {
     const teamOfSeat = (item: Seat): Team => game.teams?.[item] ?? teamOf(item)
     const escapedTeam = teamOfSeat(seat)
     const opponentTeam: Team = escapedTeam === 0 ? 1 : 0
@@ -533,21 +577,12 @@ export const leaveRoom = (room: JunqiRoom, token: string) => {
     room.actionLog.push({ kind: 'escape', seat })
     room.manualFinish = true
     pushGameLog(room, `${slot.name} 逃跑，本局结束`)
-    finishRoom(room)
-    if (winner === 'draw') room.scoreNote = '有人逃跑，双方不计分'
+    finishRoom(room, {
+      settlementNote: winner === 'draw' ? '有人逃跑，双方不计分' : undefined,
+    })
   }
   // 对局已结束或布阵阶段：释放座位
-  playerRatings.set(slot.token, slot.score)
-  room.seats[seat] = null
-  room.takeover[seat] = false
-  room.layouts[seat] = {}
-  room.confirmed[seat] = false
-  room.strikes[seat] = 0
-  room.replaying[seat] = false
-  room.restartVotes[seat] = false
-  if (room.swapRequest && (room.swapRequest.from === seat || room.swapRequest.to === seat)) {
-    room.swapRequest = null
-  }
+  clearSeat(room, seat)
   pushLog(room, `${slot.name} 离开房间`)
   ensureHost(room)
   if (room.status === 'setup') maybeBeginGame(room)
@@ -575,6 +610,15 @@ const occupiedSeats = (room: JunqiRoom): Seat[] =>
 const isDuelPair = (seats: Seat[]): boolean =>
   seats.length === 2 && Math.abs(seats[0] - seats[1]) === 2
 
+// 双人局空位 / 已出局座位不能作为首回合：把回合修正到首个存活座位，
+// 开局与操作序列重放共用同一套规则，保证初始状态逐字段一致。
+const syncInitialTurn = (game: GameState) => {
+  if (game.eliminated[game.turn]) {
+    const firstAlive = SEATS.find((seat) => !game.eliminated[seat])
+    if (firstAlive !== undefined) game.turn = firstAlive
+  }
+}
+
 const beginGame = (room: JunqiRoom, duel: boolean) => {
   room.status = 'play'
   room.duel = duel
@@ -599,10 +643,7 @@ const beginGame = (room: JunqiRoom, duel: boolean) => {
     }
   }
   // 双人局可能坐在 1/3 号位：跳过空位 / 已出局座位，避免首回合轮到无人可操作的座位
-  if (room.game.eliminated[room.game.turn]) {
-    const firstAlive = SEATS.find((seat) => !room.game?.eliminated[seat])
-    if (firstAlive !== undefined) room.game.turn = firstAlive
-  }
+  syncInitialTurn(room.game)
   room.timeline = [cloneGame(room.game)]
   room.strikes = emptyStrikes()
   const firstConnected = room.seats[room.game.turn]?.connected ?? true
@@ -757,7 +798,10 @@ const replayRoomActions = (room: JunqiRoom): RoomReplay | { error: string } => {
       if (!initialSeats.includes(seat)) replay.eliminated[seat] = true
     }
   }
-  const timeline: GameState[] = []
+  // 与 beginGame 保持一致：双人局空位回合修正到首个存活座位
+  syncInitialTurn(replay)
+  // 时间线首帧为开局初始局面，与实时开局的 [cloneGame(initial), ...] 严格对齐
+  const timeline: GameState[] = [cloneGame(replay)]
   try {
     for (const action of room.actionLog) {
       if (replay.winner !== null) return { error: '终局后仍存在操作记录' }
@@ -853,72 +897,92 @@ export const rebuildTimeline = (room: JunqiRoom): string | null => {
   return null
 }
 
-// 服务重启后恢复房间：所有连接都已断开，等待玩家重新加入
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// 服务重启后恢复房间：所有连接都已断开，等待玩家重新加入。
+// 结构残缺或重放抛错的房间返回 false，由上层逐房间跳过，单条坏记录不拖垮服务启动。
 export const normalizeRestoredRoom = (room: JunqiRoom): boolean => {
-  if (!room || typeof room.id !== 'string' || !Array.isArray(room.seats)) return false
-  if (room.seats.length !== 4) return false
-  if (room.status !== 'setup' && room.status !== 'play' && room.status !== 'end') return false
-  if (room.status === 'play' && !room.game) return false
+  try {
+    if (!isPlainRecord(room) || typeof room.id !== 'string' || !Array.isArray(room.seats)) {
+      return false
+    }
+    if (room.seats.length !== 4) return false
+    if (room.status !== 'setup' && room.status !== 'play' && room.status !== 'end') return false
 
-  let occupied = 0
-  for (const seat of SEATS) {
-    const slot = room.seats[seat]
-    if (!slot) continue
-    if (typeof slot.token !== 'string' || typeof slot.name !== 'string') return false
-    slot.connected = false
-    const rating = playerRatings.get(slot.token)
-    slot.score = rating ?? (Number.isFinite(slot.score) ? slot.score : 0)
-    occupied += 1
-  }
-  if (occupied === 0) return false
-  if (!room.hostToken || seatOfToken(room, room.hostToken) === null) {
-    const first = room.seats.find((slot) => slot !== null)
-    room.hostToken = first?.token ?? ''
-  }
+    let occupied = 0
+    for (const seat of SEATS) {
+      const slot = room.seats[seat]
+      if (!slot) continue
+      if (
+        !isPlainRecord(slot) ||
+        typeof slot.token !== 'string' ||
+        typeof slot.name !== 'string'
+      ) {
+        return false
+      }
+      slot.connected = false
+      const rating = playerRatings.get(slot.token)
+      slot.score = rating ?? (Number.isFinite(slot.score) ? slot.score : 0)
+      occupied += 1
+    }
+    if (occupied === 0) return false
+    if (!isPlainRecord(room.layouts)) return false
+    if (room.matchLayouts !== null && !isPlainRecord(room.matchLayouts)) return false
+    if ((room.status === 'play' || room.status === 'end') && !isPlainRecord(room.game)) {
+      return false
+    }
+    if (!room.hostToken || seatOfToken(room, room.hostToken) === null) {
+      const first = room.seats.find((slot) => slot !== null)
+      room.hostToken = first?.token ?? ''
+    }
 
-  room.spectators = []
-  room.pendingTokenRotation = false
-  room.deadline = null
-  room.drawRequester = null
-  room.drawVotes = emptyVotes()
-  room.drawDeadline = null
-  room.turnRemainingMs = null
-  room.replaying = emptyReplaying()
-  room.restartVotes = emptyRestartVotes()
-  room.takeover = emptyTakeover()
-  room.swapRequest = null
-  if (!Array.isArray(room.actionLog)) room.actionLog = []
-  if (!Array.isArray(room.chat)) room.chat = []
-  if (!Array.isArray(room.matchParticipants)) room.matchParticipants = []
-  else {
-    const seen = new Set<Seat>()
-    room.matchParticipants = room.matchParticipants.filter((item) => {
-      if (!item || typeof item !== 'object') return false
-      if (!SEATS.includes(item.seat) || seen.has(item.seat)) return false
-      if (typeof item.name !== 'string' || !item.name.trim()) return false
-      seen.add(item.seat)
-      return true
-    })
-  }
-  // 兼容旧快照：缺少开局名单时按保留的初始布阵 / 当前座位回填，避免结算表与回放失真
-  if (room.matchParticipants.length === 0 && room.matchLayouts) {
-    const layoutSeats = SEATS.filter(
-      (seat) => Object.keys(room.matchLayouts?.[seat] ?? {}).length > 0,
-    )
-    const fallbackSeats = layoutSeats.length > 0 ? layoutSeats : occupiedSeats(room)
-    room.matchParticipants = fallbackSeats.map((seat) => ({
-      seat,
-      name: room.seats[seat]?.name ?? `${SEAT_NAMES[seat]}玩家`,
-    }))
-  }
-  if (!Array.isArray(room.logs)) room.logs = []
-  if (!Array.isArray(room.timeline)) room.timeline = []
-  if (!Array.isArray(room.replayEvents)) room.replayEvents = []
+    room.spectators = []
+    room.pendingTokenRotation = false
+    room.deadline = null
+    room.drawRequester = null
+    room.drawVotes = emptyVotes()
+    room.drawDeadline = null
+    room.turnRemainingMs = null
+    room.replaying = emptyReplaying()
+    room.restartVotes = emptyRestartVotes()
+    room.takeover = emptyTakeover()
+    room.swapRequest = null
+    if (!Array.isArray(room.actionLog)) room.actionLog = []
+    if (!Array.isArray(room.chat)) room.chat = []
+    if (!Array.isArray(room.matchParticipants)) room.matchParticipants = []
+    else {
+      const seen = new Set<Seat>()
+      room.matchParticipants = room.matchParticipants.filter((item) => {
+        if (!item || typeof item !== 'object') return false
+        if (!SEATS.includes(item.seat) || seen.has(item.seat)) return false
+        if (typeof item.name !== 'string' || !item.name.trim()) return false
+        seen.add(item.seat)
+        return true
+      })
+    }
+    // 兼容旧快照：缺少开局名单时按保留的初始布阵 / 当前座位回填，避免结算表与回放失真
+    if (room.matchParticipants.length === 0 && room.matchLayouts) {
+      const layoutSeats = SEATS.filter(
+        (seat) => Object.keys(room.matchLayouts?.[seat] ?? {}).length > 0,
+      )
+      const fallbackSeats = layoutSeats.length > 0 ? layoutSeats : occupiedSeats(room)
+      room.matchParticipants = fallbackSeats.map((seat) => ({
+        seat,
+        name: room.seats[seat]?.name ?? `${SEAT_NAMES[seat]}玩家`,
+      }))
+    }
+    if (!Array.isArray(room.logs)) room.logs = []
+    if (!Array.isArray(room.timeline)) room.timeline = []
+    if (!Array.isArray(room.replayEvents)) room.replayEvents = []
 
-  const replayError = rebuildTimeline(room)
-  pushLog(room, '服务已重启，房间已恢复，请重新连接')
-  if (replayError) pushLog(room, `【恢复】复盘时间线重建失败：${replayError}`)
-  return true
+    const replayError = rebuildTimeline(room)
+    pushLog(room, '服务已重启，房间已恢复，请重新连接')
+    if (replayError) pushLog(room, `【恢复】复盘时间线重建失败：${replayError}`)
+    return true
+  } catch {
+    return false
+  }
 }
 
 // 恢复后的第一个玩家进入房间时再启动回合计时，避免停服期间被判超时
@@ -929,7 +993,7 @@ export const resumeRoomAfterRestore = (room: JunqiRoom) => {
   pushLog(room, '服务重启后玩家已重新进入，本回合等待行动玩家重连（60 秒）')
 }
 
-const finishRoom = (room: JunqiRoom) => {
+const finishRoom = (room: JunqiRoom, options: { settlementNote?: string } = {}) => {
   const game = room.game
   if (!game || game.winner === null) return
   room.status = 'end'
@@ -970,7 +1034,7 @@ const finishRoom = (room: JunqiRoom) => {
     protect,
   )
   room.scores = scores
-  room.scoreNote = note
+  room.scoreNote = options.settlementNote ?? note
   // 把本局积分累计回各自座位与令牌，供后续对局的高分保护判定
   for (const seat of active) {
     const slot = room.seats[seat]
@@ -980,7 +1044,8 @@ const finishRoom = (room: JunqiRoom) => {
   }
   const finalStep = Math.max(0, room.timeline.length - 1)
   if (game.winner === 'draw') {
-    const line = `本局和棋。${note}`
+    // note 已含「和棋」措辞，日志不再重复拼接；逃跑导致的和棋由调用方传入结算说明。
+    const line = options.settlementNote ?? `本局和棋，${note.replace(/^和棋[，,]\s*/, '')}`
     pushLog(room, line)
     recordReplayEvent(room, line, finalStep)
     return
@@ -1148,6 +1213,13 @@ export const voteRoomDraw = (
   if (room.game.eliminated[seat]) return '你已经出局'
   room.drawVotes[seat] = agree
 
+  // 任意一家拒绝即关闭求和：恢复原回合剩余计时，不再等待其余玩家投票或超时
+  if (!agree) {
+    closeDraw(room)
+    pushGameLog(room, '求和请求被拒绝')
+    return null
+  }
+
   const voters = SEATS.filter(
     (item) => item !== room.drawRequester && !room.game?.eliminated[item],
   )
@@ -1204,6 +1276,20 @@ const maybeStartNextGame = (room: JunqiRoom, connected?: Seat[]) => {
   // 至少两名在线玩家准备后才开始，避免掉线只剩一人时意外重开
   if (active.length < 2) return
   if (!active.every((seat) => room.restartVotes[seat])) return
+  // 进入新局布阵前释放掉线座位：掉线玩家无法在布阵阶段确认，保留占位会卡死开局
+  for (const seat of occupiedSeats(room)) {
+    if (!room.seats[seat]?.connected) {
+      const name = room.seats[seat]?.name ?? `${SEAT_NAMES[seat]}玩家`
+      clearSeat(room, seat)
+      pushLog(room, `${name} 掉线，座位已释放，等待其他玩家加入`)
+    }
+  }
+  const remaining = occupiedSeats(room)
+  // 人数不合法（如仅剩 3 人）时不进入布阵阶段，等待补位或换位，避免卡在无法开局的状态
+  if (remaining.length !== 4 && !isDuelPair(remaining)) {
+    pushLog(room, '当前人数无法开局，等待其他玩家加入或换位')
+    return
+  }
   startNextGame(room)
 }
 

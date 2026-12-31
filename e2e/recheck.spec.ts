@@ -275,5 +275,195 @@ test('同令牌新标签页加入同一座位时，旧标签页立即收到座�
   })
   expect(oldTab.roomId).toBeNull()
   expect(oldTab.mode).toBe('hotseat')
+  const shared = await pageA.evaluate(() => ({
+    mode: (JSON.parse(localStorage.getItem('junqi.settings.v2') ?? '{}') as { mode?: string }).mode,
+    hasRoomRecord: Boolean(localStorage.getItem('junqi.online.room')),
+  }))
+  expect(shared.mode).toBe('online')
+  expect(shared.hasRoomRecord).toBe(true)
+  await pageB.locator('.modal-close').click()
+  await pageB.reload()
+  await expect
+    .poll(() =>
+      pageB.evaluate(async () => {
+        const mod = await import('/src/store/gameStore.ts')
+        return mod.useJunqi.getState().roomId
+      }),
+    )
+    .toBe(roomCode)
+  const newTabAfterReload = await pageB.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const current = mod.useJunqi.getState()
+    return { mode: current.settings.mode, mySeat: current.mySeat }
+  })
+  expect(newTabAfterReload.mode).toBe('online')
+  expect(newTabAfterReload.mySeat).toBe(0)
   await context.close()
+})
+
+test('热座暂停中由全明切换四暗，交接幕布关闭后保留暂停时剩余时间', async ({ page }) => {
+  await openWithSettings(page, { visibility: 'open' })
+  await completeHotseatSetup(page)
+  await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    mod.useJunqi.setState({ turnStartedAt: Date.now() - 2800 })
+  })
+  await page.locator('.pause-chip').click()
+  const pausedRemaining = await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const state = mod.useJunqi.getState()
+    const pausedAt = state.pausedAt ?? Date.now()
+    return 30000 - (pausedAt - state.turnStartedAt)
+  })
+
+  await page.getByRole('button', { name: '设置' }).click()
+  await page.locator('.option-card', { hasText: '四暗' }).click()
+  // 同一设置会话内反复切换明暗度后最终停在四暗，仍应保留暂停时的剩余时间
+  await page.locator('.option-card', { hasText: '全明' }).click()
+  await page.locator('.option-card', { hasText: '四暗' }).click()
+  await page.locator('.modal-close').click()
+
+  await expect(page.locator('.handoff')).toBeVisible()
+  await expect(page.locator('.board-paused')).toHaveCount(0)
+  await page.getByRole('button', { name: '我已准备好' }).click()
+  await expect(page.locator('.handoff')).toHaveCount(0)
+
+  const after = await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const state = mod.useJunqi.getState()
+    return {
+      paused: state.paused,
+      handoff: state.handoff,
+      remaining: 30000 - (Date.now() - state.turnStartedAt),
+    }
+  })
+  expect(after.paused).toBe(false)
+  expect(after.handoff).toBeNull()
+  expect(after.remaining).toBeGreaterThan(pausedRemaining - 500)
+  expect(after.remaining).toBeLessThan(pausedRemaining + 300)
+})
+
+test('联机对局中同令牌新标签页接管：旧标签延迟处理也不破坏共享存储、不播放失败音，刷新可恢复', async ({
+  browser,
+}) => {
+  const contextA = await browser.newContext()
+  await contextA.addInitScript(() => {
+    const store = globalThis as unknown as { __audioStarts?: number }
+    store.__audioStarts = 0
+    const proto = window.AudioScheduledSourceNode?.prototype
+    if (proto) {
+      const original = proto.start
+      proto.start = function patchedStart(this: AudioScheduledSourceNode, ...args: unknown[]) {
+        store.__audioStarts = (store.__audioStarts ?? 0) + 1
+        return (original as (...input: unknown[]) => void).apply(this, args)
+      }
+    }
+  })
+  const contextC = await browser.newContext()
+  const pageA = await contextA.newPage()
+  const pageC = await contextC.newPage()
+  await pageA.goto('/')
+  await pageA.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    mod.useJunqi.getState().setSettings({ sound: true })
+  })
+  await pageA.getByRole('button', { name: '设置' }).click()
+  await pageA.getByRole('button', { name: /联机对战/ }).click()
+  await expect(pageA.getByRole('heading', { name: '联机大厅' })).toBeVisible()
+  await pageA.getByPlaceholder('输入昵称').fill('甲标签')
+  await pageA.getByRole('button', { name: '创建房间' }).click()
+  await expect(pageA.locator('.room-code b')).toBeVisible()
+  const roomCode = (await pageA.locator('.room-code b').innerText()).trim()
+  await pageA.locator('.modal-close').click()
+
+  await pageC.goto('/')
+  await pageC.getByRole('button', { name: '设置' }).click()
+  await pageC.getByRole('button', { name: /联机对战/ }).click()
+  await expect(pageC.getByRole('heading', { name: '联机大厅' })).toBeVisible()
+  await pageC.getByPlaceholder('输入昵称').fill('对手丙')
+  await pageC.getByPlaceholder('输入 4 位房间码').fill(roomCode)
+  await pageC.getByRole('button', { name: '加入房间' }).click()
+  await expect(pageC.locator('.room-code b')).toHaveText(roomCode)
+  await pageC.locator('.modal-close').click()
+  await pageC.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    mod.useJunqi.getState().onlineSwap(2)
+  })
+  await expect
+    .poll(() =>
+      pageC.evaluate(async () => {
+        const mod = await import('/src/store/gameStore.ts')
+        return mod.useJunqi.getState().mySeat
+      }),
+    )
+    .toBe(2)
+  await pageA.getByRole('button', { name: '完成调度' }).click()
+  await pageC.getByRole('button', { name: '完成调度' }).click()
+  await expect(pageA.locator('.mode-chip', { hasText: '联机双人' })).toBeVisible()
+  await pageA.waitForTimeout(700)
+  const audioBefore = await pageA.evaluate(
+    () => (globalThis as unknown as { __audioStarts?: number }).__audioStarts ?? -1,
+  )
+
+  // 让旧标签页卡顿，模拟后台节流期间新标签页完成同令牌接管
+  const blocked = pageA.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const end = performance.now() + 2500
+        while (performance.now() < end) {
+          // 阻塞主线程
+        }
+        resolve(true)
+      }),
+  )
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  const pageB = await contextA.newPage()
+  await pageB.goto('/')
+  await expect
+    .poll(() =>
+      pageB.evaluate(async () => {
+        const mod = await import('/src/store/gameStore.ts')
+        const state = mod.useJunqi.getState()
+        return `${state.roomId ?? ''}:${state.mySeat ?? ''}`
+      }),
+    )
+    .toBe(`${roomCode}:0`)
+  await blocked
+
+  await expect(pageA.locator('.toast')).toContainText('其他标签页')
+  await pageA.waitForTimeout(350)
+  const audioAfter = await pageA.evaluate(
+    () => (globalThis as unknown as { __audioStarts?: number }).__audioStarts ?? -1,
+  )
+  // 旧标签页只是被接管退出，服务端未判其逃跑，不应播放失败音效
+  expect(audioAfter).toBe(audioBefore)
+  const oldTab = await pageA.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const current = mod.useJunqi.getState()
+    return {
+      roomId: current.roomId,
+      mode: current.settings.mode,
+      sharedMode: (JSON.parse(localStorage.getItem('junqi.settings.v2') ?? '{}') as { mode?: string })
+        .mode,
+      hasRoomRecord: Boolean(localStorage.getItem('junqi.online.room')),
+    }
+  })
+  expect(oldTab.roomId).toBeNull()
+  expect(oldTab.mode).toBe('hotseat')
+  expect(oldTab.sharedMode).toBe('online')
+  expect(oldTab.hasRoomRecord).toBe(true)
+
+  // 新标签页刷新后仍能从共享记录恢复同一联机座位与进行中对局
+  await pageB.reload()
+  await expect
+    .poll(() =>
+      pageB.evaluate(async () => {
+        const mod = await import('/src/store/gameStore.ts')
+        const state = mod.useJunqi.getState()
+        return `${state.roomId ?? ''}:${state.mySeat ?? ''}:${state.roomStatus ?? ''}`
+      }),
+    )
+    .toBe(`${roomCode}:0:play`)
+  await contextA.close()
+  await contextC.close()
 })

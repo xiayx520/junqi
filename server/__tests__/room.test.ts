@@ -26,6 +26,7 @@ import {
   respondSwap,
   restartRoom,
   resumeRoomAfterRestore,
+  rollbackTokenRotation,
   rotateRoomTokens,
   rotateSeatToken,
   roomMove,
@@ -228,9 +229,24 @@ describe('联机房间状态机', () => {
     expect(restored.seats[0]?.connected).toBe(false)
     expect(restored.deadline).toBeNull()
     expect(restored.drawRequester).toBeNull()
-    expect(restored.timeline).toHaveLength(1)
-    expect(restored.timeline[0]?.moveCount).toBe(restored.game?.moveCount)
+    // 重建时间线保留开局初始帧，与实时时间线逐帧对齐
+    expect(restored.timeline).toHaveLength(2)
+    expect(restored.timeline[0]?.moveCount).toBe(0)
+    expect(restored.timeline[1]?.moveCount).toBe(restored.game?.moveCount)
     expect(restored.logs.some((line) => line.includes('服务已重启'))).toBe(true)
+  })
+
+  it('结构残缺的恢复房间被拒绝且不抛错（SRV-05）', () => {
+    // 空座位占位的 play 房间不具备可恢复局面
+    const emptySeats = { id: 'BAD1', status: 'play', seats: [null, null, null, null] }
+    expect(
+      normalizeRestoredRoom(emptySeats as unknown as Parameters<typeof normalizeRestoredRoom>[0]),
+    ).toBe(false)
+    // 阵型 / 初始布阵残缺时恢复失败，而不是在重放或快照阶段崩溃
+    const broken = createReadyRoom()
+    broken.matchLayouts = null
+    broken.layouts = null as unknown as typeof broken.layouts
+    expect(normalizeRestoredRoom(JSON.parse(JSON.stringify(broken)))).toBe(false)
   })
 
   it('服务重启后首个玩家进入才恢复回合计时', () => {
@@ -469,6 +485,31 @@ describe('联机房间状态机', () => {
     expect(timeoutRoom(room)).toBe(false)
   })
 
+  it('对位双人局 1/3 号位终局后回放校验与重启重建一致（SRV-01）', () => {
+    const room = createRoom('DUEL13R', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    expect(requestSwap(room, TOKENS[0], 3)).toBeNull()
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, TOKENS[0], layouts[3])).toBeNull()
+    expect(submitLayout(room, TOKENS[1], layouts[1])).toBeNull()
+    expect(room.status).toBe('play')
+    playLegalMoves(room, 20)
+    // 由 1 号位投降结束对局
+    room.game!.turn = 1
+    expect(roomSurrender(room, TOKENS[1])).toBeNull()
+    expect(room.status).toBe('end')
+    // 服务端操作序列重放必须与当前局面一致，不出现「行动方与回合不一致」
+    expect(verifyRoomReplay(room)).toBeNull()
+
+    // 模拟服务重启：清空时间线后恢复，重建成功且首帧为开局初始局面
+    const restored = JSON.parse(JSON.stringify(room)) as typeof room
+    restored.timeline = []
+    expect(normalizeRestoredRoom(restored)).toBe(true)
+    expect(restored.logs.some((line) => line.includes('复盘时间线重建失败'))).toBe(false)
+    expect(restored.timeline[0]?.moveCount).toBe(0)
+    expect(restored.replayEvents.every((event) => event.step < restored.timeline.length)).toBe(true)
+  })
+
   it('所有在线玩家都准备后才开始新一局，房间不变；对局进行中不能准备', () => {
     const room = createReadyRoom()
     expect(restartRoom(room, TOKENS[1])).toBe('对局进行中，结束后才能准备新局')
@@ -508,7 +549,7 @@ describe('联机房间状态机', () => {
     expect(room.replaying[1]).toBe(false)
   })
 
-  it('掉线玩家不阻塞新局准备', () => {
+  it('新局准备时释放掉线座位，人数不合法则停留在结算阶段等待补位', () => {
     const room = createReadyRoom()
     room.status = 'end'
     room.game!.winner = 0
@@ -516,6 +557,12 @@ describe('联机房间状态机', () => {
     expect(restartRoom(room, TOKENS[0])).toBeNull()
     expect(restartRoom(room, TOKENS[1])).toBeNull()
     expect(restartRoom(room, TOKENS[2])).toBeNull()
+    // 掉线 3 号位被释放，仅剩 3 人无法开局，不进入布阵阶段
+    expect(room.seats[3]).toBeNull()
+    expect(room.status).toBe('end')
+    // 第四人补位并准备后，四人齐备才进入新局布阵
+    expect(joinRoom(room, 'late', '后来者').ok).toBe(true)
+    expect(restartRoom(room, 'late')).toBeNull()
     expect(room.status).toBe('setup')
   })
 
@@ -586,6 +633,21 @@ describe('联机旁观与聊天', () => {
     }
     expect(snapshot.layouts).toEqual(room.layouts)
     expect(snapshot.timeline).toEqual(room.timeline)
+  })
+
+  it('旁观名额只统计在线旁观者，满员时回收最久离线槽位（SRV-07）', () => {
+    const room = createReadyRoom()
+    for (let index = 0; index < 8; index += 1) {
+      expect(joinSpectator(room, `sp${index}`, `观${index}`).ok).toBe(true)
+    }
+    // 8 名旁观者全部掉线后，名额不应被永久占用
+    for (let index = 0; index < 8; index += 1) {
+      markSpectatorConnected(room, `sp${index}`, false)
+    }
+    expect(joinSpectator(room, 'sp-new', '新旁观').ok).toBe(true)
+    expect(room.spectators).toHaveLength(8)
+    expect(room.spectators.some((slot) => slot.token === 'sp0')).toBe(false)
+    expect(room.spectators.some((slot) => slot.token === 'sp-new')).toBe(true)
   })
 
   it('旁观令牌支持掉线重连，离开后从旁观列表移除', () => {
@@ -698,6 +760,24 @@ describe('主动退出房间', () => {
     expect(room.seats[3]).toBeNull()
   })
 
+  it('已出局玩家对局中离开只释放座位，对局继续（BUG-R2）', () => {
+    const room = createReadyRoom()
+    playLegalMoves(room, 20)
+    // 让座位 1 正常出局（投降）
+    room.game!.turn = 1
+    expect(roomSurrender(room, TOKENS[1])).toBeNull()
+    expect(room.game?.eliminated[1]).toBe(true)
+    const statusBefore = room.status
+    const winnerBefore = room.game?.winner
+    // 已出局玩家离开：不触发逃跑结算，对局继续
+    leaveRoom(room, TOKENS[1])
+    expect(room.status).toBe(statusBefore)
+    expect(room.game?.winner).toBe(winnerBefore)
+    expect(room.seats[1]).toBeNull()
+    expect(room.scoreNote).toBeNull()
+    expect(room.logs.some((line) => line.includes('逃跑'))).toBe(false)
+  })
+
   it('四人局双方队友都未出局时逃跑，双方不计分', () => {
     const room = createReadyRoom()
     leaveRoom(room, TOKENS[3])
@@ -706,6 +786,21 @@ describe('主动退出房间', () => {
     expect(room.scoreNote).toBe('有人逃跑，双方不计分')
     expect(Object.values(room.scores ?? {}).every((score) => score === 0)).toBe(true)
     expect(room.seats[3]).toBeNull()
+    // 逃跑结算的日志 / 复盘事件与 scoreNote 一致，不先写和棋再后置覆盖（SRV-13）
+    expect(room.logs).toContain('有人逃跑，双方不计分')
+    expect(room.replayEvents.some((event) => event.text === '有人逃跑，双方不计分')).toBe(true)
+  })
+
+  it('和棋结算日志包含「本局和棋」但不重复「和棋」措辞（SRV-13）', () => {
+    const room = createReadyRoom()
+    expect(requestRoomDraw(room, TOKENS[0])).toBeNull()
+    expect(voteRoomDraw(room, TOKENS[1], true)).toBeNull()
+    expect(voteRoomDraw(room, TOKENS[2], true)).toBeNull()
+    expect(voteRoomDraw(room, TOKENS[3], true)).toBeNull()
+    expect(room.game?.winner).toBe('draw')
+    expect(room.scoreNote).toBe('和棋，双方不计分')
+    expect(room.logs).toContain('本局和棋，双方不计分')
+    expect(room.logs.some((line) => line.includes('本局和棋。和棋'))).toBe(false)
   })
 
   it('高分玩家对手中有低分玩家时，胜方不增加积分', () => {
@@ -729,7 +824,7 @@ describe('主动退出房间', () => {
     expect(room.seats[0]!.score).toBe(60)
   })
 
-  it('结算阶段未准备的玩家退出后，剩余已准备玩家可以开始新局', () => {
+  it('结算阶段仅剩三人时不进入布阵阶段，等待第四人加入', () => {
     const room = createReadyRoom()
     room.status = 'end'
     room.game!.winner = 0
@@ -737,9 +832,13 @@ describe('主动退出房间', () => {
     expect(restartRoom(room, TOKENS[2])).toBeNull()
     expect(restartRoom(room, TOKENS[3])).toBeNull()
     expect(room.status).toBe('end')
-    // 唯一未准备的玩家退出，剩余在线玩家均已准备
+    // 唯一未准备的玩家退出，剩余在线玩家为 3 人，无法开局，停留在结算阶段
     leaveRoom(room, TOKENS[1])
     expect(room.seats[1]).toBeNull()
+    expect(room.status).toBe('end')
+    // 第四人补位并准备后，四人才齐备进入新局
+    expect(joinRoom(room, 'late', '后来者').ok).toBe(true)
+    expect(restartRoom(room, 'late')).toBeNull()
     expect(room.status).toBe('setup')
     expect(room.restartVotes).toEqual({ 0: false, 1: false, 2: false, 3: false })
   })
@@ -792,11 +891,10 @@ describe('布阵阶段的阵型可见性', () => {
     const room = createReadyRoom()
     room.game!.turn = 0
     expect(roomPass(room, TOKENS[0], 'skip')).toBeNull()
-    // 请求求和与被拒绝都归档在当前步
+    // 请求求和：任意一家拒绝即关闭请求并恢复回合计时
     expect(requestRoomDraw(room, TOKENS[1])).toBeNull()
-    for (const token of [TOKENS[0], TOKENS[2], TOKENS[3]]) {
-      expect(voteRoomDraw(room, token, false)).toBeNull()
-    }
+    expect(voteRoomDraw(room, TOKENS[0], false)).toBeNull()
+    expect(room.drawRequester).toBeNull()
     // 超时跳过并推进到新步骤
     room.deadline = Date.now() - 1
     expect(timeoutRoom(room)).toBe(true)
@@ -906,6 +1004,32 @@ describe('断线托管与安全校验', () => {
     markConnected(room, TOKENS[0], false)
     expect(setTakeover(room, TOKENS[1], 0, true)).toBeNull()
     expect(room.takeover[0]).toBe(true)
+  })
+
+  it('在线连接重复重入不续期回合、不重复记重连事件（SRV-03）', () => {
+    const room = createReadyRoom()
+    room.game!.turn = 0
+    room.deadline = Date.now() + 5_000
+    // 原本仍在线，再次命中同一座位：不续期、不写「已重连」事件
+    markReconnected(room, 0, true)
+    expect((room.deadline as number) - Date.now()).toBeLessThan(10_000)
+    expect(room.logs.some((line) => line.includes('已重连，交还操作权'))).toBe(false)
+    // 真正掉线后重连才续期并记录事件
+    markConnected(room, TOKENS[0], false)
+    markReconnected(room, 0, false)
+    expect((room.deadline as number) - Date.now()).toBeGreaterThan(25_000)
+    expect(room.logs.some((line) => line.includes('已重连，交还操作权'))).toBe(true)
+  })
+
+  it('令牌轮换落盘失败时可回滚到旧令牌与积分归属（SRV-12）', () => {
+    const room = createRoom('ROTB', 'old', '甲', 'dark')
+    const rotation = rotateRoomTokens(room)
+    const next = room.seats[0]!.token
+    expect(next).not.toBe('old')
+    expect(seatOfToken(room, next)).toBe(0)
+    rollbackTokenRotation(room, rotation)
+    expect(room.seats[0]!.token).toBe('old')
+    expect(seatOfToken(room, next)).toBeNull()
   })
 
   it('对局开始与重连会轮换令牌，旧令牌立即失效', () => {

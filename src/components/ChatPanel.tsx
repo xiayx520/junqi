@@ -1,5 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
+import { MAX_COMMENT_LENGTH } from '../lib/text'
 import { useJunqi } from '../store/gameStore'
+import { isCompositionEnter } from '../ui/keyboard'
 
 // 联机时展示房间聊天；复盘时额外提供逐步评论，本地模式只在复盘时显示评论
 export const ChatPanel = memo(function ChatPanel() {
@@ -84,6 +86,7 @@ export const ChatPanel = memo(function ChatPanel() {
               placeholder="输入聊天内容，回车发送"
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
+                if (isCompositionEnter(event)) return
                 if (event.key === 'Enter') {
                   event.preventDefault()
                   submit()
@@ -102,10 +105,12 @@ export const ChatPanel = memo(function ChatPanel() {
             value={comment}
             onChange={(event) => addComment(displayIndex, event.target.value)}
             placeholder="您可以在这里写下对该步棋的评论！"
-            maxLength={200}
+            maxLength={MAX_COMMENT_LENGTH}
             spellCheck={false}
           />
-          <div className="comment-count">{comment.length} / 200</div>
+          <div className="comment-count">
+            {Math.min(comment.length, MAX_COMMENT_LENGTH)} / {MAX_COMMENT_LENGTH}
+          </div>
         </>
       )}
     </div>

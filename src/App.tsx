@@ -423,8 +423,11 @@ export default function App() {
       >
         <div
           className={sceneClass}
+          role="main"
+          aria-label="四国军棋对局"
           style={mobile ? undefined : { transform: `scale(${scale})` }}
         >
+          <h1 className="sr-only">四国军棋</h1>
           <div className="rope rope-top" />
           <div className="rope rope-bottom" />
           <TopBar />

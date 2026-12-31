@@ -1,6 +1,7 @@
 import { PIECE_DEFS } from '../game/pieces.ts'
 import type { RelativeLayout } from '../game/setup.ts'
 import type { PieceType, Seat } from '../game/types.ts'
+import { normalizeTimestamp, truncateGrapheme } from './text'
 
 export const LAYOUT_LIBRARY_LIMIT = 30
 export const LAYOUT_NAME_MAX_LENGTH = 20
@@ -22,11 +23,11 @@ const validPieceTypes = new Set<string>(Object.keys(PIECE_DEFS))
 const validSeat = (value: unknown): value is Seat =>
   value === 0 || value === 1 || value === 2 || value === 3
 
-const validTimestamp = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : null
+const validTimestamp = (value: unknown): number | null => normalizeTimestamp(value)
 
 const normalizeName = (value: unknown, fallback: string): string => {
-  const text = typeof value === 'string' ? value.trim().slice(0, LAYOUT_NAME_MAX_LENGTH) : ''
+  const text =
+    typeof value === 'string' ? truncateGrapheme(value.trim(), LAYOUT_NAME_MAX_LENGTH) : ''
   return text || fallback
 }
 
@@ -105,7 +106,7 @@ export const renameSavedLayoutEntry = (
   id: string,
   name: string,
 ): SavedLayout[] => {
-  const trimmed = name.trim().slice(0, LAYOUT_NAME_MAX_LENGTH)
+  const trimmed = truncateGrapheme(name.trim(), LAYOUT_NAME_MAX_LENGTH)
   if (!trimmed) return layouts
   let changed = false
   const next = layouts.map((item) => {

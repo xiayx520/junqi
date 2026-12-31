@@ -78,6 +78,7 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const mySeat = useJunqi((state) => state.mySeat)
   const swapIdle = useJunqi((state) => state.swapRequest === null)
   const onlineSwap = useJunqi((state) => state.onlineSwap)
+  const replayPlayerNames = useJunqi((state) => state.replayPlayerNames)
   const stage = useJunqi((state) => state.stage)
   const replayIndex = useJunqi((state) => state.replayIndex)
   const handoff = useJunqi((state) => state.handoff)
@@ -203,7 +204,8 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const isAi = mode === 'ai' && seat !== HUMAN_SEAT
   const isSelf = online && mySeat === seat
   const disconnected = online && seatInfo !== null && !seatInfo.connected
-  const displayName = online ? (seatInfo?.name ?? profile.name) : profile.name
+  const replayName = replayPlayerNames?.[seat]
+  const displayName = online ? (seatInfo?.name ?? profile.name) : (replayName ?? profile.name)
   const canToggleTakeover =
     online &&
     roomStatus === 'play' &&

@@ -1,12 +1,16 @@
-import { memo, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { useJunqi } from '../store/gameStore'
 import { useIsMobile } from '../ui/responsive.ts'
+
+// 进入投降二次确认后的冷却期：冷却期内再次点击不直接执行，避免双击绕过确认
+const SURRENDER_CONFIRM_COOLDOWN_MS = 400
 
 export const SideActions = memo(function SideActions() {
   const isMobile = useIsMobile()
   const markHint = isMobile ? '长按棋子背面可添加标记' : '右键棋子背面可添加标记'
   const [confirmSurrender, setConfirmSurrender] = useState(false)
+  const confirmEnteredAt = useRef(0)
 
   const mode = useJunqi((state) => state.settings.mode)
   const visibility = useJunqi((state) => state.settings.visibility)
@@ -48,6 +52,20 @@ export const SideActions = memo(function SideActions() {
   const passTurn = useJunqi((state) => state.passTurn)
   const requestDraw = useJunqi((state) => state.requestDraw)
   const surrender = useJunqi((state) => state.surrender)
+  const handleSurrenderClick = () => {
+    if (!confirmSurrender) {
+      setConfirmSurrender(true)
+      confirmEnteredAt.current = Date.now()
+      return
+    }
+    if (Date.now() - confirmEnteredAt.current < SURRENDER_CONFIRM_COOLDOWN_MS) return
+    // 被步数限制等规则拒绝时，复位二次确认态，避免按钮停留在「确认投降」
+    const accepted = surrender()
+    if (!accepted) {
+      setConfirmSurrender(false)
+      confirmEnteredAt.current = 0
+    }
+  }
   const toggleAutoPlay = useJunqi((state) => state.toggleAutoPlay)
   const startReplay = useJunqi((state) => state.startReplay)
   const exitReplay = useJunqi((state) => state.exitReplay)
@@ -60,6 +78,7 @@ export const SideActions = memo(function SideActions() {
   if (lastConfirmKey !== confirmKey) {
     setLastConfirmKey(confirmKey)
     setConfirmSurrender(false)
+    confirmEnteredAt.current = 0
   }
 
   if (mode === 'online') {
@@ -148,13 +167,7 @@ export const SideActions = memo(function SideActions() {
           <button
             type="button"
             className="btn btn-orange"
-            onClick={() => {
-              if (!confirmSurrender) {
-                setConfirmSurrender(true)
-                return
-              }
-              surrender()
-            }}
+            onClick={handleSurrenderClick}
           >
             {confirmSurrender ? '确认投降' : '投降'}
           </button>
@@ -254,13 +267,7 @@ export const SideActions = memo(function SideActions() {
         <button
           type="button"
           className="btn btn-orange"
-          onClick={() => {
-            if (!confirmSurrender) {
-              setConfirmSurrender(true)
-              return
-            }
-            surrender()
-          }}
+          onClick={handleSurrenderClick}
         >
           {confirmSurrender ? '确认投降' : '投降'}
         </button>

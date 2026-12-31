@@ -36,8 +36,8 @@ html[data-theme='chibiAcademy'] {
   --stats-panel-bg: linear-gradient(160deg, #59c9ba 0%, #3a9fc2 75%);
   --step-panel-bg: linear-gradient(160deg, #6dc9d8 0%, #3f96c4 75%);
   --modal-bg:
-    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.26), transparent 55%),
-    linear-gradient(160deg, #4caec8 0%, #378db8 62%, #2a6f9e 100%);
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.22), transparent 55%),
+    linear-gradient(160deg, #2f7d9c 0%, #26698c 62%, #1c5476 100%);
   --panel-edge: #fff1c8;
 
   --board-bg: #fff1cf;
@@ -604,8 +604,8 @@ html[data-theme='chibiAcademy'] .mode-chip.turn-clock.urgent {
 html[data-theme='chibiAcademy'] .top-btn {
   border-color: #fff3d7;
   border-radius: 9px;
-  background: linear-gradient(180deg, #6fd8d6 0%, #42b3c8 58%, #3397b8 100%);
-  color: #ffffff;
+  background: linear-gradient(180deg, #fffdf4 0%, #ffe9bd 100%);
+  color: #34657c;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
     0 2px 0 rgba(38, 120, 148, 0.35),
@@ -627,6 +627,34 @@ html[data-theme='chibiAcademy'] .setup-bar {
     inset 0 1px 0 #ffffff,
     0 2px 0 rgba(209, 145, 86, 0.24),
     0 4px 10px rgba(65, 119, 139, 0.18);
+}
+
+html[data-theme='chibiAcademy'] .setup-player {
+  color: #1d5f80;
+  text-shadow: none;
+}
+
+html[data-theme='chibiAcademy'] .setup-hint {
+  color: #416777;
+}
+
+html[data-theme='chibiAcademy'] .setup-valid.good {
+  color: #1c6b35;
+  background: rgba(120, 200, 130, 0.28);
+  border-color: rgba(40, 120, 60, 0.4);
+}
+
+html[data-theme='chibiAcademy'] .setup-valid.bad {
+  color: #b3321f;
+  background: rgba(251, 225, 216, 0.55);
+  border-color: rgba(179, 50, 31, 0.4);
+}
+
+html[data-theme='chibiAcademy'] .pause-chip {
+  background: linear-gradient(180deg, #fff0b8, #ffd77e);
+  color: #6b3b0c;
+  border-color: #e8b85a;
+  text-shadow: none;
 }
 
 html[data-theme='chibiAcademy'] .score-title {
@@ -919,18 +947,21 @@ html[data-theme='chibiAcademy'] .btn-green,
 html[data-theme='chibiAcademy'] .btn-gold {
   border-color: #ffffff;
   border-radius: 11px;
-  background: linear-gradient(180deg, #ffc96b 0%, #ff9d5e 60%, #ec7a48 100%);
-  color: #ffffff;
-  text-shadow: 0 1px 1px rgba(145, 68, 30, 0.35);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
     0 2px 0 rgba(173, 85, 46, 0.32),
     0 3px 7px rgba(62, 116, 136, 0.24);
 }
 
+html[data-theme='chibiAcademy'] .btn-orange {
+  background: linear-gradient(180deg, #b45a18 0%, #8a3d0e 100%);
+  color: #fff8ec;
+  text-shadow: 0 1px 1px rgba(80, 30, 8, 0.35);
+}
+
 html[data-theme='chibiAcademy'] .btn-green {
-  background: linear-gradient(180deg, #7fe4c2 0%, #46c69f 60%, #2dab8b 100%);
-  text-shadow: 0 1px 1px rgba(20, 107, 88, 0.32);
+  background: linear-gradient(180deg, #b7ecd8 0%, #74d3b3 100%);
+  color: #0f3d2e;
 }
 
 html[data-theme='chibiAcademy'] .btn-gold {
@@ -1010,6 +1041,16 @@ html[data-theme='chibiAcademy'] .segmented,
 html[data-theme='chibiAcademy'] .toggle {
   border-color: rgba(255, 255, 255, 0.36);
   background-color: rgba(35, 110, 148, 0.34);
+}
+
+html[data-theme='chibiAcademy'] .toggle {
+  background-color: rgba(20, 56, 74, 0.55);
+  color: #f0fcff;
+}
+
+html[data-theme='chibiAcademy'] .theme-card p,
+html[data-theme='chibiAcademy'] .import-note {
+  color: #e6f8ff;
 }
 
 html[data-theme='chibiAcademy'] .option-card {

@@ -1,4 +1,5 @@
 import type { PieceMark } from '../game/types'
+import { useDialogFocus } from '../ui/useDialogFocus'
 
 interface SymbolOption {
   id: PieceMark
@@ -82,13 +83,16 @@ interface MarkPickerProps {
 }
 
 export function MarkPicker({ x, y, current, onSelect, onClear, onClose }: MarkPickerProps) {
+  const { ref } = useDialogFocus<HTMLDivElement>({ open: true, onClose })
   return (
     <>
       <div className="mark-picker-backdrop" onMouseDown={onClose} />
       <div
+        ref={ref}
         className="mark-picker"
         style={{ left: x, top: y }}
         role="dialog"
+        aria-modal="true"
         aria-label="选择图案标记棋"
         onMouseDown={(event) => event.stopPropagation()}
       >
@@ -105,6 +109,7 @@ export function MarkPicker({ x, y, current, onSelect, onClear, onClose }: MarkPi
               key={option.id}
               type="button"
               className={`mark-symbol-btn ${current === option.id ? 'active' : ''}`}
+              aria-pressed={current === option.id}
               onClick={() => onSelect(option.id)}
             >
               {option.label}
@@ -118,6 +123,7 @@ export function MarkPicker({ x, y, current, onSelect, onClear, onClose }: MarkPi
               key={option.id}
               type="button"
               className={`mark-bar-btn ${current === option.id ? 'active' : ''}`}
+              aria-pressed={current === option.id}
               onClick={() => onSelect(option.id)}
               aria-label={`${option.count} 道横杠`}
             >
@@ -134,6 +140,7 @@ export function MarkPicker({ x, y, current, onSelect, onClear, onClose }: MarkPi
               key={option.id}
               type="button"
               className={`mark-rank-btn ${current === option.id ? 'active' : ''}`}
+              aria-pressed={current === option.id}
               onClick={() => onSelect(option.id)}
             >
               {option.label}

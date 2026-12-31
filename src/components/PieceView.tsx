@@ -132,6 +132,8 @@ function PieceViewBase({
     }
   }, [hideAfterMs])
 
+  const seatName = ['下方', '右方', '上方', '左方'][piece.owner] ?? ''
+  const pieceAriaLabel = faceUp ? `${def.name}（${seatName}）` : `未知棋子（${seatName}）`
   const classes = [
     'piece',
     `owner-${piece.owner}`,
@@ -173,7 +175,8 @@ function PieceViewBase({
         width,
         height,
       }}
-      title={faceUp ? `${def.name}（${['下方', '右方', '上方', '左方'][piece.owner]}）` : '未知棋子'}
+      title={pieceAriaLabel}
+      aria-label={pieceAriaLabel}
     >
       {faceUp ? (
         <>
@@ -196,7 +199,7 @@ function PieceViewBase({
           {mark && <PieceMarkBadge mark={mark} rotation={textRotation} />}
         </>
       )}
-      <span className="piece-gloss" />
+      <span className="piece-gloss" aria-hidden="true" />
       {lastMoveState === 'flash' && <span className="piece-last-move-ring" aria-hidden="true" />}
       {colorBlind && (
         <span

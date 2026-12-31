@@ -13,6 +13,7 @@ import type {
 } from '../game/types'
 import { RULES_VERSION } from '../net/protocol'
 import { isReplayEventKind } from '../game/replayAnalysis'
+import { normalizeTimestamp } from './text'
 import type { HandoffState, ReplayEvent } from '../store/gameStore'
 
 export const AUTOSAVE_KEY = 'junqi.autosave.v1'
@@ -47,6 +48,8 @@ export interface LocalAutosave {
   handoff: HandoffState | null
   paused: boolean
   turnRemainingMs: number
+  // 本局实例标识：跨标签页识别自动存档是否属于当前对局，避免静默覆盖其他标签页的进度
+  instanceId?: string
 }
 
 export type LocalAutosaveDraft = Omit<
@@ -244,7 +247,7 @@ const validateAutosave = (raw: unknown): LocalAutosave | null => {
   if (raw.schemaVersion !== AUTOSAVE_SCHEMA_VERSION || raw.rulesVersion !== RULES_VERSION) {
     return null
   }
-  if (typeof raw.savedAt !== 'number' || !Number.isFinite(raw.savedAt)) return null
+  if (normalizeTimestamp(raw.savedAt) === null) return null
   if (raw.mode !== 'ai' && raw.mode !== 'hotseat') return null
   const mode = raw.mode
   const battleSettings = normalizeBattleSettings(raw.battleSettings, mode)
@@ -277,10 +280,10 @@ const validateAutosave = (raw: unknown): LocalAutosave | null => {
     typeof raw.turnRemainingMs === 'number' && Number.isFinite(raw.turnRemainingMs)
       ? Math.max(0, Math.min(LOCAL_TURN_MS, raw.turnRemainingMs))
       : LOCAL_TURN_MS
-  return {
+  const record: LocalAutosave = {
     schemaVersion: AUTOSAVE_SCHEMA_VERSION,
     rulesVersion: RULES_VERSION,
-    savedAt: raw.savedAt,
+    savedAt: normalizeTimestamp(raw.savedAt) ?? 0,
     mode,
     battleSettings,
     game: raw.game,
@@ -297,6 +300,10 @@ const validateAutosave = (raw: unknown): LocalAutosave | null => {
     paused,
     turnRemainingMs: handoff ? LOCAL_TURN_MS : remaining,
   }
+  if (typeof raw.instanceId === 'string' && raw.instanceId.trim()) {
+    record.instanceId = raw.instanceId.trim()
+  }
+  return record
 }
 
 const storage = (): Storage | null => {
@@ -307,9 +314,9 @@ const storage = (): Storage | null => {
   }
 }
 
-export const saveAutosave = (draft: LocalAutosaveDraft): void => {
+export const saveAutosave = (draft: LocalAutosaveDraft): boolean => {
   const target = storage()
-  if (!target) return
+  if (!target) return false
   try {
     const record: LocalAutosave = {
       ...draft,
@@ -318,8 +325,9 @@ export const saveAutosave = (draft: LocalAutosaveDraft): void => {
       savedAt: Date.now(),
     }
     target.setItem(AUTOSAVE_KEY, JSON.stringify(record))
+    return true
   } catch {
-    // 忽略存储失败（隐私模式或配额不足）
+    return false
   }
 }
 

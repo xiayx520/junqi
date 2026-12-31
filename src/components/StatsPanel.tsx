@@ -38,6 +38,7 @@ export const StatsPanel = memo(function StatsPanel() {
   const systemLogs = useJunqi((state) => state.systemLogs)
   const replayEvents = useJunqi((state) => state.replayEvents)
   const roomId = useJunqi((state) => state.roomId)
+  const replayPlayerNames = useJunqi((state) => state.replayPlayerNames)
   const [filter, setFilter] = useState<ReplayLogFilter>('all')
 
   const profile = profiles.find((item) => item.seat === perspective) ?? profiles[0]
@@ -52,7 +53,10 @@ export const StatsPanel = memo(function StatsPanel() {
           : mode === 'online'
             ? mySeat
             : turn
-  const names = useMemo(() => profiles.map((item) => item.name), [profiles])
+  const names = useMemo(
+    () => replayPlayerNames ?? profiles.map((item) => item.name),
+    [profiles, replayPlayerNames],
+  )
   // “我的阵营”筛选的视角座位：单机为人类座位，联机为本人座位，热座 / 复盘为当前视角
   const filterViewerSeat =
     mode === 'ai' ? HUMAN_SEAT : mode === 'online' ? mySeat : perspective

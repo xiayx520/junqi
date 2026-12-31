@@ -48,6 +48,19 @@ describe('WebSocket 客户端消息运行时校验', () => {
     }
   })
 
+  it('拒绝空令牌的加入请求（SRV-09）', () => {
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'join', roomId: 'ABCD', name: '玩家', token: '', version: RULES_VERSION }),
+      ),
+    ).toBeNull()
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'join', roomId: 'ABCD', name: '玩家', token: '   ', version: RULES_VERSION }),
+      ),
+    ).toBeNull()
+  })
+
   it('拒绝错误 JSON、字段类型、越界值和未知消息', () => {
     const invalid = [
       '{',
