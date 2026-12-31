@@ -28,13 +28,14 @@ const makeEntry = (overrides: Partial<SavedLayout> = {}): SavedLayout => ({
 
 describe('布局库数据规范化', () => {
   it('旧版条目缺少 updatedAt / lastUsedAt 时自动补齐', () => {
+    const legacyCells = toRelativeLayout(1, createRandomLayout(1))
     const legacy = [
       {
         id: 'old',
         name: '旧阵',
         seat: 1,
         createdAt: 1234,
-        cells: { '0-1': 'flag', '1-1': 'mine' },
+        cells: legacyCells,
       },
     ]
     const normalized = normalizeSavedLayouts(legacy)
@@ -45,6 +46,7 @@ describe('布局库数据规范化', () => {
 
   it('过滤损坏条目、非法兵种、非法座位与重复 id', () => {
     const good = makeEntry({ id: 'ok' })
+    const cleanCells = cells()
     const normalized = normalizeSavedLayouts([
       null,
       { ...good, id: 'bad-seat', seat: 7 },
@@ -52,10 +54,33 @@ describe('布局库数据规范化', () => {
       { ...good, id: 'empty-cells', cells: {} },
       good,
       { ...good, name: '重复' },
-      { ...good, id: 'clean', cells: { '0-1': 'flag', 'bad': 'mine' } },
+      { ...good, id: 'clean', cells: { ...cleanCells, bad: 'mine' } },
     ])
     expect(normalized.map((item) => item.id)).toEqual(['ok', 'clean'])
-    expect(normalized[1].cells).toEqual({ '0-1': 'flag' })
+    expect(normalized[1].cells).toEqual(cleanCells)
+  })
+
+  it('过滤与提交口径一致的非法布阵（如 25 枚炸弹），合法布局仍被收录', () => {
+    const bombs = Object.fromEntries(
+      Array.from({ length: 5 }, (_, r) =>
+        Array.from({ length: 5 }, (_, c) => [`${r}-${c}`, 'bomb'] as const),
+      ).flat(),
+    )
+    const valid = makeEntry({ id: 'valid' })
+    const normalized = normalizeSavedLayouts([
+      {
+        id: 'bad-layout',
+        name: '非法',
+        seat: 0,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+        lastUsedAt: 0,
+        cells: bombs,
+      },
+      valid,
+    ])
+    expect(normalized.map((item) => item.id)).toEqual(['valid'])
+    expect(normalized[0].cells).toEqual(valid.cells)
   })
 
   it('裁剪过长或空白名称并补齐默认值', () => {

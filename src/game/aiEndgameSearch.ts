@@ -20,13 +20,19 @@ export const shouldUseEndgameSearch = (
   maxPieces: number = ENDGAME_SEARCH_MAX_PIECES,
 ): boolean => game.winner === null && countPieces(game.board) <= maxPieces
 
-// 夺掉一面军旗即使没有立刻结束整队，也应按极高价值处理
-const applyWithFlagBonus = (
+// 夺掉一面军旗即使没有立刻结束整队，也应按极高价值处理；奖励按走子方是否属于根方阵营符号化
+export const applyWithFlagBonus = (
   state: GameState,
   move: Move,
-  _rootSeat: Seat,
+  rootSeat: Seat,
 ): { child: GameState; bonus: number } => {
-  const bonus = state.board[move.to]?.type === 'flag' ? FLAG_CAPTURE_BONUS : 0
+  const capturingFlag = state.board[move.to]?.type === 'flag'
+  const moverIsRootTeam = teamOfSeat(state, state.turn) === teamOfSeat(state, rootSeat)
+  const bonus = capturingFlag
+    ? moverIsRootTeam
+      ? FLAG_CAPTURE_BONUS
+      : -FLAG_CAPTURE_BONUS
+    : 0
   return { child: applyFast(state, move), bonus }
 }
 

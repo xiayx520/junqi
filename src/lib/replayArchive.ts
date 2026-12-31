@@ -328,10 +328,64 @@ export const deleteArchivedReplay = (
   id: string,
 ): ArchivedReplay[] => replays.filter((item) => item.id !== id)
 
+const SEATS: readonly Seat[] = [0, 1, 2, 3]
+
+const teamsFromTimeline = (
+  timeline: readonly GameState[] | undefined,
+): Record<Seat, Team> | undefined => {
+  if (!Array.isArray(timeline)) return undefined
+  for (let index = timeline.length - 1; index >= 0; index -= 1) {
+    const teams = timeline[index]?.teams
+    if (teams) return teams
+  }
+  return undefined
+}
+
+const participantsFromFirstFrame = (first: GameState | undefined): Seat[] | null => {
+  if (!first || !first.board) return null
+  const withPieces = new Set<Seat>()
+  for (const piece of Object.values(first.board)) {
+    if (piece) withPieces.add(piece.owner)
+  }
+  const participants = SEATS.filter(
+    (seat) => withPieces.has(seat) || first.eliminated?.[seat] !== true,
+  )
+  return participants.length > 0 ? participants : null
+}
+
+// 兼容缺少时间线的旧归档 / 双人局记录：恰为对位两座有名字、另两座为空字符串时按座位顺序分属两队
+const duelSeatsFromNames = (playerNames: readonly string[]): [Seat, Seat] | null => {
+  if (!Array.isArray(playerNames) || playerNames.length !== 4) return null
+  const named = SEATS.filter((seat) => (playerNames[seat] ?? '').trim() !== '')
+  if (named.length !== 2 || named[1] - named[0] !== 2) return null
+  if (SEATS.some((seat) => !named.includes(seat) && playerNames[seat] !== '')) return null
+  return [named[0], named[1]]
+}
+
 export const replayWinnerText = (replay: ArchivedReplay): string => {
   if (replay.winner === 'draw') return '和棋'
   if (replay.winner === null) return '未分胜负'
-  const seats: Seat[] = replay.winner === 0 ? [0, 2] : [1, 3]
+  const winner = replay.winner
+  const timeline = Array.isArray(replay.timeline) ? replay.timeline : []
+  let seats: Seat[] | null = null
+  if (timeline.length > 0) {
+    const teams = teamsFromTimeline(timeline)
+    const participants = participantsFromFirstFrame(timeline[0])
+    if (teams || participants) {
+      const eligible = participants ?? [...SEATS]
+      const resolved = eligible.filter((seat) =>
+        teams ? teams[seat] === winner : seat % 2 === winner,
+      )
+      if (resolved.length > 0) seats = resolved
+    }
+  }
+  if (!seats) {
+    const duel = duelSeatsFromNames(replay.playerNames)
+    if (duel) seats = [winner === 0 ? duel[0] : duel[1]]
+  }
+  if (!seats || seats.length === 0) {
+    seats = winner === 0 ? [0, 2] : [1, 3]
+  }
   const names = seats.map((seat) => replay.playerNames[seat] || `玩家${seat + 1}`)
   return `${names.join('、')} 获胜`
 }
@@ -370,19 +424,22 @@ export const saveReplayArchive = (replays: readonly ArchivedReplay[]): boolean =
 // 归档总体积预算：超出时优先淘汰最旧的非收藏条目，缓解持续收录复盘撑爆 localStorage
 export const ARCHIVE_BYTE_BUDGET = 4.5 * 1024 * 1024
 
+const utf8ByteLength = (value: unknown): number =>
+  new TextEncoder().encode(JSON.stringify(value)).length
+
 export const pruneArchiveByBudget = (
   replays: readonly ArchivedReplay[],
   budget: number = ARCHIVE_BYTE_BUDGET,
 ): ArchivedReplay[] => {
   const kept = [...replays].sort((a, b) => b.createdAt - a.createdAt)
   const removable = kept.filter((item) => !item.favorite)
-  let estimate = JSON.stringify(kept).length
+  let estimate = utf8ByteLength(kept)
   while (estimate > budget && removable.length > 0) {
     const oldest = removable.pop()
     if (!oldest) break
     const index = kept.indexOf(oldest)
     if (index >= 0) kept.splice(index, 1)
-    estimate = JSON.stringify(kept).length
+    estimate = utf8ByteLength(kept)
   }
   return kept
 }

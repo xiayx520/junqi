@@ -1,5 +1,5 @@
 import { PIECE_DEFS } from '../game/pieces.ts'
-import type { RelativeLayout } from '../game/setup.ts'
+import { fromRelativeLayout, validateLayout, type RelativeLayout } from '../game/setup.ts'
 import type { PieceType, Seat } from '../game/types.ts'
 import { normalizeTimestamp, truncateGrapheme } from './text'
 
@@ -53,6 +53,7 @@ export const normalizeSavedLayouts = (raw: unknown, now = Date.now()): SavedLayo
     if (!validSeat(item.seat)) continue
     const cells = normalizeCells(item.cells)
     if (!cells) continue
+    if (validateLayout(item.seat, fromRelativeLayout(item.seat, cells)).length > 0) continue
     const createdAtRaw = validTimestamp(item.createdAt)
     const updatedAtRaw = validTimestamp(item.updatedAt)
     const createdAt = createdAtRaw ?? updatedAtRaw ?? now

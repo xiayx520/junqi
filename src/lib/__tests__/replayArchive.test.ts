@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { nodesById } from '../../game/board'
-import type { GameState, Seat } from '../../game/types'
+import { homeNodeId, nodesById } from '../../game/board'
+import type { GameState, Piece, PieceType, Seat, Team } from '../../game/types'
 import type { ArchivedReplay } from '../replayArchive'
 import {
   addArchivedReplay,
@@ -31,6 +31,32 @@ const snapshot = (): GameState => ({
 })
 
 const timeline = () => [snapshot()]
+
+const piece = (id: string, type: PieceType, owner: Seat): Piece => ({ id, type, owner })
+
+const duelTimeline = (): ArchivedReplay['timeline'] => {
+  const teams: Record<Seat, Team> = { 0: 0, 1: 0, 2: 0, 3: 1 }
+  const board = {
+    ...emptyBoard(),
+    [homeNodeId(1, 5, 2)]: piece('p1', 'engineer', 1),
+    [homeNodeId(3, 5, 2)]: piece('p3', 'engineer', 3),
+  }
+  return [
+    {
+      ...snapshot(),
+      board,
+      teams,
+      eliminated: { 0: true, 1: false, 2: true, 3: false },
+    },
+    {
+      ...snapshot(),
+      board,
+      teams,
+      eliminated: { 0: true, 1: false, 2: true, 3: false },
+      turn: 1,
+    },
+  ] as ArchivedReplay['timeline']
+}
 
 const makeEntry = (overrides: Partial<ArchivedReplay> = {}): ArchivedReplay => ({
   id: 'r1',
@@ -205,5 +231,40 @@ describe('最近对局归档与淘汰策略', () => {
     expect(toggled[1].favorite).toBe(true)
     expect(toggled[0].favorite).toBe(false)
     expect(deleteArchivedReplay(list, 'a').map((item) => item.id)).toEqual(['b'])
+  })
+})
+
+describe('replayWinnerText 双人局胜方名字', () => {
+  const names = ['', '张三', '', '李四']
+
+  it('坐 1/3 位且带真实时间线时按 teams 判定 winner=0 的胜方', () => {
+    const replay = makeEntry({ winner: 0, playerNames: names, timeline: duelTimeline() })
+    expect(replayWinnerText(replay)).toBe('张三 获胜')
+  })
+
+  it('坐 1/3 位且带真实时间线时按 teams 判定 winner=1 的胜方', () => {
+    const replay = makeEntry({ winner: 1, playerNames: names, timeline: duelTimeline() })
+    expect(replayWinnerText(replay)).toBe('李四 获胜')
+  })
+
+  it('无时间线时对位双名按座位顺序映射 winner=0', () => {
+    const replay = {
+      winner: 0,
+      playerNames: names,
+    } as unknown as ArchivedReplay
+    expect(replayWinnerText(replay)).toBe('张三 获胜')
+  })
+
+  it('无时间线时对位双名按座位顺序映射 winner=1', () => {
+    const replay = {
+      winner: 1,
+      playerNames: names,
+    } as unknown as ArchivedReplay
+    expect(replayWinnerText(replay)).toBe('李四 获胜')
+  })
+
+  it('和棋与未分胜负文案保持不变', () => {
+    expect(replayWinnerText(makeEntry({ winner: 'draw' }))).toBe('和棋')
+    expect(replayWinnerText(makeEntry({ winner: null }))).toBe('未分胜负')
   })
 })

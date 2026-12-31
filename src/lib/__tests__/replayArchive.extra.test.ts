@@ -88,6 +88,23 @@ describe('归档体积预算淘汰', () => {
     const kept = pruneArchiveByBudget(entries, 120)
     expect(kept.map((item) => item.id)).toEqual(['fav'])
   })
+
+  it('按真实 UTF-8 字节数估算预算，多字节中文名超预算时被淘汰', () => {
+    const chineseName = '测'.repeat(80)
+    const budget = 200
+    const entry = {
+      id: 'r1',
+      name: chineseName,
+      favorite: false,
+      createdAt: 1,
+    } as unknown as ArchivedReplay
+    // 码元数低于预算（旧口径不会淘汰），但 UTF-8 字节数超过预算
+    expect(JSON.stringify([entry]).length).toBeLessThanOrEqual(budget)
+    const kept = pruneArchiveByBudget([entry], budget)
+    expect(kept).toEqual([])
+    const utf8Bytes = new TextEncoder().encode(JSON.stringify(kept)).length
+    expect(utf8Bytes).toBeLessThanOrEqual(budget)
+  })
 })
 
 describe('saveReplayArchive 写入结果', () => {

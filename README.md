@@ -207,7 +207,7 @@ npm run selfplay -- --games=4 --only=baseline,root-eval-mid --apply --dry-run
 - **吃子静态搜索**：叶节点不再只取静态评估，而是只推演吃子着法做 alpha-beta 清理，计算反吃与同归于尽的交换净值，减少「下一步就被吃回」的误判；搜索参数 `quiescenceDepth` / `quiescenceEndgameDepth` 与调参权重会透传到递归搜索。
 - **置换表**：用 Zobrist 哈希（棋子位置 / 棋种 / 归属、行棋方、出局座位、胜负与无吃子计数）缓存搜索值，按剩余深度与精确值 / 上下界复用；哈希包含完整抽样棋盘，粒子世界可在 MCTS 中共享同一张置换表，残局 alpha-beta 与静态搜索各自维护缓存。
 - **时间预算**：默认 800ms，可在设置中切换 300 / 800 / 1600ms；同时设置最大迭代次数（默认 `mctsMaxIterations = 4000`）避免长时间阻塞。时间预算是每一步的墙上时间，并行跑多个 MCTS 任务时会因 CPU 争抢减少实际迭代数。
-- **极小残局精确搜索**：剩余棋子不超过 `endgameSearchMaxPieces`（默认 14）枚时，从加权粒子池抽取多个不同局面，对根着法做迭代加深 alpha-beta 推演；根排序复用公共的 `rootPriorScores` / `refineRootThreats`，各深度按上一轮着法得分重新排序以提高剪枝效率，叶节点接入吃子静态搜索，置换表按抽样局面隔离；时间预算内只保留最后一个完整深度的结果，启发式难度在残局也会启用并限制预算。夺旗奖励按每个抽样局面 `applyWithFlagBonus` 逐局计入后取平均，不再对“存在直接夺旗着法”重复加分。
+- **极小残局精确搜索**：剩余棋子不超过 `endgameSearchMaxPieces`（默认 14）枚时，从加权粒子池抽取多个不同局面，对根着法做迭代加深 alpha-beta 推演；根排序复用公共的 `rootPriorScores` / `refineRootThreats`，各深度按上一轮着法得分重新排序以提高剪枝效率，叶节点接入吃子静态搜索，置换表按抽样局面隔离；时间预算内只保留最后一个完整深度的结果，启发式难度在残局也会启用并限制预算。夺旗奖励按每个抽样局面 `applyWithFlagBonus` 逐局计入后取平均（按走子方与根座位阵营比较 `teams` 记 ±，敌方夺旗不会给根方加分），不再对“存在直接夺旗着法”重复加分。
 - **自定义阵营**：子力/军旗评估、暗子可见性、PUCT、静态搜索与残局搜索统一使用 `game.teams`，双人对战与服务端 AI 代管也能正确区分队友与敌人。
 
 ### 后台搜索与开局 / 残局
@@ -728,10 +728,10 @@ playwright.config.ts    # Playwright 配置：自动启动测试服务与浏览�
 - 明暗模式与「视角」分离：视角只旋转棋盘；单机模式下可见性始终以玩家座位为准，电脑回合不会向玩家泄露暗子。
 - 明暗可见性在客户端与服务端共用同一规则：自己、队友与对位座位按模式决定是否亮棋；双人对战使用自定义阵营，双明房间下对位双方互相可见。
 - 复盘事件（`ReplayEvent`）独立于 `timeline` 按步保存，导出 / 导入时与时间线一起序列化，不参与规则回放校验；可选字段 `kind` 区分系统 / 跳过 / 超时 / 投降 / 求和 / 出局 / 逃跑 / 判负，`seat` 记录事件所属座位，旧事件与旧复盘文件缺少字段时由 `src/game/replayAnalysis.ts` 的文本推断补齐。关键事件索引基于相邻快照与步号变化的走子记录计算（沿用上一条记录的跳过快照不重复计入；亮旗仅依据 `commanderDown` 或 `revealedFlags` 由未亮变亮，`flagDown` / 夺旗 / 军旗被炸毁只计入夺旗，不混入亮旗），上一处 / 下一处按当前类型在关键事件之间循环跳转。
-- 最近对局库保存在独立的 `localStorage` 键 `junqi.replays.v1`，与自动存档分离：`src/lib/replayArchive.ts` 记录 `id`、`name`、`createdAt`、`mode`、`playerNames`、`moveCount`、`winner`、`favorite`、`rulesVersion`、`timeline`、`events`、`comments`、`perspective` 与可选 `instanceId`；读取时过滤损坏条目、重复 id / 实例并补齐旧字段，淘汰时只移除最早的非收藏对局、收藏对局不参与自动淘汰。store 只在实时对局从进行中首次进入结算时自动收录，归档复盘与导入复盘不自动收录，导入复盘可通过「保存到最近对局」手动收录；自动与手动收录都会先基于磁盘最新数据合并、执行 4.5MB 预算淘汰并检查落盘结果，失败时提示且不更新内存归档与 `currentReplayId`；对局结算的战绩、收藏进度与自动归档写盘失败时回滚对应内存状态并合并提示，`setSettings` 写盘失败时不应用本次修改并提示。
+- 最近对局库保存在独立的 `localStorage` 键 `junqi.replays.v1`，与自动存档分离：`src/lib/replayArchive.ts` 记录 `id`、`name`、`createdAt`、`mode`、`playerNames`、`moveCount`、`winner`、`favorite`、`rulesVersion`、`timeline`、`events`、`comments`、`perspective` 与可选 `instanceId`；读取时过滤损坏条目、重复 id / 实例并补齐旧字段，淘汰时只移除最早的非收藏对局、收藏对局不参与自动淘汰。store 只在实时对局从进行中首次进入结算时自动收录，归档复盘与导入复盘不自动收录，导入复盘可通过「保存到最近对局」手动收录；自动与手动收录都会先基于磁盘最新数据合并、按真实 UTF-8 字节执行 4.5MB 预算淘汰并检查落盘结果，失败时提示且不更新内存归档与 `currentReplayId`；对局结算的战绩、收藏进度与自动归档写盘失败时回滚对应内存状态并合并提示，`setSettings` 写盘失败时不应用本次修改并提示。
 - 多标签页同步边界：`storage` 事件只同步归档、布局、昵称、设置与自动存档等持久化数据；联机标签页始终保留 `mode: 'online'`、房间对战设置与房间玩家名，不被本地标签页写入的 `hotseat / ai` 设置、明暗度或本地昵称覆盖，也不会把联机局面写成本地自动存档；进行中的本地对局不会被其他标签页直接改写模式、明暗度、单双字或 AI 等对战设置（可同步主题、音量、字号等外围设置），需要切换明暗度仍须在当前对局内通过设置走正常暂停 / 交接流程；本地布阵页也不会接受其他标签页的 `online` 模式。
 - 单机模式由 `AiController` 监听回合变化，延迟触发一次 AI 决策；玩家在电脑回合无法操作棋盘。
-- 布局库使用相对坐标 `r-c` 保存在 `junqi.layouts.v1`，可应用到任意一家，不依赖具体座位；每条记录包含 `createdAt`、`updatedAt` 与 `lastUsedAt`，`src/lib/layoutLibrary.ts` 的 `normalizeSavedLayouts()` 在读取时兼容旧版缺失时间字段并过滤损坏条目，`sortLayoutsByRecent()` 只按最近使用时间稳定排序，`overwriteSavedLayoutEntry()` 保留原记录位置与元信息并只更新阵型与更新时间；新保存与覆盖由 store 校验当前阵型合法性并遵守 30 条上限。
+- 布局库使用相对坐标 `r-c` 保存在 `junqi.layouts.v1`，可应用到任意一家，不依赖具体座位；每条记录包含 `createdAt`、`updatedAt` 与 `lastUsedAt`，`src/lib/layoutLibrary.ts` 的 `normalizeSavedLayouts()` 在读取时兼容旧版缺失时间字段，并过滤损坏条目与非法布阵（与提交口径一致校验），`sortLayoutsByRecent()` 只按最近使用时间稳定排序，`overwriteSavedLayoutEntry()` 保留原记录位置与元信息并只更新阵型与更新时间；新保存与覆盖由 store 校验当前阵型合法性并遵守 30 条上限。
 - 布阵编辑由 `src/game/setupEditing.ts` 的纯函数维护撤销 / 重做栈：每次修改前压入当前快照并清空重做栈，最多保留 40 步，相同阵型不产生历史；store 在进入某家布阵时记录 `setupBaseline` 作为「恢复初始」目标，在座位切换、取消调度、新开局、联机提交 / 重进布阵时重置历史。所有交换（点击、拖拽、随机、应用布局库、导入布局）统一走 `commitSetupLayout`，重新校验硬性错误并把第一处问题棋子设为 `setupFocusNode`；`evaluateLayoutRisks()` 独立输出三类阵型风险，只用于提示，不参与硬性校验或调度阻止。
 - `Board` 的布阵拖拽基于 Pointer Events 与约 8px 阈值：按下记录起点并捕获指针，超过阈值后显示跟随棋子和落点高亮，抬手时只接受同一家有棋子的兵站；拖拽结束会抑制随后补发的 `click`，拖到行营或界外直接取消且不改变当前选中。`SetupBar` 显示撤销 / 重做 / 恢复初始按钮、错误原因与「下一处问题」、风险数量与当前风险说明；`setupFocusNode` 对应的 `.piece.setup-focus` 提供高对比脉冲描边，减弱动画与低性能模式下退化为静态描边。
 - AI 决策模块只依赖规则层公开信息与自身可见局面，后续可替换为更强的搜索算法而不影响 UI。
