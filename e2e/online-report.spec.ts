@@ -115,6 +115,10 @@ test('联机旁观求和只读、逃跑后结算保留完整名单，终局快�
     () => (globalThis as unknown as { __audioStarts?: number }).__audioStarts ?? -1,
   )
   expect(soundsBefore).toBeGreaterThan(0)
+  const instanceBefore = await pageA.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    return mod.useJunqi.getState().gameInstanceId
+  })
   await pageA.evaluate(async () => {
     const mod = await import('/src/store/gameStore.ts')
     mod.useJunqi.getState().sendChat('gg1')
@@ -125,6 +129,11 @@ test('联机旁观求和只读、逃跑后结算保留完整名单，终局快�
     () => (globalThis as unknown as { __audioStarts?: number }).__audioStarts ?? -1,
   )
   expect(after).toBe(soundsBefore)
+  const instanceAfter = await pageA.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    return mod.useJunqi.getState().gameInstanceId
+  })
+  expect(instanceAfter).toBe(instanceBefore)
 
   // 乙进入联机前是单机模式，退出后应恢复单机模式与电脑座位已确认状态
   const returned = await pageB.evaluate(async () => {

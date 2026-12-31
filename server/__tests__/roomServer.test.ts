@@ -259,6 +259,74 @@ describe('WebSocket 网关边界', () => {
     expect(afterB.logs.some((line) => line.includes('逃跑'))).toBe(false)
   })
 
+  it('同令牌新标签页入房会主动通知旧连接座位已被替换', async () => {
+    const oldClient = await openClient()
+    const newClient = await openClient()
+    const oldQueue: ServerMessage[] = []
+    oldClient.on('message', (raw) => oldQueue.push(JSON.parse(raw.toString()) as ServerMessage))
+    oldClient.send(
+      JSON.stringify({
+        type: 'create',
+        name: '旧标签',
+        visibility: 'open',
+        token: 'shared-token',
+        version: RULES_VERSION,
+      }),
+    )
+    await vi.waitFor(() => {
+      expect(oldQueue.some((message) => message.type === 'snapshot')).toBe(true)
+    })
+    const roomId = String(
+      (oldQueue.findLast((message) => message.type === 'snapshot') as Snapshot).roomId,
+    )
+
+    const newQueue: ServerMessage[] = []
+    newClient.on('message', (raw) => newQueue.push(JSON.parse(raw.toString()) as ServerMessage))
+    newClient.send(
+      JSON.stringify({
+        type: 'join',
+        roomId,
+        name: '新标签',
+        token: 'shared-token',
+        version: RULES_VERSION,
+      }),
+    )
+    await vi.waitFor(() => {
+      expect(newQueue.some((message) => message.type === 'snapshot')).toBe(true)
+    })
+    await vi.waitFor(() => {
+      expect(
+        oldQueue.some((message) => message.type === 'error' && message.code === 'session-replaced'),
+      ).toBe(true)
+    })
+    const replaced = oldQueue.find(
+      (message): message is { type: 'error'; code?: string; message: string } =>
+        message.type === 'error' && message.code === 'session-replaced',
+    )
+    expect(replaced?.message).toContain('其他标签页')
+    const newSnapshot = newQueue.findLast(
+      (message): message is Snapshot => message.type === 'snapshot',
+    )!
+    expect(newSnapshot.seats[0]?.name).toBe('新标签')
+    expect(newSnapshot.yourToken).not.toBe('shared-token')
+
+    // 旧连接已被清理出房间，后续操作不会落到新标签页的座位
+    oldClient.send(JSON.stringify({ type: 'chat', text: '旧标签仍在操作' }))
+    await vi.waitFor(() => {
+      expect(
+        oldQueue.some(
+          (message) =>
+            message.type === 'error' &&
+            message.code !== 'session-replaced' &&
+            message.message.includes('请先创建或加入房间'),
+        ),
+      ).toBe(true)
+    })
+    expect(newQueue.some((message) => message.type === 'snapshot' && message.chat.length > 0)).toBe(
+      false,
+    )
+  })
+
   it('正常客户端自动回应心跳并保持连接', async () => {
     const ws = await openClient()
     await new Promise((resolve) => setTimeout(resolve, HEARTBEAT_INTERVAL_MS * 3))

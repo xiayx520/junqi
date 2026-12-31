@@ -541,6 +541,7 @@ export const Board = memo(function Board() {
   const handoff = useJunqi((state) => state.handoff)
   const paused = useJunqi((state) => state.paused)
   const gameInstanceId = useJunqi((state) => state.gameInstanceId)
+  const moveSeq = useJunqi((state) => state.moveSeq)
   const setupErrors = useJunqi((state) => state.setupErrors)
   const setupSelected = useJunqi((state) => state.setupSelected)
   const setupFocusNode = useJunqi((state) => state.setupFocusNode)
@@ -933,10 +934,11 @@ export const Board = memo(function Board() {
   const moverSeat = displayGame?.record?.seat ?? null
   const moveRecord = displayGame?.record ?? null
   const currentMoveKey = moveRecord?.index ?? null
-  // 用局面实例 + 走子内容签名识别“新走子”，避免重置局面后同一走子步号被误判为未变化；
-  // 同一局面的联机快照克隆（聊天等重广播）签名保持一致，不会重复触发闪烁
+  // 用局面实例、新走子序号 + 走子内容签名识别“新走子”：
+  // 重置局面后重复同一步也会因 moveSeq 递增重新闪烁；
+  // 同一局面的联机快照克隆（聊天等重广播）moveSeq 与内容不变，不会重复触发闪烁
   const moveSignature = moveRecord
-    ? `${gameInstanceId ?? ''}|${currentMoveKey}|${moveRecord.pieceId}|${moveRecord.pieceType}|${moveRecord.from}|${moveRecord.to}|${moveRecord.outcome}`
+    ? `${gameInstanceId ?? ''}|${moveSeq}|${currentMoveKey}|${moveRecord.pieceId}|${moveRecord.pieceType}|${moveRecord.from}|${moveRecord.to}|${moveRecord.outcome}`
     : null
   const [flashMove, setFlashMove] = useState<{ key: number; seq: number } | null>(null)
   const flashSeqRef = useRef(0)

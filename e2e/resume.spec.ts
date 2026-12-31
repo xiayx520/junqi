@@ -140,7 +140,10 @@ test('联机模式启动不弹本地续局提示，也不显示本地暂停按�
   await page.getByRole('button', { name: '设置' }).click()
   await page.getByRole('button', { name: /联机对战/ }).click()
   await expect(page.getByRole('heading', { name: '联机大厅' })).toBeVisible()
-  // 模拟切到联机后浏览器仍残留本地自动存档的情况
+  await page.getByPlaceholder('输入昵称').fill('联机测试')
+  await page.getByRole('button', { name: '创建房间' }).click()
+  await expect(page.locator('.room-code b')).toBeVisible()
+  // 模拟进入联机后浏览器仍残留本地自动存档的情况
   await page.evaluate(
     ({ key, value }) => localStorage.setItem(key, value),
     { key: AUTOSAVE_KEY, value: localSaveRaw ?? '' },

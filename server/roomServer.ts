@@ -537,8 +537,21 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         state.roomId = roomId
         state.spectating = false
         if (existingSeat !== null) {
-          // 重连后轮换令牌，旧令牌立即失效
+          // 重连后轮换令牌，旧令牌立即失效；同时通知本房间仍持有旧令牌的其他连接（如旧标签页）
+          const oldToken = room.seats[existingSeat]?.token ?? token
           state.token = rotateSeatToken(room, existingSeat)
+          for (const client of roomSockets(room.id)) {
+            if (client === ws) continue
+            const other = connectionState.get(client)
+            if (!other || other.roomId !== room.id || other.token !== oldToken) continue
+            other.roomId = null
+            other.spectating = false
+            sendJson(client, {
+              type: 'error',
+              code: 'session-replaced',
+              message: '你的座位已在其他标签页登录，当前连接已退出房间',
+            })
+          }
           markReconnected(room, existingSeat)
         } else {
           state.token = token

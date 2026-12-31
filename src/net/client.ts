@@ -10,7 +10,7 @@ export type NetStatus = 'idle' | 'connecting' | 'open' | 'closed'
 
 interface NetHandlers {
   onSnapshot: (snapshot: Snapshot) => void
-  onError: (message: string) => void
+  onError: (message: string, code?: string) => void
   onStatus: (status: NetStatus) => void
   onRoomList: (rooms: RoomSummary[]) => void
 }
@@ -160,7 +160,7 @@ const handleMessage = (raw: string) => {
       awaitingSnapshot = false
       queue = []
     }
-    handlers?.onError(message.message)
+    handlers?.onError(message.message, message.code)
   }
 }
 

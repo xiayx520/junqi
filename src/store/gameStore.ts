@@ -207,6 +207,8 @@ interface JunqiStore {
   importedReplayFavorite: boolean
   // 当前实时对局的实例标识，用于结算自动归档时防重复
   gameInstanceId: string | null
+  // 每次真正推进新走子时递增，用于区分“相同走子内容的新一步”与同一份快照重广播
+  moveSeq: number
   lastScores: Record<Seat, number> | null
   lastScoreNote: string | null
   savedLayouts: SavedLayout[]
@@ -711,6 +713,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   importedReplayName: null,
   importedReplayFavorite: false,
   gameInstanceId: null,
+  moveSeq: 0,
   lastScores: null,
   lastScoreNote: null,
   savedLayouts: loadSavedLayouts(),
@@ -1194,6 +1197,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       set({
         game: next,
         timeline: nextTimeline,
+        moveSeq: state.moveSeq + 1,
         profiles: nextProfiles,
         progress: progressResult.progress,
         stage: 'end',
@@ -1225,6 +1229,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       set({
         game: next,
         timeline: nextTimeline,
+        moveSeq: state.moveSeq + 1,
         selected: null,
         legalTargets: [],
         effect,
@@ -2061,9 +2066,29 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       ...patch,
       volumes: { ...current.settings.volumes, ...(patch.volumes ?? {}) },
     })
-    saveSettings(next)
     const { game, stage, handoff, perspective } = current
     const modeChanged = next.mode !== current.settings.mode
+
+    // 进入联机大厅不等于已进入联机房间：保留当前本地模式与对局，等真正创建 / 加入 / 旁观房间时再切到 online
+    if (modeChanged && next.mode === 'online' && current.settings.mode !== 'online') {
+      const preserved = normalizeSettings({ ...next, mode: current.settings.mode })
+      if (JSON.stringify(preserved) !== JSON.stringify(current.settings)) {
+        saveSettings(preserved)
+      }
+      const freezeAt =
+        current.modal === 'none' && localClockRunning(current)
+          ? Date.now()
+          : current.localModalPausedAt
+      set({
+        settings: preserved,
+        modal: 'online',
+        onlineError: null,
+        localModalPausedAt: freezeAt,
+        onlineReturnMode: current.settings.mode === 'ai' ? 'ai' : 'hotseat',
+      })
+      return
+    }
+    saveSettings(next)
 
     // 离开联机模式时断开房间，并回到本地布阵
     if (modeChanged && current.settings.mode === 'online' && next.mode !== 'online') {
@@ -2129,18 +2154,6 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       return
     }
 
-    // 切换到联机模式时打开联机大厅，不重置本地布阵
-    if (modeChanged && next.mode === 'online') {
-      set({
-        settings: next,
-        modal: 'online',
-        onlineError: null,
-        localModalPausedAt: null,
-        onlineReturnMode: current.settings.mode === 'ai' ? 'ai' : 'hotseat',
-      })
-      return
-    }
-
     const nextHandoff =
       next.mode === 'ai' || next.mode === 'online' || next.visibility === 'open'
         ? null
@@ -2179,11 +2192,30 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           }
         : {}
 
+    const visibilityChanged = next.visibility !== current.settings.visibility
+    // 暂停中切换明暗度或本地模式时解除暂停：保留已消耗时间并从当前剩余秒数继续，
+    // 若此时仍在设置弹窗内，则沿用弹窗冻结机制等关闭后再开始计时
+    let pauseResumePatch: Partial<
+      Pick<JunqiStore, 'paused' | 'pausedAt' | 'turnStartedAt' | 'localModalPausedAt'>
+    > = {}
+    if ((modeChanged || visibilityChanged) && current.paused && stage === 'play' && !handoff) {
+      const now = Date.now()
+      const pausedAt = current.pausedAt ?? now
+      const elapsed = Math.max(0, Math.min(LOCAL_TURN_MS, pausedAt - current.turnStartedAt))
+      pauseResumePatch = {
+        paused: false,
+        pausedAt: null,
+        turnStartedAt: now - elapsed,
+        localModalPausedAt: current.modal !== 'none' ? now : null,
+      }
+    }
+
     set({
       settings: next,
       handoff: nextHandoff,
       perspective: nextPerspective,
       ...setupPatch,
+      ...pauseResumePatch,
       ...(modeChanged ? { selected: null, legalTargets: [] } : {}),
     })
   },
@@ -2534,14 +2566,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const name = getOnlineName()
     forgetRoom()
     leaveNetRoom(false)
-    const settings = { ...state.settings, mode: 'online' as const, visibility }
-    saveSettings(settings)
     set({
-      settings,
       onlineConn: 'connecting',
       onlineError: null,
       modal: 'online',
-      localModalPausedAt: null,
       ...(state.settings.mode === 'online'
         ? {}
         : { onlineReturnMode: state.settings.mode === 'ai' ? ('ai' as const) : ('hotseat' as const) }),
@@ -2573,14 +2601,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const name = getOnlineName()
     forgetRoom()
     leaveNetRoom(false)
-    const settings = { ...state.settings, mode: 'online' as const }
-    saveSettings(settings)
     set({
-      settings,
       onlineConn: 'connecting',
       onlineError: null,
       modal: 'online',
-      localModalPausedAt: null,
       ...(state.settings.mode === 'online'
         ? {}
         : { onlineReturnMode: state.settings.mode === 'ai' ? ('ai' as const) : ('hotseat' as const) }),
@@ -2612,14 +2636,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const name = getOnlineName()
     forgetRoom()
     leaveNetRoom(false)
-    const settings = { ...state.settings, mode: 'online' as const }
-    saveSettings(settings)
     set({
-      settings,
       onlineConn: 'connecting',
       onlineError: null,
       modal: 'online',
-      localModalPausedAt: null,
       ...(state.settings.mode === 'online'
         ? {}
         : { onlineReturnMode: state.settings.mode === 'ai' ? ('ai' as const) : ('hotseat' as const) }),
@@ -2798,8 +2818,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       you === null,
     )
 
+    const onlineSettings = {
+      ...state.settings,
+      mode: 'online' as const,
+      visibility: snapshot.visibility,
+    }
+    if (
+      state.settings.mode !== 'online' ||
+      state.settings.visibility !== snapshot.visibility
+    ) {
+      saveSettings(onlineSettings)
+    }
     const base = {
-      settings: { ...state.settings, mode: 'online' as const, visibility: snapshot.visibility },
+      settings: onlineSettings,
       onlineConn: 'open' as NetStatus,
       onlineError: null,
       roomId: snapshot.roomId,
@@ -2956,7 +2987,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       timeline = mergeOnlineTimeline(timeline, incoming)
     }
 
-    const previousRecordIndex = state.game?.record?.index ?? 0
+    const previousRecordIndex = previousGame?.record?.index ?? 0
+    const recordAdvanced =
+      Boolean(incoming.record) &&
+      incoming.record?.index !== previousRecordIndex &&
+      snapshot.status === 'play'
     const flagOwner = flagOwnerOfRecord(incoming.record)
     const newlyEliminated = previousGame
       ? ([0, 1, 2, 3] as const).filter(
@@ -3067,14 +3102,15 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const continuingOnlineGame =
       state.settings.mode === 'online' &&
       state.roomId === snapshot.roomId &&
-      state.roomStatus === 'play' &&
-      state.stage === 'play' &&
+      (state.roomStatus === 'play' || state.roomStatus === 'end') &&
+      (state.stage === 'play' || state.stage === 'end') &&
       Boolean(state.gameInstanceId)
     set({
       ...base,
       stage: finished ? 'end' : 'play',
       game: incoming,
       timeline,
+      moveSeq: recordAdvanced ? state.moveSeq + 1 : state.moveSeq,
       progress: progressResult?.progress ?? state.progress,
       replayIndex: keepReplay ? state.replayIndex : null,
       replayOrigin: keepReplay ? state.replayOrigin : null,
@@ -3224,8 +3260,17 @@ useJunqi.subscribe((state, prev) => {
 
 setNetHandlers({
   onSnapshot: (snapshot) => useJunqi.getState().applyNetSnapshot(snapshot),
-  onError: (message) => {
+  onError: (message, code) => {
     const state = useJunqi.getState()
+    if (code === 'session-replaced') {
+      // 同一座位在其他标签页登录：立即退出本页的联机房间，恢复本地模式并提示原因
+      if (state.settings.mode === 'online' || state.roomId !== null) {
+        state.onlineLeave()
+      }
+      useJunqi.setState({ onlineError: message })
+      useJunqi.getState().showToast(message)
+      return
+    }
     if (message.includes('版本已更新') || message.includes('刷新页面')) {
       try {
         const key = `junqi.online.reload.${RULES_VERSION}`

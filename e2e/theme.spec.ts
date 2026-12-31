@@ -666,6 +666,15 @@ test('Q 版联机空位角色卡使用浅青磨砂底且场景不显示白色半
   await page.locator('.modal-close').click()
 
   await expect(page.locator('.player-card.empty-player')).toHaveCount(3)
+  // 主题切换后边框颜色有过渡动画，等待其稳定到目标值再采样，避免采到过渡中间帧的色值舍入差异
+  await expect
+    .poll(() =>
+      page
+        .locator('.player-card.empty-player')
+        .first()
+        .evaluate((card) => getComputedStyle(card).borderColor),
+    )
+    .toBe('rgba(64, 143, 168, 0.52)')
   const report = await page.evaluate(() => {
     const scene = document.querySelector('.scene') as Element
     const cards = [...document.querySelectorAll('.player-card.empty-player')].map((card) => {

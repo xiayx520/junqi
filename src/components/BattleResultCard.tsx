@@ -22,34 +22,57 @@ export function BattleResultCard() {
   const recordIndex = game?.record?.index ?? 0
   const live =
     stage === 'play' && replayIndex === null && handoff === null && game?.winner == null
+  // 暗棋热座走子后会先出现交接幕布：先暂存结果卡，等交接关闭且局面仍停留在该走子时再展示
+  const handoffWaiting =
+    stage === 'play' && replayIndex === null && handoff !== null && game?.winner == null
   const [visible, setVisible] = useState<BattleResult | null>(null)
+  const [pending, setPending] = useState<{ recordIndex: number; result: BattleResult } | null>(
+    null,
+  )
   const [trackedRecordIndex, setTrackedRecordIndex] = useState(recordIndex)
   const [trackedLive, setTrackedLive] = useState(live)
 
-  // 渲染期同步派生状态：只有实时对局出现新走子才弹出结果卡，交接 / 复盘 / 回放不补弹
+  // 渲染期同步派生状态：实时对局出现新走子时弹出结果卡；结算 / 复盘不补弹，
+  // 交接幕布期间的新走子先延后，待幕布关闭后仍停留在该局面再补显一次
   if (trackedRecordIndex !== recordIndex) {
     setTrackedRecordIndex(recordIndex)
     const record = game?.record ?? null
-    if (live && game && record && battleResultCard) {
+    const buildResult = (): BattleResult | null => {
+      if (!game || !record || !battleResultCard) return null
       const viewerSeat: Seat | null =
         mode === 'ai' ? HUMAN_SEAT : mode === 'online' ? mySeat : game.turn
-      setVisible(
-        buildBattleResult(record, game.board, {
-          viewerSeat,
-          visibility,
-          revealedFlags: game.revealedFlags,
-          eliminated: game.eliminated,
-          teams: game.teams,
-          publicOnly: mode === 'online' && mySeat === null && game.winner == null,
-        }),
-      )
+      return buildBattleResult(record, game.board, {
+        viewerSeat,
+        visibility,
+        revealedFlags: game.revealedFlags,
+        eliminated: game.eliminated,
+        teams: game.teams,
+        publicOnly: mode === 'online' && mySeat === null && game.winner == null,
+      })
+    }
+    if (live) {
+      setVisible(buildResult())
+      setPending(null)
+    } else if (handoffWaiting) {
+      const result = buildResult()
+      setVisible(null)
+      setPending(result ? { recordIndex, result } : null)
     } else {
       setVisible(null)
+      setPending(null)
     }
   }
   if (trackedLive !== live) {
     setTrackedLive(live)
-    if (!live) setVisible(null)
+    if (!live) {
+      setVisible(null)
+      if (!handoffWaiting) setPending(null)
+    } else if (pending && pending.recordIndex === recordIndex && battleResultCard) {
+      setVisible(pending.result)
+      setPending(null)
+    } else if (pending) {
+      setPending(null)
+    }
   }
 
   const duration =

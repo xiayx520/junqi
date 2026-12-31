@@ -117,16 +117,3 @@ export const describeRecord = (
 export const recordTouchesFlag = (record: MoveRecord): boolean =>
   record.outcome === 'flagCaptured' ||
   (record.outcome === 'bothDie' && record.capturedType === 'flag')
-
-export const flagRevealedFor = (
-  seat: Seat,
-  viewer: Seat | null,
-  visibility: VisibilityMode,
-  revealedFlags: Record<Seat, boolean>,
-): boolean => {
-  if (revealedFlags[seat]) return true
-  if (viewer === null || visibility === 'open') return true
-  if (seat === viewer) return true
-  if (visibility === 'partner' && seat === partnerOf(viewer)) return true
-  return false
-}

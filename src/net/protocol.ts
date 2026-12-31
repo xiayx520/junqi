@@ -119,7 +119,11 @@ export interface Snapshot {
   scoreNote: string | null
 }
 
-export type ErrorMessage = { type: 'error'; message: string }
+export type ErrorMessage = {
+  type: 'error'
+  message: string
+  code?: 'session-replaced' | (string & {})
+}
 export type RoomListMessage = { type: 'room-list'; rooms: RoomSummary[] }
 
 export type ServerMessage = Snapshot | ErrorMessage | RoomListMessage

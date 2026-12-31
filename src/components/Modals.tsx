@@ -171,7 +171,6 @@ export function SettingsModal() {
             type="button"
             className={`option-card ${state.settings.mode === 'online' ? 'active' : ''}`}
             onClick={() => {
-              state.setSettings({ mode: 'online' })
               state.openModal('online')
             }}
           >
