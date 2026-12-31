@@ -114,6 +114,23 @@ describe('战斗结果卡公开信息隔离', () => {
     expect(visible?.tone).toBe('mutual')
   })
 
+  it('炸弹同归于尽并炸毁军旗时提示军旗被毁，不泄露暗子棋种', () => {
+    const hidden = buildBattleResult(
+      record({
+        pieceType: 'bomb',
+        capturedType: 'flag',
+        capturedOwner: 1,
+        outcome: 'bothDie',
+        flagDown: true,
+      }),
+      {},
+      ctx({ visibility: 'dark' }),
+    )
+    expect(hidden?.title).toBe('炸弹与对方棋子同归于尽')
+    expect(hidden?.detail).toBe('军旗被炸毁')
+    expect(hidden?.title).not.toContain(PIECE_DEFS.flag.name)
+  })
+
   it('暗棋下敌方暗炸弹同归于尽不暴露炸弹判断', () => {
     const result = buildBattleResult(
       record({

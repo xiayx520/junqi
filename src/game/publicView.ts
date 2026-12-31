@@ -137,6 +137,7 @@ export const buildBattleResult = (
         ...base,
         tone: 'mutual',
         title,
+        ...(record.flagDown ? { detail: '军旗被炸毁' } : {}),
         ...(attackerIsBomb || defenderIsBomb
           ? { ruleHint: '炸弹与任意棋子同归于尽' }
           : {}),

@@ -66,6 +66,7 @@ import type {
 } from '../game/types'
 import {
   clearAutosave,
+  isGameState,
   loadAutosave,
   LOCAL_TURN_MS,
   saveAutosave,
@@ -119,6 +120,7 @@ import {
 import {
   RULES_VERSION,
   type ChatMessage,
+  type PlayerInfo,
   type RoomStatus,
   type RoomSummary,
   type SeatInfo,
@@ -186,6 +188,8 @@ interface JunqiStore {
   // 仅单机/热座生效：本地暂停冻结回合计时与 AI 调度；联机沿用服务端计时
   paused: boolean
   pausedAt: number | null
+  // 本地对局打开弹窗时冻结回合时钟的时间戳；关闭弹窗后平移 turnStartedAt 恢复剩余时间
+  localModalPausedAt: number | null
   // 启动时读取到的本地未完成对局，等待玩家选择继续或放弃
   resumeCandidate: LocalAutosave | null
   drawRequester: Seat | null
@@ -214,6 +218,9 @@ interface JunqiStore {
   roomId: string | null
   roomStatus: RoomStatus | null
   roomSeats: Array<SeatInfo | null>
+  roomParticipants: PlayerInfo[]
+  // 退出联机时恢复进入联机前的本地模式（单机 / 热座）
+  onlineReturnMode: 'ai' | 'hotseat'
   mySeat: Seat | null
   hostSeat: Seat | null
   turnDeadline: number | null
@@ -304,8 +311,32 @@ const emptyStrikes = (): Record<Seat, number> => ({ 0: 0, 1: 0, 2: 0, 3: 0 })
 const emptyVotes = (): Record<Seat, boolean | null> => ({ 0: null, 1: null, 2: null, 3: null })
 const emptyReady = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
 const emptyRoomSeats = (): Array<SeatInfo | null> => [null, null, null, null]
+const emptyRoomParticipants = (): PlayerInfo[] => []
 const allConfirmed = (confirmed: Record<Seat, boolean>) =>
   confirmed[0] && confirmed[1] && confirmed[2] && confirmed[3]
+
+// 本地对局（单机 / 热座）回合时钟是否正在运行
+const localClockRunning = (state: JunqiStore): boolean =>
+  state.settings.mode !== 'online' &&
+  state.stage === 'play' &&
+  state.game !== null &&
+  state.game.winner === null &&
+  state.replayIndex === null &&
+  !state.handoff &&
+  !state.paused
+
+// 关闭弹窗时按冻结时长平移回合起点，保证返回后从原剩余秒数继续
+const localClockResumePatch = (
+  state: JunqiStore,
+  now = Date.now(),
+): Partial<Pick<JunqiStore, 'localModalPausedAt' | 'turnStartedAt'>> => {
+  if (state.localModalPausedAt === null) return {}
+  if (state.paused) return { localModalPausedAt: null }
+  return {
+    localModalPausedAt: null,
+    turnStartedAt: state.turnStartedAt + Math.max(0, now - state.localModalPausedAt),
+  }
+}
 
 const playHandoffFor = (settings: Settings, seat: Seat): HandoffState | null =>
   settings.mode === 'ai' || settings.mode === 'online' || settings.visibility === 'open'
@@ -543,6 +574,7 @@ const finishedState = (
       ],
       drawRequester: null,
       drawDeadline: null,
+      localModalPausedAt: null,
     },
     newlyUnlocked: progressResult.newlyUnlocked,
   }
@@ -664,6 +696,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   turnStartedAt: Date.now(),
   paused: false,
   pausedAt: null,
+  localModalPausedAt: null,
   resumeCandidate: initialAutosave,
   drawRequester: null,
   drawDeadline: null,
@@ -688,6 +721,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   roomId: null,
   roomStatus: null,
   roomSeats: emptyRoomSeats(),
+  roomParticipants: emptyRoomParticipants(),
+  onlineReturnMode: 'hotseat',
   mySeat: null,
   hostSeat: null,
   turnDeadline: null,
@@ -749,6 +784,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       lastScoreNote: null,
       paused: false,
       pausedAt: null,
+      localModalPausedAt: null,
       systemLogs: [
         aiMode
           ? '新的一局开始，你的阵型已保留，电脑已重新布阵'
@@ -761,7 +797,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const state = get()
     const saved = state.resumeCandidate
     if (!saved) {
-      set({ modal: 'none' })
+      set({ modal: 'none', localModalPausedAt: null })
       return
     }
     const nextSettings = normalizeSettings({
@@ -800,6 +836,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       turnStartedAt: now - elapsed,
       paused,
       pausedAt: paused ? now : null,
+      localModalPausedAt: null,
       resumeCandidate: null,
       drawRequester: null,
       drawDeadline: null,
@@ -818,7 +855,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   abandonSavedGame: () => {
     clearAutosave()
-    set({ resumeCandidate: null, modal: 'none' })
+    set({ resumeCandidate: null, modal: 'none', localModalPausedAt: null })
   },
 
   togglePause: () => {
@@ -1213,8 +1250,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
   runAiTurn: () => {
     const state = get()
-    const { stage, game, replayIndex, handoff, settings, paused } = state
-    if (stage !== 'play' || !game || replayIndex !== null || handoff || paused) return
+    const { stage, game, replayIndex, handoff, settings, paused, modal } = state
+    if (stage !== 'play' || !game || replayIndex !== null || handoff || paused || modal !== 'none') return
     if (settings.mode !== 'ai' || game.turn === HUMAN_SEAT || game.winner !== null) return
 
     const gameAtTurn = game
@@ -1243,6 +1280,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           current.replayIndex !== null ||
           current.handoff ||
           current.paused ||
+          current.modal !== 'none' ||
           currentGame !== gameAtTurn ||
           currentGame.turn !== seat ||
           currentGame.moveCount !== moveCount ||
@@ -1519,6 +1557,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
     set({
       modal: 'draw',
+      localModalPausedAt: localClockRunning(state) ? Date.now() : null,
       drawRequester: seat,
       drawDeadline: null,
       systemLogs: [...systemLogs, `${name} 请求求和`],
@@ -1567,6 +1606,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const text = timeout ? '求和请求超时，已取消' : '求和请求被拒绝'
     set({
       modal: 'none',
+      ...localClockResumePatch(state),
       drawRequester: null,
       drawDeadline: null,
       systemLogs: [...state.systemLogs, text],
@@ -1952,6 +1992,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       state.showToast('联机模式下不能打开最近对局')
       return
     }
+    if (state.stage === 'play') {
+      state.showToast('对局进行中不能打开最近对局')
+      return
+    }
     if (entry.timeline.length === 0) {
       state.showToast('该对局缺少可复盘的记录')
       return
@@ -1984,6 +2028,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       lastScoreNote: null,
       drawRequester: null,
       drawDeadline: null,
+      localModalPausedAt: null,
       systemLogs: [`正在查看最近对局：${entry.name}`],
     })
   },
@@ -2057,6 +2102,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         drawRequester: null,
         drawDeadline: null,
         modal: 'none',
+        localModalPausedAt: null,
         effect: null,
         autoPlay: false,
         lastScores: null,
@@ -2066,6 +2112,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         roomId: null,
         roomStatus: null,
         roomSeats: emptyRoomSeats(),
+        roomParticipants: emptyRoomParticipants(),
         mySeat: null,
         hostSeat: null,
         turnDeadline: null,
@@ -2084,7 +2131,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
     // 切换到联机模式时打开联机大厅，不重置本地布阵
     if (modeChanged && next.mode === 'online') {
-      set({ settings: next, modal: 'online', onlineError: null })
+      set({
+        settings: next,
+        modal: 'online',
+        onlineError: null,
+        localModalPausedAt: null,
+        onlineReturnMode: current.settings.mode === 'ai' ? 'ai' : 'hotseat',
+      })
       return
     }
 
@@ -2164,8 +2217,20 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     get().showToast('本地收藏已重置')
   },
 
-  openModal: (modal) => set({ modal }),
-  closeModal: () => set({ modal: 'none' }),
+  openModal: (modal) => {
+    if (modal === 'none') {
+      get().closeModal()
+      return
+    }
+    const state = get()
+    const freezeAt =
+      state.modal === 'none' && localClockRunning(state) ? Date.now() : state.localModalPausedAt
+    set({ modal, localModalPausedAt: freezeAt })
+  },
+  closeModal: () => {
+    const state = get()
+    set({ modal: 'none', ...localClockResumePatch(state) })
+  },
 
   showToast: (message) => {
     set({ toast: message })
@@ -2218,6 +2283,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   saveLayoutToLibrary: (name) => {
     const state = get()
     const seat = state.stage === 'setup' ? state.setupSeat : (state.game?.turn ?? state.perspective)
+    if (state.settings.mode === 'online' && (state.mySeat === null || seat !== state.mySeat)) {
+      get().showToast('联机模式下只能保存自己的阵型')
+      return
+    }
     const cells = toRelativeLayout(seat, state.layouts[seat])
     const saved = createSavedLayoutEntry(
       state.savedLayouts,
@@ -2364,8 +2433,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         get().showToast('对局进行中不能调入复盘')
         return
       }
-      const timeline = data.timeline as GameState[]
-      if (!timeline.length || !timeline[0]?.board) {
+      const timeline = data.timeline
+      if (!Array.isArray(timeline) || timeline.length === 0 || !timeline.every(isGameState)) {
         get().showToast('复盘文件格式不正确')
         return
       }
@@ -2472,9 +2541,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       onlineConn: 'connecting',
       onlineError: null,
       modal: 'online',
+      localModalPausedAt: null,
+      ...(state.settings.mode === 'online'
+        ? {}
+        : { onlineReturnMode: state.settings.mode === 'ai' ? ('ai' as const) : ('hotseat' as const) }),
       roomId: null,
       roomStatus: null,
       roomSeats: emptyRoomSeats(),
+      roomParticipants: emptyRoomParticipants(),
       mySeat: null,
       hostSeat: null,
       turnDeadline: null,
@@ -2506,9 +2580,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       onlineConn: 'connecting',
       onlineError: null,
       modal: 'online',
+      localModalPausedAt: null,
+      ...(state.settings.mode === 'online'
+        ? {}
+        : { onlineReturnMode: state.settings.mode === 'ai' ? ('ai' as const) : ('hotseat' as const) }),
       roomId: null,
       roomStatus: null,
       roomSeats: emptyRoomSeats(),
+      roomParticipants: emptyRoomParticipants(),
       mySeat: null,
       hostSeat: null,
       turnDeadline: null,
@@ -2540,9 +2619,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       onlineConn: 'connecting',
       onlineError: null,
       modal: 'online',
+      localModalPausedAt: null,
+      ...(state.settings.mode === 'online'
+        ? {}
+        : { onlineReturnMode: state.settings.mode === 'ai' ? ('ai' as const) : ('hotseat' as const) }),
       roomId: null,
       roomStatus: null,
       roomSeats: emptyRoomSeats(),
+      roomParticipants: emptyRoomParticipants(),
       mySeat: null,
       hostSeat: null,
       turnDeadline: null,
@@ -2590,7 +2674,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       playSound('dead', state.settings)
     }
     leaveNetRoom()
-    const settings = { ...state.settings, mode: 'hotseat' as const }
+    const returnMode: 'ai' | 'hotseat' = state.onlineReturnMode === 'ai' ? 'ai' : 'hotseat'
+    const settings = { ...state.settings, mode: returnMode }
     saveSettings(settings)
     const layouts = createAiGameLayouts()
     set({
@@ -2600,7 +2685,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       marks: {},
       // 联机昵称只存在于房间快照里，退出后恢复本地保存的昵称
       profiles: loadProfiles(),
-      confirmed: emptyConfirmed(),
+      confirmed: setupConfirmedFor(settings),
       setupSeat: 0,
       setupSelected: null,
       setupErrors: [],
@@ -2625,11 +2710,15 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       autoPlay: false,
       lastScores: null,
       lastScoreNote: null,
+      paused: false,
+      pausedAt: null,
+      localModalPausedAt: null,
       onlineConn: 'idle',
       onlineError: null,
       roomId: null,
       roomStatus: null,
       roomSeats: emptyRoomSeats(),
+      roomParticipants: emptyRoomParticipants(),
       mySeat: null,
       hostSeat: null,
       turnDeadline: null,
@@ -2716,6 +2805,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       roomId: snapshot.roomId,
       roomStatus: snapshot.status,
       roomSeats: snapshot.seats,
+      roomParticipants: snapshot.matchParticipants ?? [],
       roomSpectators: snapshot.spectators ?? [],
       mySeat: you,
       spectating: you === null,
@@ -2734,6 +2824,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         you === null ? state.perspective : state.mySeat === you ? state.perspective : you,
       profiles,
       systemLogs: snapshot.logs,
+      localModalPausedAt: null,
     }
 
     if (snapshot.status === 'setup') {
@@ -2888,8 +2979,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       }, 900)
     }
 
+    const sameRoom = state.roomId === snapshot.roomId
     const finished = snapshot.status === 'end' || incoming.winner !== null
-    const alreadyEnd = state.stage === 'end' && state.game?.winner != null
+    const alreadyEnd = sameRoom && state.stage === 'end' && state.game?.winner != null
     const keepReplay = alreadyEnd && state.replayIndex !== null
     // 只有亲历本房间从对局进行到结束的客户端才累计收藏进度，旁观、换房与重连不重复计数
     const recordProgress =
@@ -2907,6 +2999,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
     // 只有日志连续增长时才用于判断是否有人投降 / 逃跑 / 判负结束
     const logsContinuous =
+      sameRoom &&
       state.roomStatus === 'play' &&
       state.stage === 'play' &&
       snapshot.logs.length >= state.systemLogs.length
@@ -2927,6 +3020,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       return mapped
     })
     const defeatEnded =
+      sameRoom &&
       state.roomStatus === 'play' &&
       finished &&
       !alreadyEnd &&
@@ -2946,17 +3040,29 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         recordChanged ? eliminationSoundDelay(incoming) : 0,
       )
     }
-    const modal: ModalKind = finished
-      ? alreadyEnd
+    let modal: ModalKind
+    if (finished) {
+      modal = alreadyEnd
         ? state.modal === 'draw' || state.modal === 'swap'
           ? 'none'
           : state.modal
         : 'result'
-      : snapshot.drawRequester !== null
+    } else if (snapshot.drawRequester !== null) {
+      // 只在求和请求刚出现时自动弹窗；玩家主动关闭或切到其他弹窗后，后续快照不再强行弹回
+      const drawJustArrived = !sameRoom || state.drawRequester === null
+      modal = drawJustArrived
         ? 'draw'
-        : state.modal === 'draw' || state.modal === 'result' || state.modal === 'swap'
+        : state.modal === 'draw'
+          ? 'draw'
+          : state.modal === 'result' || state.modal === 'swap'
+            ? 'none'
+            : state.modal
+    } else {
+      modal =
+        state.modal === 'draw' || state.modal === 'result' || state.modal === 'swap'
           ? 'none'
           : state.modal
+    }
 
     const continuingOnlineGame =
       state.settings.mode === 'online' &&
@@ -2990,7 +3096,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     if (progressResult && progressResult.newlyUnlocked.length > 0) {
       get().showToast(unlockToastMessage(progressResult.newlyUnlocked))
     }
-    if (finished) {
+    if (
+      finished &&
+      !alreadyEnd &&
+      sameRoom &&
+      state.roomStatus === 'play' &&
+      state.stage === 'play'
+    ) {
       window.setTimeout(
         () => playSound(incoming.winner === 'draw' ? 'lose' : 'win', state.settings),
         360,

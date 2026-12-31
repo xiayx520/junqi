@@ -88,14 +88,32 @@ export const TopBar = memo(function TopBar() {
       </div>
 
       <div className="topbar-actions">
-        <button type="button" className="top-btn" onClick={() => openModal('online')}>
-          {mode === 'online' && roomId ? '联机房间' : '联机大厅'}
+        <button
+          type="button"
+          className="top-btn"
+          aria-label={mode === 'online' && roomId ? '联机房间' : '联机大厅'}
+          onClick={() => openModal('online')}
+        >
+          <span className="top-btn-long">{mode === 'online' && roomId ? '联机房间' : '联机大厅'}</span>
+          <span className="top-btn-short">联机</span>
         </button>
-        <button type="button" className="top-btn" onClick={() => openModal('replays')}>
-          最近对局
+        <button
+          type="button"
+          className="top-btn"
+          aria-label="最近对局"
+          onClick={() => openModal('replays')}
+        >
+          <span className="top-btn-long">最近对局</span>
+          <span className="top-btn-short">最近</span>
         </button>
-        <button type="button" className="top-btn" onClick={() => openModal('layouts')}>
-          布局管理
+        <button
+          type="button"
+          className="top-btn"
+          aria-label="布局管理"
+          onClick={() => openModal('layouts')}
+        >
+          <span className="top-btn-long">布局管理</span>
+          <span className="top-btn-short">布局</span>
         </button>
         <button type="button" className="top-btn" onClick={() => openModal('settings')}>
           设置

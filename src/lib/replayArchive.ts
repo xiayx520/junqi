@@ -1,4 +1,5 @@
 import type { GameState, Seat, Team } from '../game/types'
+import { isGameState } from './autosave'
 import {
   inferReplayEventKind,
   isReplayEventKind,
@@ -149,8 +150,8 @@ const normalizeTimeline = (raw: unknown): GameState[] | null => {
   if (!Array.isArray(raw) || raw.length === 0) return null
   const timeline: GameState[] = []
   for (const snapshot of raw) {
-    if (!isRecord(snapshot) || !isRecord(snapshot.board)) return null
-    timeline.push(snapshot as unknown as GameState)
+    if (!isGameState(snapshot)) return null
+    timeline.push(snapshot)
   }
   return timeline
 }

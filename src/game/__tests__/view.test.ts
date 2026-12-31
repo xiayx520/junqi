@@ -88,6 +88,21 @@ describe('战报暗棋信息隔离', () => {
     expect(text).not.toContain(PIECE_DEFS.commander.name)
   })
 
+  it('炸弹炸毁军旗时全明与暗棋战报均公开提示军旗被毁', () => {
+    const bombFlag = record({
+      pieceType: 'bomb',
+      capturedType: 'flag',
+      capturedOwner: 1,
+      outcome: 'bothDie',
+      flagDown: true,
+    })
+    const openText = describeRecord(bombFlag, 0, 'open', names)
+    expect(openText).toContain('同归于尽，军旗被炸毁')
+    expect(describeRecord({ ...bombFlag, seat: 1 }, 0, 'dark', names)).toBe(
+      '乙 行棋，双方同归于尽，军旗被炸毁',
+    )
+  })
+
   it('进行中的公开旁观隐藏棋子与战报棋种，结算全知逻辑不受影响', () => {
     const flags = { 0: false, 1: true, 2: false, 3: false }
     const commander = { id: 'p1', type: 'commander' as const, owner: 1 as Seat }

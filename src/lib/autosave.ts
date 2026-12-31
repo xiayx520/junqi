@@ -111,7 +111,7 @@ const isMoveRecord = (value: unknown): boolean => {
 const isSeatBooleanRecord = (value: unknown): value is Record<Seat, boolean> =>
   isRecord(value) && SEATS.every((seat) => typeof value[seat] === 'boolean')
 
-const isGameState = (value: unknown): value is GameState => {
+export const isGameState = (value: unknown): value is GameState => {
   if (!isRecord(value) || !isRecord(value.board)) return false
   const nodeIds = Object.keys(nodesById)
   if (Object.keys(value.board).length !== nodeIds.length) return false

@@ -11,7 +11,7 @@ import { SEAT_NAMES, teamOf } from '../src/game/pieces.ts'
 import { fromRelativeLayout, toRelativeLayout, validateLayout } from '../src/game/setup.ts'
 import { computeScores } from '../src/game/levels.ts'
 import type { GameState, Layout, Move, Seat, Team, VisibilityMode } from '../src/game/types'
-import { DRAW_SECONDS, RULES_VERSION, type ChatMessage, type ReplayEventRecord, type RoomStatus, type RoomSummary, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol.ts'
+import { DRAW_SECONDS, RULES_VERSION, type ChatMessage, type PlayerInfo, type ReplayEventRecord, type RoomStatus, type RoomSummary, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol.ts'
 
 export const TURN_MS = 30_000
 // 当前行动玩家掉线后，回合计时延长到 60 秒
@@ -93,6 +93,8 @@ export interface JunqiRoom {
   // 完整操作序列：结算前重放规则引擎，校验当前局面是否一致
   actionLog: RoomAction[]
   matchLayouts: Record<Seat, Layout> | null
+  // 本局初始参战名单（开局时固化），逃跑 / 退出清空座位后仍用于复盘重建与结算表
+  matchParticipants: PlayerInfo[]
   // 逃跑等特殊结束不在规则回放中判定胜负，只校验棋盘
   manualFinish: boolean
   settlementError: string | null
@@ -233,6 +235,7 @@ export const createRoom = (
     pendingTokenRotation: false,
     actionLog: [],
     matchLayouts: null,
+    matchParticipants: [],
     manualFinish: false,
     settlementError: null,
     chat: [],
@@ -577,6 +580,10 @@ const beginGame = (room: JunqiRoom, duel: boolean) => {
   room.duel = duel
   room.swapRequest = null
   const active = occupiedSeats(room)
+  room.matchParticipants = active.map((seat) => ({
+    seat,
+    name: room.seats[seat]?.name ?? `${SEAT_NAMES[seat]}玩家`,
+  }))
   let teams: Record<Seat, Team> | undefined
   if (duel) {
     // 对位双人：两家原本是队友，这里拆成敌对阵营，空位归首家阵营并直接出局
@@ -741,8 +748,13 @@ const replayRoomActions = (room: JunqiRoom): RoomReplay | { error: string } => {
   if (!room.matchLayouts) return { error: '缺少初始布阵，无法回放' }
   let replay = createGame(room.matchLayouts, game.teams)
   if (room.duel) {
+    // 逃跑玩家结算后座位会被释放，必须按开局参战名单判断空位，避免把其合法回合提前标记出局
+    const initialSeats =
+      room.matchParticipants.length > 0
+        ? room.matchParticipants.map((item) => item.seat)
+        : SEATS.filter((seat) => Object.keys(room.matchLayouts?.[seat] ?? {}).length > 0)
     for (const seat of SEATS) {
-      if (!room.seats[seat]) replay.eliminated[seat] = true
+      if (!initialSeats.includes(seat)) replay.eliminated[seat] = true
     }
   }
   const timeline: GameState[] = []
@@ -877,6 +889,28 @@ export const normalizeRestoredRoom = (room: JunqiRoom): boolean => {
   room.swapRequest = null
   if (!Array.isArray(room.actionLog)) room.actionLog = []
   if (!Array.isArray(room.chat)) room.chat = []
+  if (!Array.isArray(room.matchParticipants)) room.matchParticipants = []
+  else {
+    const seen = new Set<Seat>()
+    room.matchParticipants = room.matchParticipants.filter((item) => {
+      if (!item || typeof item !== 'object') return false
+      if (!SEATS.includes(item.seat) || seen.has(item.seat)) return false
+      if (typeof item.name !== 'string' || !item.name.trim()) return false
+      seen.add(item.seat)
+      return true
+    })
+  }
+  // 兼容旧快照：缺少开局名单时按保留的初始布阵 / 当前座位回填，避免结算表与回放失真
+  if (room.matchParticipants.length === 0 && room.matchLayouts) {
+    const layoutSeats = SEATS.filter(
+      (seat) => Object.keys(room.matchLayouts?.[seat] ?? {}).length > 0,
+    )
+    const fallbackSeats = layoutSeats.length > 0 ? layoutSeats : occupiedSeats(room)
+    room.matchParticipants = fallbackSeats.map((seat) => ({
+      seat,
+      name: room.seats[seat]?.name ?? `${SEAT_NAMES[seat]}玩家`,
+    }))
+  }
   if (!Array.isArray(room.logs)) room.logs = []
   if (!Array.isArray(room.timeline)) room.timeline = []
   if (!Array.isArray(room.replayEvents)) room.replayEvents = []
@@ -1003,9 +1037,12 @@ export const roomMove = (
     return '该走法不符合规则'
   }
   const path = findMovePath(room.game, from, to)
+  const before = { ...room.game.eliminated }
+  const nextStep = room.timeline.length
   const result = applyMove(room.game, { from, to, path })
   room.game = result.state
   room.actionLog.push({ kind: 'move', seat, from, to })
+  eliminatedMessage(room, before, seat, nextStep)
   advanceRoom(room)
   return null
 }
@@ -1190,6 +1227,7 @@ const startNextGame = (room: JunqiRoom) => {
   room.takeover = emptyTakeover()
   room.actionLog = []
   room.matchLayouts = null
+  room.matchParticipants = []
   room.manualFinish = false
   room.settlementError = null
   room.scores = null
@@ -1268,6 +1306,7 @@ export const buildSnapshot = (
     status: room.status,
     visibility: room.visibility,
     seats,
+    matchParticipants: room.matchParticipants.map((item) => ({ ...item })),
     spectators: room.spectators.map((slot) => ({ name: slot.name, connected: slot.connected })),
     layouts,
     confirmed: { ...room.confirmed },

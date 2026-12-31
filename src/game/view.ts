@@ -86,7 +86,9 @@ export const describeRecord = (
   const to = coordLabel(record.to)
 
   if (!ownerVisible) {
-    if (record.outcome === 'bothDie') return `${name} 行棋，双方同归于尽`
+    if (record.outcome === 'bothDie') {
+      return `${name} 行棋，双方同归于尽${record.flagDown ? '，军旗被炸毁' : ''}`
+    }
     if (record.outcome === 'attackerWins') return `${name} 行棋，吃掉一子`
     if (record.outcome === 'defenderWins') return `${name} 行棋，进攻失利`
     if (record.outcome === 'flagCaptured') return `${name} 行棋，军旗被夺`
@@ -106,7 +108,7 @@ export const describeRecord = (
     case 'defenderWins':
       return `${name}：${piece} ${from} → ${to}，被对方吃掉`
     case 'bothDie':
-      return `${name}：${piece} ${from} → ${to}，同归于尽`
+      return `${name}：${piece} ${from} → ${to}，同归于尽${record.flagDown ? '，军旗被炸毁' : ''}`
     case 'flagCaptured':
       return `${name}：${piece} 夺得军旗！`
   }

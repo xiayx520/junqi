@@ -652,12 +652,36 @@ describe('主动退出房间', () => {
     expect(submitLayout(room, TOKENS[1], layouts[2])).toBeNull()
     expect(room.status).toBe('play')
     expect(room.duel).toBe(true)
+    const move = getAllLegalMoves(room.game!, 0)[0]!
+    expect(roomMove(room, TOKENS[0], move.from, move.to)).toBeNull()
 
     leaveRoom(room, TOKENS[1])
     expect(room.status).toBe('end')
     expect(room.game?.winner).toBe(0)
     expect(room.scores?.[2]).toBe(-1)
     expect(room.seats[2]).toBeNull()
+    // 结算快照保留本局全部参战方与逃跑方扣分，供结算表展示完整名单
+    expect(room.matchParticipants).toEqual([
+      { seat: 0, name: NAMES[0] },
+      { seat: 2, name: NAMES[1] },
+    ])
+    const snapshot = buildSnapshot(room, 0)
+    expect(snapshot.matchParticipants).toEqual(room.matchParticipants)
+    expect(snapshot.scores?.[2]).toBe(-1)
+    // 重启恢复：逃跑后座位已释放，仍应依据开局名单 / 初始布阵正确重建复盘时间线
+    const restored = JSON.parse(JSON.stringify(room)) as typeof room
+    restored.timeline = []
+    expect(normalizeRestoredRoom(restored)).toBe(true)
+    expect(restored.timeline.length).toBeGreaterThan(1)
+    expect(restored.timeline[restored.timeline.length - 1]?.winner).toBe(0)
+    expect(restored.logs.some((line) => line.includes('复盘时间线重建失败'))).toBe(false)
+    // 兼容缺少 matchParticipants 的旧快照：回退按初始布阵还原参战座位
+    const legacy = JSON.parse(JSON.stringify(room)) as typeof room
+    legacy.timeline = []
+    legacy.matchParticipants = undefined as unknown as typeof legacy.matchParticipants
+    expect(normalizeRestoredRoom(legacy)).toBe(true)
+    expect(legacy.timeline.length).toBeGreaterThan(1)
+    expect(legacy.logs.some((line) => line.includes('复盘时间线重建失败'))).toBe(false)
   })
 
   it('四人局中逃跑者队友已出局时判对方胜', () => {
@@ -933,6 +957,42 @@ describe('断线托管与安全校验', () => {
     const move = getAllLegalMoves(illegal.game!, 0)[0]
     illegal.actionLog.push({ kind: 'move', seat: 0, from: move.from, to: 'not-a-node' })
     expect(verifyRoomReplay(illegal)).toContain('非法着法')
+  })
+
+  it('走子导致敌方无棋可走自动出局时写入战报与复盘事件', () => {
+    const room = createReadyRoom('open')
+    const game = room.game!
+    // 从当前合法着法中挑选一条可用大子吃掉敌方唯一机动棋子的走法
+    const candidates = getAllLegalMoves(game, 0)
+    let chosen: { from: string; to: string } | null = null
+    for (const candidate of candidates) {
+      const testGame = JSON.parse(JSON.stringify(game)) as typeof game
+      for (const nodeId of Object.keys(testGame.board)) {
+        const piece = testGame.board[nodeId]
+        if (piece?.owner === 1) testGame.board[nodeId] = null
+      }
+      testGame.board[candidate.to] = { id: 'last-movable', type: 'platoonCommander', owner: 1 }
+      testGame.board[candidate.from] = { id: 'attacker', type: 'armyCommander', owner: 0 }
+      if (!getAllLegalMoves(testGame, 0).some((move) => move.from === candidate.from && move.to === candidate.to)) {
+        continue
+      }
+      chosen = { from: candidate.from, to: candidate.to }
+      break
+    }
+    expect(chosen).toBeTruthy()
+    for (const nodeId of Object.keys(room.game!.board)) {
+      const piece = room.game!.board[nodeId]
+      if (piece?.owner === 1) room.game!.board[nodeId] = null
+    }
+    room.game!.board[chosen!.to] = { id: 'last-movable', type: 'platoonCommander', owner: 1 }
+    room.game!.board[chosen!.from] = { id: 'attacker', type: 'armyCommander', owner: 0 }
+    room.game!.turn = 0
+    const beforeLogs = room.logs.length
+    const beforeEvents = room.replayEvents.length
+    expect(roomMove(room, TOKENS[0], chosen!.from, chosen!.to)).toBeNull()
+    expect(room.game?.eliminated[1]).toBe(true)
+    expect(room.logs.slice(beforeLogs)).toContain(`${NAMES[1]} 出局`)
+    expect(room.replayEvents.slice(beforeEvents)).toContainEqual({ step: 1, text: `${NAMES[1]} 出局` })
   })
 
   it('回放校验覆盖步数、无吃子计数、回合、亮旗、出局与胜负', () => {

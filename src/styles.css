@@ -4889,17 +4889,30 @@ html[data-low-performance='true'] .piece.setup-focus {
 .scene.mobile .topbar-actions {
   grid-area: actions;
   gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: visible;
+  justify-content: flex-end;
+  min-width: 0;
 }
 
 .scene.mobile .top-btn {
   flex: none;
   height: 32px;
-  padding: 0 9px;
-  font-size: 12px;
-  letter-spacing: 0.5px;
+  padding: 0 7px;
+  font-size: 11px;
+  letter-spacing: 0;
   white-space: nowrap;
+}
+
+.top-btn-short {
+  display: none;
+}
+
+.scene.mobile .top-btn-long {
+  display: none;
+}
+
+.scene.mobile .top-btn-short {
+  display: inline;
 }
 
 /* 玩家状态：两行两列的紧凑角色卡 */

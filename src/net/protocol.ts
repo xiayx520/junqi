@@ -21,6 +21,11 @@ export interface SeatInfo {
   replaying: boolean
 }
 
+export interface PlayerInfo {
+  seat: Seat
+  name: string
+}
+
 export interface SpectatorInfo {
   name: string
   connected: boolean
@@ -87,6 +92,8 @@ export interface Snapshot {
   status: RoomStatus
   visibility: VisibilityMode
   seats: Array<SeatInfo | null>
+  // 本局开局时的全部参战方（含结算前已逃跑 / 退出的座位），用于结算表展示完整名单
+  matchParticipants?: PlayerInfo[]
   spectators: SpectatorInfo[]
   layouts: Record<Seat, Layout>
   confirmed: Record<Seat, boolean>

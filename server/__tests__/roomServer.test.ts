@@ -167,6 +167,98 @@ describe('WebSocket 网关边界', () => {
     expect(queues.get(players[0])!.some((message) => message.type === 'error')).toBe(false)
   })
 
+  it('切换目标房间失败时保留原房间与进行中的对局，不误判逃跑', async () => {
+    const sockets = await Promise.all(Array.from({ length: 7 }, () => openClient()))
+    const queues = sockets.map((ws) => {
+      const messages: ServerMessage[] = []
+      ws.on('message', (raw) => messages.push(JSON.parse(raw.toString()) as ServerMessage))
+      return messages
+    })
+    const waitFor = async (
+      index: number,
+      predicate: (message: ServerMessage) => boolean,
+      timeout = 5000,
+    ) => {
+      await vi.waitFor(
+        () => {
+          expect(queues[index].findLast(predicate)).toBeTruthy()
+        },
+        { timeout, interval: 10 },
+      )
+      return queues[index].findLast(predicate)!
+    }
+    const send = (index: number, message: unknown) =>
+      sockets[index].send(JSON.stringify({ version: RULES_VERSION, ...(message as object) }))
+
+    // 房间 1：Alice 与 Bob 对位双人开局并走一步
+    send(0, { type: 'create', name: 'Alice', visibility: 'open', token: 'switch-a' })
+    const roomOne = String(
+      ((await waitFor(0, (message) => message.type === 'snapshot')) as Snapshot).roomId,
+    )
+    send(1, { type: 'join', roomId: roomOne, name: 'Bob', token: 'switch-b' })
+    await waitFor(1, (message) => message.type === 'snapshot')
+    send(1, { type: 'swap-request', targetSeat: 2 })
+    await waitFor(
+      1,
+      (message) => message.type === 'snapshot' && message.seats[2]?.name === 'Bob',
+    )
+    const layouts = createRandomLayouts()
+    send(0, { type: 'layout', layout: layouts[0] })
+    send(1, { type: 'layout', layout: layouts[2] })
+    const playing = (await waitFor(
+      0,
+      (message) => message.type === 'snapshot' && message.status === 'play',
+    )) as Snapshot
+    expect(playing.seats[0]?.name).toBe('Alice')
+    const move = getAllLegalMoves(playing.game!, 0)[0]!
+    send(0, { type: 'move', ...move })
+
+    // 房间 2：另外四人坐满
+    send(2, { type: 'create', name: 'C', visibility: 'open', token: 'switch-c' })
+    const roomTwo = String(
+      ((await waitFor(2, (message) => message.type === 'snapshot')) as Snapshot).roomId,
+    )
+    for (let index = 3; index < 6; index += 1) {
+      send(index, {
+        type: 'join',
+        roomId: roomTwo,
+        name: `P${index}`,
+        token: `switch-${index}`,
+      })
+      await waitFor(index, (message) => message.type === 'snapshot')
+    }
+    await waitFor(
+      2,
+      (message) => message.type === 'snapshot' && message.seats.every((seat) => seat !== null),
+    )
+
+    // Alice 尝试切到已满房间失败：应保持在房间 1 的对局座位
+    send(0, { type: 'join', roomId: roomTwo, name: 'Alice', token: 'switch-a' })
+    const error = await waitFor(0, (message) => message.type === 'error')
+    expect(error).toMatchObject({ type: 'error', message: '房间已满' })
+
+    send(0, { type: 'chat', text: '仍在原房间' })
+    const afterA = (await waitFor(
+      0,
+      (message) =>
+        message.type === 'snapshot' &&
+        message.roomId === roomOne &&
+        message.chat.some((item) => item.text === '仍在原房间'),
+    )) as Snapshot
+    const afterB = (await waitFor(
+      1,
+      (message) =>
+        message.type === 'snapshot' &&
+        message.roomId === roomOne &&
+        message.chat.some((item) => item.text === '仍在原房间'),
+    )) as Snapshot
+    expect(afterA.status).toBe('play')
+    expect(afterA.seats[0]?.name).toBe('Alice')
+    expect(afterB.status).toBe('play')
+    expect(afterB.game?.winner).toBeNull()
+    expect(afterB.logs.some((line) => line.includes('逃跑'))).toBe(false)
+  })
+
   it('正常客户端自动回应心跳并保持连接', async () => {
     const ws = await openClient()
     await new Promise((resolve) => setTimeout(resolve, HEARTBEAT_INTERVAL_MS * 3))

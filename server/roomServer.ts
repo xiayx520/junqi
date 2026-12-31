@@ -500,32 +500,39 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         sendError(ws, '房间不存在或已经关闭')
         return
       }
-      if (state.roomId && state.roomId !== roomId) {
-        const previous = currentRoom(state)
-        state.roomId = null
-        if (previous) {
-          if (state.spectating) removeSpectator(previous, state.token)
-          else leaveRoom(previous, state.token)
-          broadcast(previous)
-        }
-      }
+      const previous = state.roomId && state.roomId !== roomId ? currentRoom(state) : null
+      const previousSpectating = state.spectating
       const asSpectator = Boolean(message.spectate) && seatOfToken(room, token) === null
       const existingSeat = asSpectator ? null : seatOfToken(room, token)
       const playerName = sanitizeName(message.name, asSpectator ? '旁观者' : '玩家')
+      // 先校验并完成目标房间的加入，失败时保持原房间与进行中的对局不受影响
       if (asSpectator) {
         const result = joinSpectator(room, token, playerName)
         if (!result.ok) {
           sendError(ws, result.error)
           return
         }
+        if (previous) {
+          state.roomId = null
+          if (previousSpectating) removeSpectator(previous, state.token)
+          else leaveRoom(previous, state.token)
+          broadcast(previous)
+        }
         state.roomId = roomId
         state.token = token
         state.spectating = true
+        persistNow()
       } else {
         const result = joinRoom(room, token, playerName)
         if (!result.ok) {
           sendError(ws, result.error)
           return
+        }
+        if (previous) {
+          state.roomId = null
+          if (previousSpectating) removeSpectator(previous, state.token)
+          else leaveRoom(previous, state.token)
+          broadcast(previous)
         }
         state.roomId = roomId
         state.spectating = false

@@ -540,6 +540,7 @@ export const Board = memo(function Board() {
   const settings = useJunqi((state) => state.settings)
   const handoff = useJunqi((state) => state.handoff)
   const paused = useJunqi((state) => state.paused)
+  const gameInstanceId = useJunqi((state) => state.gameInstanceId)
   const setupErrors = useJunqi((state) => state.setupErrors)
   const setupSelected = useJunqi((state) => state.setupSelected)
   const setupFocusNode = useJunqi((state) => state.setupFocusNode)
@@ -932,29 +933,64 @@ export const Board = memo(function Board() {
   const moverSeat = displayGame?.record?.seat ?? null
   const moveRecord = displayGame?.record ?? null
   const currentMoveKey = moveRecord?.index ?? null
-  const [flashMoveKey, setFlashMoveKey] = useState<number | null>(null)
+  // 用局面实例 + 走子内容签名识别“新走子”，避免重置局面后同一走子步号被误判为未变化；
+  // 同一局面的联机快照克隆（聊天等重广播）签名保持一致，不会重复触发闪烁
+  const moveSignature = moveRecord
+    ? `${gameInstanceId ?? ''}|${currentMoveKey}|${moveRecord.pieceId}|${moveRecord.pieceType}|${moveRecord.from}|${moveRecord.to}|${moveRecord.outcome}`
+    : null
+  const [flashMove, setFlashMove] = useState<{ key: number; seq: number } | null>(null)
+  const flashSeqRef = useRef(0)
+  const flashTimerRef = useRef<number | null>(null)
+  const lastMoveSignatureRef = useRef<string | null>(moveSignature)
   const lastMoveKeyRef = useRef<number | null>(currentMoveKey)
   const simpleFx = settings.battleFxLevel === 'simple' || settings.lowPerformanceMode
 
-  // 新走子或复盘向前步进时短暂强调最后一步；回退或首次挂载不补闪
+  useEffect(
+    () => () => {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
+    },
+    [],
+  )
+
+  // 新走子或复盘向前步进时短暂强调最后一步；回退或首次挂载不补闪。
+  // 统一在这里管理闪烁计时器，重置局面时立即取消上一轮计时，避免旧计时器晚到清掉新走子的闪烁
   useEffect(() => {
-    const previous = lastMoveKeyRef.current
+    const previousSignature = lastMoveSignatureRef.current
+    const previousKey = lastMoveKeyRef.current
+    lastMoveSignatureRef.current = moveSignature
     lastMoveKeyRef.current = currentMoveKey
-    if (currentMoveKey === null || currentMoveKey === previous) return
-    if (previous !== null && currentMoveKey < previous) {
-      setFlashMoveKey(null)
+    if (moveSignature === null || currentMoveKey === null) {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current)
+        flashTimerRef.current = null
+      }
       return
     }
-    setFlashMoveKey(currentMoveKey)
-  }, [currentMoveKey])
-
-  useEffect(() => {
-    if (flashMoveKey === null) return
+    if (moveSignature === previousSignature) return
+    if (previousKey !== null && currentMoveKey < previousKey) {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current)
+        flashTimerRef.current = null
+      }
+      setFlashMove(null)
+      return
+    }
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current)
+    flashSeqRef.current += 1
+    const token = flashSeqRef.current
+    setFlashMove({ key: currentMoveKey, seq: token })
     const duration =
       settings.animationLevel === 'reduced' || settings.lowPerformanceMode ? 450 : 1200
-    const timer = window.setTimeout(() => setFlashMoveKey(null), duration)
-    return () => window.clearTimeout(timer)
-  }, [flashMoveKey, settings.animationLevel, settings.lowPerformanceMode])
+    flashTimerRef.current = window.setTimeout(() => {
+      flashTimerRef.current = null
+      setFlashMove((current) => (current?.seq === token ? null : current))
+    }, duration)
+  }, [
+    moveSignature,
+    currentMoveKey,
+    settings.animationLevel,
+    settings.lowPerformanceMode,
+  ])
 
   const movePath = lastMove ? (lastMove.path ?? [lastMove.from, lastMove.to]) : null
   const movePathKey = movePath ? movePath.join('|') : ''
@@ -1220,7 +1256,7 @@ export const Board = memo(function Board() {
               lastMove?.to === nodeId &&
               moverSeat !== null &&
               (piece.owner === moverSeat || moveRecord?.outcome === 'defenderWins')
-                ? flashMoveKey === moveRecord?.index
+                ? flashMove?.key === moveRecord?.index
                   ? 'flash'
                   : 'settled'
                 : null

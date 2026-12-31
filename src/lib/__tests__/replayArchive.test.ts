@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { nodesById } from '../../game/board'
+import type { GameState, Seat } from '../../game/types'
 import type { ArchivedReplay } from '../replayArchive'
 import {
   addArchivedReplay,
@@ -13,9 +15,22 @@ import {
   toggleArchivedReplayFavorite,
 } from '../replayArchive'
 
-const timeline = () => [
-  { board: {}, turn: 0, moveCount: 0, eliminated: {}, revealedFlags: {}, winner: null },
-]
+const emptyBoard = (): GameState['board'] =>
+  Object.fromEntries(Object.keys(nodesById).map((nodeId) => [nodeId, null]))
+
+const snapshot = (): GameState => ({
+  board: emptyBoard(),
+  turn: 0 as Seat,
+  moveCount: 0,
+  noCaptureMoves: 0,
+  eliminated: { 0: false, 1: false, 2: false, 3: false },
+  revealedFlags: { 0: false, 1: false, 2: false, 3: false },
+  winner: null,
+  lastMove: null,
+  record: null,
+})
+
+const timeline = () => [snapshot()]
 
 const makeEntry = (overrides: Partial<ArchivedReplay> = {}): ArchivedReplay => ({
   id: 'r1',
@@ -67,6 +82,7 @@ describe('最近对局归档库数据规范化', () => {
       null,
       { ...good, id: 'bad-timeline', timeline: [] },
       { ...good, id: 'bad-board', timeline: [{ turn: 0 }] },
+      { ...good, id: 'empty-board', timeline: [{ ...snapshot(), board: {} }] },
       { ...good, id: 'newer', createdAt: 900, favorite: true, instanceId: 'other' },
       good,
       { ...good, id: 'ok', name: '重复 id' },

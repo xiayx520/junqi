@@ -221,11 +221,64 @@ test('桌面端战斗结果卡短暂显示且不遮挡现有界面', async ({ pa
   expect(chatReport.hits).toEqual([])
 })
 
+test('本地对局打开弹窗冻结回合计时，关闭后从剩余秒数继续', async ({ page }) => {
+  await page.goto('/')
+  await completeHotseatSetup(page)
+  await expect(page.locator('.toast')).toHaveCount(0, { timeout: 3500 })
+  await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    mod.useJunqi.setState({ turnStartedAt: Date.now() - 27500, handoff: null })
+  })
+  await page.getByRole('button', { name: '帮助' }).click()
+  await expect(page.locator('.modal')).toBeVisible()
+  // 在弹窗内停留超过原本剩余的 2.5 秒
+  await page.waitForTimeout(2500)
+  await page.locator('.modal-close').click()
+  await expect(page.locator('.modal')).toBeHidden()
+
+  await page.waitForTimeout(600)
+  await expect(page.locator('.toast')).toHaveCount(0)
+  await expect(page.locator('.mode-chip', { hasText: '思考' })).toBeVisible()
+  // 关闭弹窗后计时正常恢复，剩余时间耗尽才触发超时跳过
+  await expect(page.locator('.toast')).toContainText('思考超时', { timeout: 3500 })
+})
+
 test.describe('移动端体验适配', () => {
   test.use({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
     isMobile: true,
+  })
+
+  test('移动端顶栏操作按钮完整可见，设置与帮助不被裁切', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.locator('.scene.mobile')).toBeVisible()
+    await expect(page.getByRole('button', { name: '设置' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '帮助' })).toBeVisible()
+    const metrics = await page.locator('.topbar-actions').evaluate((actions) => {
+      const box = actions.getBoundingClientRect()
+      return {
+        clientWidth: actions.clientWidth,
+        scrollWidth: actions.scrollWidth,
+        innerWidth: window.innerWidth,
+        container: [box.left, box.right],
+        buttons: [...actions.querySelectorAll('.top-btn')].map((button) => {
+          const rect = button.getBoundingClientRect()
+          return {
+            label: button.getAttribute('aria-label') ?? button.textContent ?? '',
+            left: rect.left,
+            right: rect.right,
+          }
+        }),
+      }
+    })
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1)
+    expect(metrics.buttons).toHaveLength(5)
+    for (const button of metrics.buttons) {
+      expect(button.left).toBeGreaterThanOrEqual(metrics.container[0] - 1)
+      expect(button.right).toBeLessThanOrEqual(metrics.container[1] + 1)
+      expect(button.right).toBeLessThanOrEqual(metrics.innerWidth)
+    }
   })
 
   test('移动端战斗结果卡位于棋盘安全区且不遮挡角色卡与棋子', async ({ page }) => {

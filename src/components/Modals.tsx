@@ -1255,6 +1255,8 @@ export function DrawModal() {
 
         {isRequester ? (
           <p className="import-note">已发出求和请求，等待其他玩家回应…</p>
+        ) : you === null ? (
+          <p className="import-note">你正在旁观，等待在场玩家确认求和。</p>
         ) : youEliminated ? (
           <p className="import-note">你已出局，本轮求和由仍在场的玩家决定。</p>
         ) : myVote !== null ? (
@@ -1416,14 +1418,20 @@ export function ResultModal() {
         : winner === 0
           ? [0, 2]
           : [1, 3]
+  const resultPlayers =
+    state.settings.mode === 'online'
+      ? state.roomParticipants.length > 0
+        ? state.roomParticipants.map((item) => ({ seat: item.seat, name: item.name }))
+        : state.profiles
+            .filter((profile) => state.roomSeats[profile.seat] !== null)
+            .map((profile) => ({ seat: profile.seat, name: profile.name }))
+      : state.profiles.map((profile) => ({ seat: profile.seat, name: profile.name }))
+  const playerName = (seat: Seat) =>
+    resultPlayers.find((item) => item.seat === seat)?.name ?? SEAT_NAMES[seat]
   const title =
     winner === 'draw'
       ? '本局和棋'
-      : `${teamSeats.map((seat) => state.profiles[seat]?.name ?? SEAT_NAMES[seat]).join('、')} 一方获胜`
-  const resultProfiles =
-    state.settings.mode === 'online'
-      ? state.profiles.filter((profile) => state.roomSeats[profile.seat] !== null)
-      : state.profiles
+      : `${teamSeats.map((seat) => playerName(seat)).join('、')} 一方获胜`
 
   return (
     <ModalShell
@@ -1445,17 +1453,17 @@ export function ResultModal() {
           <span>结果</span>
           <span>积分变化</span>
         </div>
-        {resultProfiles.map((profile) => {
-          const score = state.lastScores?.[profile.seat] ?? 0
-          const isWinner = teamSeats.includes(profile.seat)
+        {resultPlayers.map((player) => {
+          const score = state.lastScores?.[player.seat] ?? 0
+          const isWinner = teamSeats.includes(player.seat)
           return (
             <div
               className={`result-row ${isWinner ? 'winner' : ''}`}
-              key={profile.seat}
+              key={player.seat}
             >
               <span className="result-player">
-                <i className={`seat-swatch seat-swatch-${profile.seat}`} />
-                {profile.name}
+                <i className={`seat-swatch seat-swatch-${player.seat}`} />
+                {player.name}
               </span>
               <span>{teamSeats.length ? (isWinner ? '胜方' : '负方') : '—'}</span>
               <span>{winner === 'draw' ? '和棋' : isWinner ? '胜利' : '失败'}</span>

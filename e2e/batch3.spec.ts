@@ -431,6 +431,69 @@ test('结算自动收录最近对局，并支持重命名、收藏、导出、�
   await expect(reimportedRow).toContainText('导入复盘')
 })
 
+test('本地对局进行中打开最近对局不会覆盖当前对局或清空自动存档', async ({ page }) => {
+  await openWithSettings(page)
+  await startHotseatGame(page)
+  await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const state = mod.useJunqi.getState()
+    if (!state.game) throw new Error('当前没有进行中的对局')
+    const game = structuredClone(state.game)
+    game.moveCount = 25
+    game.turn = 0
+    game.winner = null
+    game.eliminated = { 0: false, 1: false, 2: true, 3: false }
+    mod.useJunqi.setState({ game, handoff: null })
+    mod.useJunqi.getState().surrender()
+  })
+  await expect(page.locator('.modal')).toBeVisible()
+  await page.locator('.modal').getByRole('button', { name: '再来一局' }).click()
+  await startHotseatGame(page)
+  await expect
+    .poll(() => page.evaluate(() => Boolean(localStorage.getItem('junqi.autosave.v1'))))
+    .toBe(true)
+
+  await page.getByRole('button', { name: '最近对局' }).click()
+  const row = page.locator('.replay-row')
+  await expect(row).toHaveCount(1)
+  await row.getByRole('button', { name: '打开复盘' }).click()
+  await expect(page.locator('.toast')).toContainText('对局进行中不能打开最近对局')
+  await expect(page.locator('.mode-chip', { hasText: '本地四人' })).toBeVisible()
+  const state = await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const current = mod.useJunqi.getState()
+    return {
+      stage: current.stage,
+      replayOrigin: current.replayOrigin,
+      hasAutosave: Boolean(localStorage.getItem('junqi.autosave.v1')),
+    }
+  })
+  expect(state.stage).toBe('play')
+  expect(state.replayOrigin).toBeNull()
+  expect(state.hasAutosave).toBe(true)
+})
+
+test('调入空棋盘等畸形复盘 JSON 被拒绝，不进入空白复盘', async ({ page }) => {
+  await openWithSettings(page)
+  await page.getByRole('button', { name: '调入复盘' }).click()
+  await page.locator('.modal input[type="file"]').setInputFiles({
+    name: 'broken-replay.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({ kind: 'replay', version: 1, timeline: [{ board: {} }] }),
+    ),
+  })
+  await expect(page.locator('.toast')).toContainText('复盘文件格式不正确')
+  await expect(page.locator('.mode-chip', { hasText: '布阵阶段' })).toBeVisible()
+  const state = await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const current = mod.useJunqi.getState()
+    return { stage: current.stage, replayOrigin: current.replayOrigin }
+  })
+  expect(state.stage).toBe('setup')
+  expect(state.replayOrigin).toBeNull()
+})
+
 test('移动端复盘工具栏与战报抽屉可用，点击战报保持抽屉打开', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await openWithSettings(page)
