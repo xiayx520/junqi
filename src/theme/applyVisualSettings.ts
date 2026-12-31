@@ -47,8 +47,8 @@ export function prefersReducedMotion(): boolean {
 
 /**
  * 解析实际生效的动画档位：
- * 用户已选择 reduced 时保持 reduced；否则系统开启「减少动态效果」时默认落到 reduced，
- * 尊重用户后续手动改回 full。
+ * 用户已选择 reduced 时保持 reduced；系统开启「减少动态效果」时强制落到 reduced
+ *（系统偏好优先，与单测设计一致；监听系统偏好运行时变化由 App 订阅 matchMedia change 处理）。
  */
 export function resolveAnimationLevel(
   stored: AnimationLevel,

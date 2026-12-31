@@ -3,7 +3,15 @@ import { createGame, cloneGame } from '../../game/engine'
 import { createRandomLayouts, mulberry32 } from '../../game/setup'
 import type { Seat } from '../../game/types'
 import { RULES_VERSION } from '../../net/protocol'
-import { AUTOSAVE_KEY, loadAutosave, saveAutosave, type LocalAutosaveDraft } from '../autosave'
+import {
+  AUTOSAVE_KEY,
+  clearTabAutosaveBackup,
+  loadAutosave,
+  loadTabAutosaveBackup,
+  saveAutosave,
+  saveTabAutosaveBackup,
+  type LocalAutosaveDraft,
+} from '../autosave'
 
 const createMemoryStorage = (): Storage => {
   const map = new Map<string, string>()
@@ -87,5 +95,40 @@ describe('自动存档写入结果与实例标识', () => {
     )
     expect(loadAutosave()).toBeNull()
     expect(localStorage.getItem(AUTOSAVE_KEY)).toBeNull()
+  })
+})
+
+describe('跨标签自动存档主标识与本标签备份（D-07）', () => {
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+    })
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+    })
+  })
+
+  it('主存档与标签备份分别保存 ownerTabId，清理备份不影响公共存档', () => {
+    const draft = { ...createDraft(), ownerTabId: 'tab-owner-a' }
+    expect(saveAutosave(draft)).toBe(true)
+    expect(saveTabAutosaveBackup({ ...draft, instanceId: 'instance-tab' })).toBe(true)
+    expect(loadAutosave()?.ownerTabId).toBe('tab-owner-a')
+    expect(loadAutosave()?.instanceId).toBe('instance-a')
+    const backup = loadTabAutosaveBackup()
+    expect(backup?.ownerTabId).toBe('tab-owner-a')
+    expect(backup?.instanceId).toBe('instance-tab')
+    clearTabAutosaveBackup()
+    expect(loadTabAutosaveBackup()).toBeNull()
+    expect(loadAutosave()?.instanceId).toBe('instance-a')
+  })
+
+  it('损坏的标签备份会清理并返回 null，ownerTabId 超长时截断到 64 字符', () => {
+    sessionStorage.setItem('junqi.autosave.tab', '{broken')
+    expect(loadTabAutosaveBackup()).toBeNull()
+    expect(sessionStorage.getItem('junqi.autosave.tab')).toBeNull()
+    expect(saveTabAutosaveBackup({ ...createDraft(), ownerTabId: 'x'.repeat(120) })).toBe(true)
+    expect(loadTabAutosaveBackup()?.ownerTabId).toHaveLength(64)
   })
 })

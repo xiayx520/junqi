@@ -21,7 +21,7 @@ const rowY = (index: number) => 78 + index * 168.8
 export const BoardDecor = memo(function BoardDecor() {
   return (
     <div className="board-decor" aria-hidden="true">
-      <svg className="decor-svg decor-classic" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+      <svg className="decor-svg decor-classic" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
         <g fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
           <path d="M38 96V38h58 M38 38l28 28 M38 64h22" />
           <path d="M962 96V38h-58 M962 38l-28 28 M962 64h-22" />
@@ -30,7 +30,7 @@ export const BoardDecor = memo(function BoardDecor() {
         </g>
       </svg>
 
-      <svg className="decor-svg decor-field" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+      <svg className="decor-svg decor-field" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
         <g className="decor-detail decor-contours" fill="none" stroke="currentColor" strokeWidth="2.4">
           {CONTOURS.map((d) => (
             <path key={d} d={d} />

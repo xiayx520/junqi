@@ -140,7 +140,7 @@ export const PieceGlyph = memo(function PieceGlyph({
       style={rotation ? { transform: `rotate(${rotation}deg)` } : undefined}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 24 24" focusable="false">
+      <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
         {content}
       </svg>
     </span>

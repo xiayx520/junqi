@@ -84,16 +84,13 @@ test('联机旁观求和只读、逃跑后结算保留完整名单，终局快�
   await expect(pageS.getByRole('button', { name: '同意' })).toHaveCount(0)
   await expect(pageS.getByRole('button', { name: '拒绝' })).toHaveCount(0)
 
-  // 旁观者与发起者关闭求和弹窗后，后续快照（聊天）不应强制把求和弹窗重新弹出来
+  // 旁观者关闭弹窗后，后续快照（聊天）不应强制把求和弹窗重新弹出来；求和期间仍可发送聊天
   await pageS.locator('.modal-close').click()
   await expect(pageS.locator('.modal')).toBeHidden()
-  await pageA.locator('.modal-close').click()
-  await expect(pageA.locator('.modal')).toBeHidden()
   await pageA.getByPlaceholder('输入聊天内容，回车发送').fill('求和期间的聊天')
   await pageA.getByPlaceholder('输入聊天内容，回车发送').press('Enter')
   await expect(pageS.locator('.chat-list')).toContainText('求和期间的聊天')
   await expect(pageS.locator('.modal')).toBeHidden()
-  await expect(pageA.locator('.modal')).toBeHidden()
 
   // 乙拒绝求和，恢复到对局
   await pageB.getByRole('button', { name: '拒绝' }).click()

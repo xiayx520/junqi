@@ -38,6 +38,7 @@ function ModalShell({
   wide,
   tabs,
   closable = true,
+  inertBackground = true,
 }: {
   title: string
   subtitle?: string
@@ -46,6 +47,7 @@ function ModalShell({
   wide?: boolean
   tabs?: ReactNode
   closable?: boolean
+  inertBackground?: boolean
 }) {
   const titleId = useId()
   const descId = useId()
@@ -53,7 +55,7 @@ function ModalShell({
     open: true,
     closeOnEscape: closable,
     onClose,
-    inertBackground: true,
+    inertBackground,
   })
   return (
     <div className="modal-backdrop" onMouseDown={closable ? onClose : undefined}>
@@ -1274,6 +1276,7 @@ export function DrawModal() {
         title="求和请求"
         subtitle={`${requesterName} 请求本局和棋，需要其余玩家全部同意（剩余 ${seconds}s）`}
         onClose={() => state.closeModal()}
+        inertBackground={false}
       >
         <div className="layout-list">
           {voters.map((seat) => {
@@ -1337,6 +1340,7 @@ export function DrawModal() {
       title="求和请求"
       subtitle={`${requesterName} 请求本局和棋，需要其余玩家同意（剩余 ${seconds}s）`}
       onClose={() => state.declineDraw()}
+      inertBackground={false}
     >
       <div className="layout-list">
         {seats.map((seat) => {
@@ -1580,7 +1584,7 @@ export function ImportModal({ mode }: { mode: 'layout' | 'replay' }) {
       subtitle={
         isLayout
           ? '仅支持本作导出的布局文件（kind: layout），应用到当前布阵方'
-          : '仅支持此前对局导出的复盘文件（kind: replay）'
+          : '仅支持此前对局导出的复盘文件（kind: replay），单文件不超过 8MB、时间线不超过 500 帧'
       }
       onClose={() => state.closeModal()}
     >
@@ -1638,17 +1642,93 @@ export function ImportModal({ mode }: { mode: 'layout' | 'replay' }) {
 function ResumeModal() {
   const state = useJunqi()
   const saved = state.resumeCandidate
+  const shared = state.resumeShared
+  if (!saved && !shared) return null
+  const modeLabel = (save: typeof saved & object) =>
+    save.mode === 'ai' ? '单机对战' : '本地四人热座'
+  const turnLine = (save: typeof saved & object) => {
+    const turnName =
+      state.profiles.find((item) => item.seat === save.game.turn)?.name ??
+      SEAT_NAMES[save.game.turn]
+    const remaining = Math.max(0, Math.ceil(save.turnRemainingMs / 1000))
+    return `已走 ${save.game.moveCount} 步 · 轮到 ${turnName}${
+      save.paused ? ' · 已暂停' : ` · 剩余 ${remaining}s`
+    }`
+  }
+  const timeText = (save: typeof saved & object) => {
+    const savedAt = new Date(save.savedAt)
+    const pad = (value: number) => String(value).padStart(2, '0')
+    return Number.isNaN(savedAt.getTime())
+      ? '—'
+      : `${savedAt.getMonth() + 1}月${savedAt.getDate()}日 ${pad(savedAt.getHours())}:${pad(
+          savedAt.getMinutes(),
+        )}`
+  }
+
+  if (shared) {
+    const own = saved && saved.instanceId !== shared.instanceId ? saved : null
+    return (
+      <ModalShell
+        title="检测到其他标签页的存档"
+        subtitle={
+          own
+            ? '本标签页与其他标签页都有未完成的本地对局，请选择要继续上局还是载入最近存档'
+            : '检测到其他标签页保存的未完成对局，请选择是否载入'
+        }
+        closable={false}
+        onClose={() => {}}
+      >
+        {own && (
+          <div className="resume-summary">
+            <div className="resume-row">
+              <span>本标签页上局</span>
+              <b>
+                {modeLabel(own)} · {turnLine(own)}
+              </b>
+            </div>
+            <div className="resume-row">
+              <span>本页保存时间</span>
+              <b>{timeText(own)}</b>
+            </div>
+          </div>
+        )}
+        <div className="resume-summary">
+          <div className="resume-row">
+            <span>其他标签页存档</span>
+            <b>
+              {modeLabel(shared)} · {turnLine(shared)}
+            </b>
+          </div>
+          <div className="resume-row">
+            <span>最近保存时间</span>
+            <b>{timeText(shared)}</b>
+          </div>
+        </div>
+        <p className="import-note">
+          两个标签页的自动存档不会互相覆盖到本标签页的备用存档。请选择要恢复的对局；放弃本标签页上局不会删除其他标签页写入的公共存档。
+        </p>
+        <div className="modal-actions">
+          {own && (
+            <button type="button" className="btn btn-gold" onClick={() => state.continueSavedGame()}>
+              继续本标签页上局
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-gold"
+            onClick={() => state.continueSharedSavedGame()}
+          >
+            载入其他标签页存档
+          </button>
+          <button type="button" className="btn btn-orange" onClick={() => state.abandonSavedGame()}>
+            {own ? '放弃本标签页上局并新开一局' : '留在当前布阵'}
+          </button>
+        </div>
+      </ModalShell>
+    )
+  }
+
   if (!saved) return null
-  const modeLabel = saved.mode === 'ai' ? '单机对战' : '本地四人热座'
-  const turnName =
-    state.profiles.find((item) => item.seat === saved.game.turn)?.name ??
-    SEAT_NAMES[saved.game.turn]
-  const remaining = Math.max(0, Math.ceil(saved.turnRemainingMs / 1000))
-  const savedAt = new Date(saved.savedAt)
-  const pad = (value: number) => String(value).padStart(2, '0')
-  const timeText = Number.isNaN(savedAt.getTime())
-    ? '—'
-    : `${savedAt.getMonth() + 1}月${savedAt.getDate()}日 ${pad(savedAt.getHours())}:${pad(savedAt.getMinutes())}`
   return (
     <ModalShell
       title="继续上局"
@@ -1659,18 +1739,15 @@ function ResumeModal() {
       <div className="resume-summary">
         <div className="resume-row">
           <span>对战模式</span>
-          <b>{modeLabel}</b>
+          <b>{modeLabel(saved)}</b>
         </div>
         <div className="resume-row">
           <span>对局进度</span>
-          <b>
-            已走 {saved.game.moveCount} 步 · 轮到 {turnName}
-            {saved.paused ? ' · 已暂停' : ` · 剩余 ${remaining}s`}
-          </b>
+          <b>{turnLine(saved)}</b>
         </div>
         <div className="resume-row">
           <span>保存时间</span>
-          <b>{timeText}</b>
+          <b>{timeText(saved)}</b>
         </div>
       </div>
       <p className="import-note">

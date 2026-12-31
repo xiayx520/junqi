@@ -50,6 +50,8 @@ export interface LocalAutosave {
   turnRemainingMs: number
   // 本局实例标识：跨标签页识别自动存档是否属于当前对局，避免静默覆盖其他标签页的进度
   instanceId?: string
+  // 写入该存档的浏览器标签页标识（sessionStorage 级），用于检测跨标签页存档冲突
+  ownerTabId?: string
 }
 
 export type LocalAutosaveDraft = Omit<
@@ -303,6 +305,9 @@ const validateAutosave = (raw: unknown): LocalAutosave | null => {
   if (typeof raw.instanceId === 'string' && raw.instanceId.trim()) {
     record.instanceId = raw.instanceId.trim()
   }
+  if (typeof raw.ownerTabId === 'string' && raw.ownerTabId.trim()) {
+    record.ownerTabId = raw.ownerTabId.trim().slice(0, 64)
+  }
   return record
 }
 
@@ -314,20 +319,69 @@ const storage = (): Storage | null => {
   }
 }
 
+const tabStorage = (): Storage | null => {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage
+  } catch {
+    return null
+  }
+}
+
+const buildAutosaveRecord = (draft: LocalAutosaveDraft): LocalAutosave => ({
+  ...draft,
+  schemaVersion: AUTOSAVE_SCHEMA_VERSION,
+  rulesVersion: RULES_VERSION,
+  savedAt: Date.now(),
+})
+
 export const saveAutosave = (draft: LocalAutosaveDraft): boolean => {
   const target = storage()
   if (!target) return false
   try {
-    const record: LocalAutosave = {
-      ...draft,
-      schemaVersion: AUTOSAVE_SCHEMA_VERSION,
-      rulesVersion: RULES_VERSION,
-      savedAt: Date.now(),
-    }
-    target.setItem(AUTOSAVE_KEY, JSON.stringify(record))
+    target.setItem(AUTOSAVE_KEY, JSON.stringify(buildAutosaveRecord(draft)))
     return true
   } catch {
     return false
+  }
+}
+
+// 每个标签页在 sessionStorage 保留自己的最近自动存档备份：刷新时若公共存档已被其他标签页覆盖，
+// 仍可识别冲突并让用户选择恢复本标签页上局或其他标签页最近存档。
+const TAB_AUTOSAVE_KEY = 'junqi.autosave.tab'
+
+export const saveTabAutosaveBackup = (draft: LocalAutosaveDraft): boolean => {
+  const target = tabStorage()
+  if (!target) return false
+  try {
+    target.setItem(TAB_AUTOSAVE_KEY, JSON.stringify(buildAutosaveRecord(draft)))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const clearTabAutosaveBackup = (): void => {
+  const target = tabStorage()
+  if (!target) return
+  try {
+    target.removeItem(TAB_AUTOSAVE_KEY)
+  } catch {
+    // 忽略存储失败
+  }
+}
+
+export const loadTabAutosaveBackup = (): LocalAutosave | null => {
+  const target = tabStorage()
+  if (!target) return null
+  try {
+    const rawText = target.getItem(TAB_AUTOSAVE_KEY)
+    if (!rawText) return null
+    const normalized = validateAutosave(JSON.parse(rawText) as unknown)
+    if (!normalized) clearTabAutosaveBackup()
+    return normalized
+  } catch {
+    clearTabAutosaveBackup()
+    return null
   }
 }
 

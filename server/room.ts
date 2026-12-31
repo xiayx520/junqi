@@ -63,6 +63,8 @@ export interface SpectatorSlot {
   token: string
   name: string
   connected: boolean
+  // 旁观槽位掉线时间，用于满员时优先回收最久离线的槽位
+  disconnectedAt?: number
 }
 
 export interface JunqiRoom {
@@ -276,7 +278,12 @@ export const createRoom = (
 
 export type JoinResult = { ok: true; seat: Seat } | { ok: false; error: string }
 
-export const joinRoom = (room: JunqiRoom, token: string, name: string): JoinResult => {
+export const joinRoom = (
+  room: JunqiRoom,
+  token: string,
+  name: string,
+  replaceSeat: Seat | null = null,
+): JoinResult => {
   const existing = seatOfToken(room, token)
   if (existing !== null) {
     if (nameTaken(room, name, existing)) {
@@ -289,11 +296,21 @@ export const joinRoom = (room: JunqiRoom, token: string, name: string): JoinResu
   }
   // 对局进行中禁止中途加入；已结束的房间仍可坐上空位，准备下一局
   if (room.status === 'play') return { ok: false, error: '对局进行中，暂时无法加入' }
-  if (nameTaken(room, name)) {
+  if (nameTaken(room, name, replaceSeat)) {
     return { ok: false, error: '昵称已被其他玩家使用，请换一个昵称' }
   }
-  const seat = room.seats.findIndex((slot) => slot === null)
-  if (seat < 0) return { ok: false, error: '房间已满' }
+  const emptySeat = room.seats.findIndex((slot) => slot === null)
+  const seat = emptySeat >= 0 ? emptySeat : replaceSeat
+  if (seat === null || seat < 0) return { ok: false, error: '房间已满' }
+  if (replaceSeat !== null && seat === replaceSeat) {
+    // 同一连接换新令牌重入满员房间：直接复用原座位并保留积分 / 房主 / 座位运行时状态
+    const previousSlot = room.seats[seat] as SeatSlot
+    const score = playerRatings.get(token) ?? previousSlot.score
+    playerRatings.set(token, score)
+    if (room.hostToken === previousSlot.token) room.hostToken = token
+    room.seats[seat] = { token, name, connected: true, score }
+    return { ok: true, seat }
+  }
   room.seats[seat] = {
     token,
     name,
@@ -335,6 +352,7 @@ export const joinSpectator = (
     }
     existing.name = name
     existing.connected = true
+    delete existing.disconnectedAt
     return { ok: true }
   }
   if (nameTaken(room, name) || spectatorNameTaken(room, name)) {
@@ -342,7 +360,9 @@ export const joinSpectator = (
   }
   // 旁观名额只统计在线旁观者；槽位占满时回收最久离线槽位，保留同令牌刷新重连能力
   if (room.spectators.length >= MAX_SPECTATORS) {
-    const stale = room.spectators.find((slot) => !slot.connected)
+    const stale = room.spectators
+      .filter((slot) => !slot.connected)
+      .sort((a, b) => (a.disconnectedAt ?? 0) - (b.disconnectedAt ?? 0))[0]
     if (stale) removeSpectator(room, stale.token)
     else return { ok: false, error: '旁观人数已满' }
   }
@@ -366,7 +386,12 @@ export const markSpectatorConnected = (
   const slot = room.spectators.find((item) => item.token === token)
   if (!slot || slot.connected === connected) return
   slot.connected = connected
-  if (!connected) pushLog(room, `${slot.name} 旁观掉线`)
+  if (!connected) {
+    slot.disconnectedAt = Date.now()
+    pushLog(room, `${slot.name} 旁观掉线`)
+  } else {
+    delete slot.disconnectedAt
+  }
 }
 
 export const sendChat = (room: JunqiRoom, token: string, raw: string): string | null => {

@@ -33,3 +33,47 @@ export function describeNode(info: NodeA11yInfo, pieceLabel?: string | null): st
   const piece = pieceLabel ? ` ${pieceLabel}` : ' 空位'
   return `${seatName} ${position} ${kind}${piece}`
 }
+
+export type BoardArrowDirection = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'
+
+export interface BoardPoint {
+  x: number
+  y: number
+}
+
+/**
+ * 在棋盘落点坐标中按屏幕方向查找最近的相邻落点（用于方向键移动 roving 焦点）。
+ * 优先选择同一行 / 列且距离最近的落点，否则按主方向距离 + 横向偏移加权选择。
+ */
+export function findDirectionalNeighbor(
+  currentId: string,
+  direction: BoardArrowDirection,
+  coords: Record<string, BoardPoint>,
+): string | null {
+  const current = coords[currentId]
+  if (!current) return null
+  const horizontal = direction === 'ArrowLeft' || direction === 'ArrowRight'
+  let bestId: string | null = null
+  let bestScore = Number.POSITIVE_INFINITY
+  for (const [id, point] of Object.entries(coords)) {
+    if (id === currentId) continue
+    const dx = point.x - current.x
+    const dy = point.y - current.y
+    const primary =
+      direction === 'ArrowRight'
+        ? dx
+        : direction === 'ArrowLeft'
+          ? -dx
+          : direction === 'ArrowDown'
+            ? dy
+            : -dy
+    if (primary <= 0.5) continue
+    const cross = Math.abs(horizontal ? dy : dx)
+    const score = cross <= 8 ? primary : primary + cross * 2.5
+    if (score < bestScore) {
+      bestScore = score
+      bestId = id
+    }
+  }
+  return bestId
+}

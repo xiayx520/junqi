@@ -846,7 +846,7 @@ test('四种主题下攻击大子被吃与同归于尽均使用统一的最后�
   await page.goto('/')
   await completeHotseatSetup(page)
 
-  const prepareAttack = async (scenario: 'attacked' | 'bothDie') => {
+  const prepareAttack = async (scenario: 'attacked' | 'bothDie', captureFlash = false) => {
     await page.evaluate(async (kind) => {
       const mod = await import('/src/store/gameStore.ts')
       const state = mod.useJunqi.getState()
@@ -886,9 +886,41 @@ test('四种主题下攻击大子被吃与同归于尽均使用统一的最后�
         paused: false,
       })
     }, scenario)
+    if (captureFlash) {
+      await page.evaluate(() => {
+        const holder = window as unknown as {
+          __flashCapture?: Promise<{ ring: string; piece: string }>
+        }
+        holder.__flashCapture = new Promise((resolve, reject) => {
+          const started = performance.now()
+          const timer = window.setInterval(() => {
+            const ring = document.querySelector('.piece.last-move-flash .piece-last-move-ring')
+            if (ring) {
+              window.clearInterval(timer)
+              resolve({
+                ring: getComputedStyle(ring).animationName,
+                piece: getComputedStyle(ring.parentElement!).animationName,
+              })
+            } else if (performance.now() - started > 2500) {
+              window.clearInterval(timer)
+              reject(new Error('last-move-flash 未出现'))
+            }
+          }, 5)
+        })
+      })
+    }
     await page.locator('button.node-hit[data-node="h0-5-2"]').click()
     await expect(page.locator('.move-marker').first()).toBeVisible()
     await page.locator('button.node-hit[data-node="k2-1"]').click()
+    if (captureFlash) {
+      return await page.evaluate(async () => {
+        const holder = window as unknown as {
+          __flashCapture?: Promise<{ ring: string; piece: string }>
+        }
+        return await holder.__flashCapture
+      })
+    }
+    return undefined
   }
 
   const themes = [
@@ -905,13 +937,7 @@ test('四种主题下攻击大子被吃与同归于尽均使用统一的最后�
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.id)
 
     // 攻击比自己大的棋子被吃：防守方棋子直接复用移动 / 吃子的同款红框，不再绘制独立方框
-    await prepareAttack('attacked')
-    const flashRing = page.locator('.piece.last-move-flash .piece-last-move-ring')
-    await expect(flashRing).toHaveCount(1)
-    const flashAnimations = await flashRing.evaluate((element) => ({
-      ring: getComputedStyle(element).animationName,
-      piece: getComputedStyle(element.parentElement!).animationName,
-    }))
+    const flashAnimations = await prepareAttack('attacked', true)
     expect(flashAnimations).toEqual({ ring: 'lastMovePieceFlash', piece: 'none' })
     const targetPiece = page.locator('.piece.last-move-settled')
     await expect(targetPiece).toHaveCount(1, { timeout: 2500 })

@@ -24,7 +24,7 @@ const RELATION_LABELS: Record<SeatRelation, string> = {
 function AllianceEmblem({ team }: { team: 0 | 1 }) {
   return (
     <span className={`alliance-emblem team-${team}`} aria-hidden="true">
-      <svg viewBox="0 0 100 100" focusable="false">
+      <svg viewBox="0 0 100 100" focusable="false" aria-hidden="true">
         {team === 0 ? (
           <>
             <path
@@ -371,7 +371,7 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
     <>
       {mainCard}
       <span className={`acting-arrow pos-${displayPos}`} aria-hidden="true">
-        <svg viewBox="0 0 24 16" focusable="false">
+        <svg viewBox="0 0 24 16" focusable="false" aria-hidden="true">
           <path d="M12 1 L23 15 L12 10.5 L1 15 Z" />
         </svg>
       </span>

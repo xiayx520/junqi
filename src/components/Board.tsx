@@ -1,4 +1,14 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from 'react'
 import { createPortal } from 'react-dom'
 import {
   boardFromLayouts,
@@ -16,7 +26,7 @@ import {
 import { HUMAN_SEAT } from '../game/ai'
 import { PIECE_DEFS } from '../game/pieces'
 import { canSeePiece } from '../game/view'
-import { describeNode } from '../ui/boardA11y'
+import { describeNode, findDirectionalNeighbor, type BoardArrowDirection } from '../ui/boardA11y'
 import type { Board as BoardState, BoardNode, Piece, RailEdge, Seat, Vec } from '../game/types'
 import { useJunqi, visibleLayoutErrorNodes, type BoardEffect } from '../store/gameStore'
 import {
@@ -459,6 +469,7 @@ interface NodeHitHandlers {
   onMouseEnter: (nodeId: string) => void
   onMouseLeave: (nodeId: string) => void
   onFocus: (nodeId: string) => void
+  onKeyDown: (nodeId: string, event: KeyboardEvent<HTMLButtonElement>) => void
 }
 
 // 落点按钮：props 全部稳定，悬停/选子引起的重渲染不会重新渲染 129 个按钮
@@ -500,6 +511,7 @@ const NodeHit = memo(function NodeHit({
       onMouseEnter={() => handlers.onMouseEnter(nodeId)}
       onMouseLeave={() => handlers.onMouseLeave(nodeId)}
       onFocus={() => handlers.onFocus(nodeId)}
+      onKeyDown={(event) => handlers.onKeyDown(nodeId, event)}
     />
   )
 })
@@ -902,6 +914,28 @@ export const Board = memo(function Board() {
     [],
   )
   const handleNodeFocus = useCallback((nodeId: string) => setRovingNodeId(nodeId), [])
+  const handleNodeKeyDown = useCallback(
+    (nodeId: string, event: KeyboardEvent<HTMLButtonElement>) => {
+      const direction = event.key
+      if (
+        direction !== 'ArrowUp' &&
+        direction !== 'ArrowDown' &&
+        direction !== 'ArrowLeft' &&
+        direction !== 'ArrowRight'
+      ) {
+        return
+      }
+      const nextNodeId = findDirectionalNeighbor(nodeId, direction as BoardArrowDirection, positions)
+      if (!nextNodeId) return
+      event.preventDefault()
+      event.stopPropagation()
+      setRovingNodeId(nextNodeId)
+      boardRef.current
+        ?.querySelector<HTMLButtonElement>(`button.node-hit[data-node="${nextNodeId}"]`)
+        ?.focus()
+    },
+    [positions],
+  )
   const nodeHitHandlers = useMemo<NodeHitHandlers>(
     () => ({
       onClick: handleNodeClick,
@@ -914,6 +948,7 @@ export const Board = memo(function Board() {
       onMouseEnter: handleNodeEnter,
       onMouseLeave: handleNodeLeave,
       onFocus: handleNodeFocus,
+      onKeyDown: handleNodeKeyDown,
     }),
     [
       handleNodeClick,
@@ -926,6 +961,7 @@ export const Board = memo(function Board() {
       handleNodeEnter,
       handleNodeLeave,
       handleNodeFocus,
+      handleNodeKeyDown,
     ],
   )
 

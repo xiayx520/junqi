@@ -79,10 +79,13 @@ import type {
 import {
   AUTOSAVE_KEY,
   clearAutosave,
+  clearTabAutosaveBackup,
   isGameState,
   loadAutosave,
+  loadTabAutosaveBackup,
   LOCAL_TURN_MS,
   saveAutosave,
+  saveTabAutosaveBackup,
   type LocalAutosave,
   type LocalAutosaveDraft,
 } from '../lib/autosave'
@@ -101,7 +104,6 @@ import {
   loadSettings,
   normalizeSettings,
   readFileJson,
-  resetProfiles,
   resetProgress as resetStoredProgress,
   saveProgress,
   saveProfiles,
@@ -208,6 +210,8 @@ interface JunqiStore {
   localModalPausedAt: number | null
   // 启动时读取到的本地未完成对局，等待玩家选择继续或放弃
   resumeCandidate: LocalAutosave | null
+  // 检测到其他标签页写入的自动存档时存放其内容，供冲突选择弹窗对比与载入
+  resumeShared: LocalAutosave | null
   drawRequester: Seat | null
   drawDeadline: number | null
   modal: ModalKind
@@ -258,6 +262,7 @@ interface JunqiStore {
 
   newGame: () => void
   continueSavedGame: () => void
+  continueSharedSavedGame: () => void
   abandonSavedGame: () => void
   togglePause: () => void
   randomizeSetup: () => void
@@ -545,8 +550,95 @@ const nextGameInstanceId = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}-${(gameInstanceCounter += 1)}`
 
 const initialProfiles = loadProfiles()
+const TAB_ID_KEY = 'junqi.tab.id'
+let memoryTabId: string | null = null
+const getTabId = (): string => {
+  if (memoryTabId) return memoryTabId
+  try {
+    const stored = sessionStorage.getItem(TAB_ID_KEY)
+    if (stored) {
+      memoryTabId = stored
+      return stored
+    }
+    const next = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+    sessionStorage.setItem(TAB_ID_KEY, next)
+    memoryTabId = next
+    return next
+  } catch {
+    memoryTabId = `tab-mem-${Math.random().toString(36).slice(2, 10)}`
+    return memoryTabId
+  }
+}
+
 const initialSettings = loadSettings()
-const initialAutosave = initialSettings.mode === 'online' ? null : loadAutosave()
+const initialTabId = getTabId()
+const initialSharedAutosave = initialSettings.mode === 'online' ? null : loadAutosave()
+const initialTabAutosave = initialSettings.mode === 'online' ? null : loadTabAutosaveBackup()
+const sharedAutosaveFromOtherTab = Boolean(
+  initialSharedAutosave?.ownerTabId && initialSharedAutosave.ownerTabId !== initialTabId,
+)
+const initialResumeShared = sharedAutosaveFromOtherTab ? initialSharedAutosave : null
+const initialAutosave = sharedAutosaveFromOtherTab
+  ? initialTabAutosave
+  : (initialSharedAutosave ?? initialTabAutosave)
+
+const buildResumePatch = (state: JunqiStore, saved: LocalAutosave) => {
+  const nextSettings = normalizeSettings({
+    ...state.settings,
+    ...saved.battleSettings,
+  })
+  saveSettings(nextSettings)
+  const now = Date.now()
+  const elapsed = Math.max(0, Math.min(LOCAL_TURN_MS, LOCAL_TURN_MS - saved.turnRemainingMs))
+  const paused = saved.paused && !saved.handoff
+  syncReplayEventCounter(saved.replayEvents)
+  return {
+    paused,
+    patch: {
+      settings: nextSettings,
+      stage: 'play' as const,
+      layouts: saved.layouts,
+      confirmed: { 0: true, 1: true, 2: true, 3: true },
+      setupSeat: HUMAN_SEAT,
+      setupSelected: null,
+      setupErrors: [],
+      lastDispatchSeat: null,
+      game: saved.game,
+      timeline: saved.timeline,
+      replayIndex: null,
+      replayForward: false,
+      replayOrigin: null,
+      replaySpeed: DEFAULT_REPLAY_SPEED,
+      currentReplayId: null,
+      importedReplayName: null,
+      importedReplayFavorite: false,
+      replayPlayerNames: null,
+      gameInstanceId: nextGameInstanceId('resume'),
+      selected: null,
+      legalTargets: [],
+      perspective: saved.perspective,
+      handoff: saved.handoff,
+      strikes: saved.strikes,
+      turnStartedAt: now - elapsed,
+      paused,
+      pausedAt: paused ? now : null,
+      localModalPausedAt: null,
+      resumeCandidate: null,
+      resumeShared: null,
+      drawRequester: null,
+      drawDeadline: null,
+      modal: 'none' as const,
+      comments: {},
+      effect: null,
+      autoPlay: false,
+      lastScores: null,
+      lastScoreNote: null,
+      systemLogs: saved.systemLogs,
+      replayEvents: saved.replayEvents,
+      marks: saved.marks,
+    },
+  }
+}
 const initialLayouts = createAiGameLayouts()
 
 const startPartial = (
@@ -612,6 +704,25 @@ const unlockToastMessage = (ids: UnlockId[]): string => {
   return names.length > 0 ? `新解锁：${names.join('、')}` : ''
 }
 
+// 结算 / 自动归档等路径在同步流程内还会弹解锁提示：把存储失败提示延后到下一拍，
+// 与已有 toast 合并，避免被随后同步调用的提示覆盖而静默丢失
+const notifyStorageFailureLater = (message: string) => {
+  const deliver = () => {
+    const state = useJunqi.getState()
+    const existing = state.toast
+    const combined =
+      existing && existing !== message && !existing.includes(message)
+        ? `${existing} · ${message}`
+        : message
+    state.showToast(combined)
+  }
+  if (typeof window === 'undefined') {
+    queueMicrotask(deliver)
+    return
+  }
+  window.setTimeout(deliver, 0)
+}
+
 const finishedProgress = (
   progress: PlayerProgress,
   viewerSeat: Seat | null,
@@ -625,8 +736,10 @@ const finishedProgress = (
     timeline,
     teams,
   })
-  if (result.progress !== progress) saveProgress(result.progress)
-  return result
+  const saved =
+    result.progress === progress ? true : saveProgress(result.progress)
+  if (!saved) notifyStorageFailureLater('本机存储空间不足，收藏进度未保存')
+  return { ...result, saved }
 }
 
 // 对局结束后的公共状态：计分、战绩、结算弹窗、最终时间线与收藏进度
@@ -650,7 +763,8 @@ const finishedState = (
       wins: profile.wins + (isWinnerTeam ? 1 : 0),
     }
   })
-  saveProfiles(nextProfiles)
+  const profilesSaved = saveProfiles(nextProfiles)
+  if (!profilesSaved) notifyStorageFailureLater('本机存储空间不足，战绩未保存')
   const progressResult = finishedProgress(
     progress,
     viewerSeat,
@@ -662,16 +776,16 @@ const finishedState = (
     patch: {
       game: next,
       timeline: nextTimeline,
-      profiles: nextProfiles,
-      progress: progressResult.progress,
+      profiles: profilesSaved ? nextProfiles : profiles,
+      progress: progressResult.saved ? progressResult.progress : progress,
       stage: 'end' as Stage,
       selected: null,
       legalTargets: [] as string[],
       handoff: null,
       effect: null,
       modal: 'result' as ModalKind,
-      lastScores: scores,
-      lastScoreNote: note,
+      lastScores: profilesSaved ? scores : null,
+      lastScoreNote: profilesSaved ? note : null,
       systemLogs: [
         ...logs,
         `${winner === 'draw' ? '本局和棋' : winnerLabel(winner, nextProfiles)}。${note}`,
@@ -680,7 +794,7 @@ const finishedState = (
       drawDeadline: null,
       localModalPausedAt: null,
     },
-    newlyUnlocked: progressResult.newlyUnlocked,
+    newlyUnlocked: progressResult.saved ? progressResult.newlyUnlocked : [],
   }
 }
 
@@ -802,9 +916,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   pausedAt: null,
   localModalPausedAt: null,
   resumeCandidate: initialAutosave,
+  resumeShared: initialResumeShared,
   drawRequester: null,
   drawDeadline: null,
-  modal: initialAutosave ? 'resume' : 'none',
+  modal: initialAutosave || initialResumeShared ? 'resume' : 'none',
   toast: null,
   comments: {},
   effect: null,
@@ -852,6 +967,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const settings = current.settings
     const aiMode = settings.mode === 'ai'
     clearAutosave()
+    clearTabAutosaveBackup()
     // 新开局沿用上一局阵型；单机模式只重新生成电脑三家，玩家阵型保留
     const layouts = aiMode ? replaceAiSeats(current.layouts) : current.layouts
     set({
@@ -907,63 +1023,37 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       set({ modal: 'none', localModalPausedAt: null })
       return
     }
-    const nextSettings = normalizeSettings({
-      ...state.settings,
-      ...saved.battleSettings,
-    })
-    saveSettings(nextSettings)
-    const now = Date.now()
-    const elapsed = Math.max(0, Math.min(LOCAL_TURN_MS, LOCAL_TURN_MS - saved.turnRemainingMs))
-    const paused = saved.paused && !saved.handoff
-    syncReplayEventCounter(saved.replayEvents)
-    set({
-      settings: nextSettings,
-      stage: 'play',
-      layouts: saved.layouts,
-      confirmed: { 0: true, 1: true, 2: true, 3: true },
-      setupSeat: HUMAN_SEAT,
-      setupSelected: null,
-      setupErrors: [],
-      lastDispatchSeat: null,
-      game: saved.game,
-      timeline: saved.timeline,
-      replayIndex: null,
-      replayForward: false,
-      replayOrigin: null,
-      replaySpeed: DEFAULT_REPLAY_SPEED,
-      currentReplayId: null,
-      importedReplayName: null,
-      importedReplayFavorite: false,
-      replayPlayerNames: null,
-      gameInstanceId: nextGameInstanceId('resume'),
-      selected: null,
-      legalTargets: [],
-      perspective: saved.perspective,
-      handoff: saved.handoff,
-      strikes: saved.strikes,
-      turnStartedAt: now - elapsed,
-      paused,
-      pausedAt: paused ? now : null,
-      localModalPausedAt: null,
-      resumeCandidate: null,
-      drawRequester: null,
-      drawDeadline: null,
-      modal: 'none',
-      comments: {},
-      effect: null,
-      autoPlay: false,
-      lastScores: null,
-      lastScoreNote: null,
-      systemLogs: saved.systemLogs,
-      replayEvents: saved.replayEvents,
-      marks: saved.marks,
-    })
+    const { patch, paused } = buildResumePatch(state, saved)
+    set(patch)
     get().showToast(paused ? '已恢复上局，当前处于暂停' : '已继续上局')
   },
 
+  continueSharedSavedGame: () => {
+    const state = get()
+    const saved = state.resumeShared
+    if (!saved) return
+    clearTabAutosaveBackup()
+    const { patch, paused } = buildResumePatch(state, saved)
+    set(patch)
+    get().showToast(paused ? '已载入其他标签页存档（已暂停）' : '已载入其他标签页存档')
+  },
+
   abandonSavedGame: () => {
+    const state = get()
+    if (state.resumeShared) {
+      // 冲突场景只放弃本标签页自己的备用存档，不清除其他标签页写入的公共存档
+      clearTabAutosaveBackup()
+      set({
+        resumeCandidate: null,
+        resumeShared: null,
+        modal: 'none',
+        localModalPausedAt: null,
+      })
+      return
+    }
     clearAutosave()
-    set({ resumeCandidate: null, modal: 'none', localModalPausedAt: null })
+    clearTabAutosaveBackup()
+    set({ resumeCandidate: null, resumeShared: null, modal: 'none', localModalPausedAt: null })
   },
 
   togglePause: () => {
@@ -1291,7 +1381,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           wins: profile.wins + (isWinnerTeam ? 1 : 0),
         }
       })
-      saveProfiles(nextProfiles)
+      const profilesSaved = saveProfiles(nextProfiles)
+      if (!profilesSaved) notifyStorageFailureLater('本机存储空间不足，战绩未保存')
       const progressResult = finishedProgress(
         state.progress,
         progressViewerSeat(state),
@@ -1303,20 +1394,20 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         game: next,
         timeline: nextTimeline,
         moveSeq: state.moveSeq + 1,
-        profiles: nextProfiles,
-        progress: progressResult.progress,
+        profiles: profilesSaved ? nextProfiles : profiles,
+        progress: progressResult.saved ? progressResult.progress : state.progress,
         stage: 'end',
         selected: null,
         legalTargets: [],
         effect,
         handoff: null,
         modal: 'result',
-        lastScores: scores,
-        lastScoreNote: note,
+        lastScores: profilesSaved ? scores : null,
+        lastScoreNote: profilesSaved ? note : null,
         systemLogs: [...baseLogs, `${winnerLabel(next.winner, nextProfiles)}。${note}`],
         replayEvents: nextReplayEvents,
       })
-      if (progressResult.newlyUnlocked.length > 0) {
+      if (progressResult.saved && progressResult.newlyUnlocked.length > 0) {
         state.showToast(unlockToastMessage(progressResult.newlyUnlocked))
       }
       playOutcomeSound(next, settings)
@@ -2205,8 +2296,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     // 进入联机大厅不等于已进入联机房间：保留当前本地模式与对局，等真正创建 / 加入 / 旁观房间时再切到 online
     if (modeChanged && next.mode === 'online' && current.settings.mode !== 'online') {
       const preserved = normalizeSettings({ ...next, mode: current.settings.mode })
-      if (JSON.stringify(preserved) !== JSON.stringify(current.settings)) {
-        saveSettings(preserved)
+      if (
+        JSON.stringify(preserved) !== JSON.stringify(current.settings) &&
+        !saveSettings(preserved)
+      ) {
+        get().showToast('本机存储空间不足，设置未保存')
+        return
       }
       const freezeAt =
         current.modal === 'none' && localClockRunning(current)
@@ -2221,7 +2316,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       })
       return
     }
-    saveSettings(next)
+    if (!saveSettings(next)) {
+      get().showToast('本机存储空间不足，设置未保存')
+      return
+    }
 
     // 离开联机模式时断开房间，并回到本地布阵
     if (modeChanged && current.settings.mode === 'online' && next.mode !== 'online') {
@@ -2391,7 +2489,17 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   },
 
   resetStats: () => {
-    set({ profiles: resetProfiles() })
+    const freshProfiles = loadProfiles().map((profile) => ({
+      ...profile,
+      score: 0,
+      games: 0,
+      wins: 0,
+    }))
+    if (!saveProfiles(freshProfiles)) {
+      get().showToast('本机存储空间不足，战绩未重置')
+      return
+    }
+    set({ profiles: freshProfiles })
     get().showToast('战绩已重置')
   },
 
@@ -2399,12 +2507,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const state = get()
     const next = equipProgressItem(state.progress, seat, slot, id)
     if (next === state.progress) return
-    saveProgress(next)
+    if (!saveProgress(next)) {
+      get().showToast('本机存储空间不足，收藏未保存')
+      return
+    }
     set({ progress: next })
   },
 
   resetCollection: () => {
     const fresh = resetStoredProgress()
+    if (!saveProgress(fresh)) {
+      get().showToast('本机存储空间不足，收藏进度未重置')
+      return
+    }
     set({ progress: fresh })
     get().showToast('本地收藏已重置')
   },
@@ -3275,7 +3390,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       game: incoming,
       timeline,
       moveSeq: recordAdvanced ? state.moveSeq + 1 : state.moveSeq,
-      progress: progressResult?.progress ?? state.progress,
+      progress: progressResult?.saved ? progressResult.progress : state.progress,
       replayIndex: keepReplay ? state.replayIndex : null,
       replayOrigin: keepReplay ? state.replayOrigin : null,
       replayPlayerNames: keepReplay ? state.replayPlayerNames : null,
@@ -3294,7 +3409,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       lastScoreNote: snapshot.scoreNote,
     })
 
-    if (progressResult && progressResult.newlyUnlocked.length > 0) {
+    if (progressResult?.saved && progressResult.newlyUnlocked.length > 0) {
       get().showToast(unlockToastMessage(progressResult.newlyUnlocked))
     }
     if (
@@ -3350,6 +3465,7 @@ const buildAutosaveDraft = (state: JunqiStore): LocalAutosaveDraft | null => {
     paused,
     turnRemainingMs,
     instanceId: state.gameInstanceId ?? undefined,
+    ownerTabId: getTabId(),
   }
 }
 
@@ -3363,9 +3479,11 @@ useJunqi.subscribe((state, prev) => {
     state.game?.winner != null &&
     state.replayOrigin === null
   ) {
+    // 以磁盘最新归档为基础合并，避免其他标签页的重命名 / 收藏 / 删除被陈旧内存覆盖
+    const freshArchive = loadReplayArchive()
     const alreadyArchived =
       Boolean(state.gameInstanceId) &&
-      state.replayArchive.some((item) => item.instanceId === state.gameInstanceId)
+      freshArchive.some((item) => item.instanceId === state.gameInstanceId)
     if (!alreadyArchived) {
       const entry = createArchivedReplay(
         {
@@ -3382,22 +3500,33 @@ useJunqi.subscribe((state, prev) => {
           perspective: progressViewerSeat(state) ?? state.perspective,
           instanceId: state.gameInstanceId ?? undefined,
         },
-        state.replayArchive,
+        freshArchive,
       )
-      const nextArchive = addArchivedReplay(state.replayArchive, entry, REPLAY_ARCHIVE_LIMIT)
+      const nextArchive = pruneArchiveByBudget(
+        addArchivedReplay(freshArchive, entry, REPLAY_ARCHIVE_LIMIT),
+      )
       if (nextArchive.some((item) => item.id === entry.id)) {
-        saveReplayArchive(nextArchive)
-        useJunqi.setState({ replayArchive: nextArchive, currentReplayId: entry.id })
+        if (saveReplayArchive(nextArchive)) {
+          useJunqi.setState({ replayArchive: nextArchive, currentReplayId: entry.id })
+        } else {
+          notifyStorageFailureLater('本机存储空间不足，未能收录本局复盘')
+        }
       }
     }
   }
   if (state.settings.mode === 'online') {
-    if (prev.settings.mode !== 'online') clearAutosave()
+    if (prev.settings.mode !== 'online') {
+      clearAutosave()
+      clearTabAutosaveBackup()
+    }
     lastAutosaveRefs = null
     return
   }
   if (state.stage === 'end') {
-    if (prev.stage !== 'end') clearAutosave()
+    if (prev.stage !== 'end') {
+      clearAutosave()
+      clearTabAutosaveBackup()
+    }
     lastAutosaveRefs = null
     return
   }
@@ -3429,6 +3558,7 @@ useJunqi.subscribe((state, prev) => {
   lastAutosaveRefs = refs
   const draft = buildAutosaveDraft(state)
   if (draft) {
+    saveTabAutosaveBackup(draft)
     const saved = saveAutosave(draft)
     if (!saved && !lastAutosaveFailed) {
       lastAutosaveFailed = true
@@ -3450,23 +3580,64 @@ const STORAGE_SYNC_KEYS = new Set([
   AUTOSAVE_KEY,
 ])
 
+const mergeSyncedSettings = (current: JunqiStore, stored: Settings): Settings => {
+  const isOnlineTab = current.settings.mode === 'online' || current.roomId !== null
+  const hasLiveLocalGame =
+    !isOnlineTab && current.stage === 'play' && current.game !== null
+  if (isOnlineTab) {
+    // 联机标签页只同步视觉 / 音效等外围设置，模式与房间对战设置始终以当前联机会话为准，
+    // 避免其他本地标签页写入 hotseat / ai 设置后把联机局误当本地局
+    return {
+      ...stored,
+      mode: 'online',
+      visibility: current.settings.visibility,
+      wordMode: current.settings.wordMode,
+      autoRotate: current.settings.autoRotate,
+      aiDifficulty: current.settings.aiDifficulty,
+      aiTimeBudgetMs: current.settings.aiTimeBudgetMs,
+    }
+  }
+  if (hasLiveLocalGame) {
+    // 进行中的本地对局不被其他标签页直接改写明暗度 / 模式等对战设置，避免无交接幕布地切暗棋
+    return {
+      ...stored,
+      mode: current.settings.mode,
+      visibility: current.settings.visibility,
+      wordMode: current.settings.wordMode,
+      autoRotate: current.settings.autoRotate,
+      aiDifficulty: current.settings.aiDifficulty,
+      aiTimeBudgetMs: current.settings.aiTimeBudgetMs,
+    }
+  }
+  // 本地布阵 / 大厅标签页不接受其他标签页的 online 模式写入，保持本地状态
+  return stored.mode === 'online' ? { ...stored, mode: current.settings.mode } : stored
+}
+
 const syncPersistentStateFromStorage = () => {
   const current = useJunqi.getState()
   const storedSettings = loadSettings()
-  // 本地模式标签页不被其他标签页的联机模式设置覆盖；旧标签页被座位接管后仍保持本地状态
-  const settings =
-    current.settings.mode === 'online' || current.roomId !== null
-      ? storedSettings
-      : { ...storedSettings, mode: current.settings.mode }
+  const isOnlineTab = current.settings.mode === 'online' || current.roomId !== null
+  const settings = mergeSyncedSettings(current, storedSettings)
   useJunqi.setState({
     replayArchive: loadReplayArchive(),
     savedLayouts: loadSavedLayouts(),
-    profiles: loadProfiles(),
+    // 联机模式玩家名来自房间快照与联机昵称，不被本地其它标签页的昵称修改覆盖
+    profiles: isOnlineTab ? current.profiles : loadProfiles(),
     settings,
   })
-  const autosave = loadAutosave()
-  if (current.stage === 'setup' && current.resumeCandidate === null) {
-    useJunqi.setState({ resumeCandidate: autosave })
+  if (
+    !isOnlineTab &&
+    current.stage === 'setup' &&
+    current.modal === 'none' &&
+    current.resumeCandidate === null &&
+    current.resumeShared === null
+  ) {
+    const shared = loadAutosave()
+    const sharedFromOtherTab = Boolean(
+      shared?.ownerTabId && shared.ownerTabId !== getTabId(),
+    )
+    if (sharedFromOtherTab) return
+    useJunqi.setState({ resumeCandidate: shared ?? loadTabAutosaveBackup() })
   }
 }
 

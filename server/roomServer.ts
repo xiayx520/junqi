@@ -65,6 +65,7 @@ const TAKEOVER_DELAY_MS = 1200
 export const MAX_WS_PAYLOAD_BYTES = 64 * 1024
 const DEFAULT_WS_HEARTBEAT_INTERVAL_MS = 30_000
 const MAX_PROCESSED_ACTION_IDS = 256
+const TOKEN_ROTATION_RETRY_MS = 1000
 
 interface ConnState {
   roomId: string | null
@@ -94,6 +95,8 @@ const spectatorConnections = new Map<string, Set<WebSocket>>()
 let aiWorkerPool: AiWorkerPool | null = null
 const cleanupTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const restoredCleanupTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const tokenRotationRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const tokenRotationRetryRooms = new Set<string>()
 const connectionState = new WeakMap<WebSocket, ConnState>()
 const actionLimiter = new SlidingWindowLimiter(12, 1000)
 const rateLoggedAt = new Map<string, number>()
@@ -163,11 +166,18 @@ const closePersistence = () => {
   shuttingDown = true
   if (heartbeatTimer) clearInterval(heartbeatTimer)
   heartbeatTimer = null
-  const timerStores = [turnTimers, takeoverTimers, cleanupTimers, restoredCleanupTimers]
+  const timerStores = [
+    turnTimers,
+    takeoverTimers,
+    cleanupTimers,
+    restoredCleanupTimers,
+    tokenRotationRetryTimers,
+  ]
   for (const store of timerStores) {
     for (const timer of store.values()) clearTimeout(timer)
     store.clear()
   }
+  tokenRotationRetryRooms.clear()
   takeoverKeys.clear()
   takeoverJobs.clear()
   spectatorConnections.clear()
@@ -423,15 +433,42 @@ const applyPendingTokenRotation = (room: JunqiRoom) => {
   const saved = persistNow()
   if (!saved) {
     rollbackTokenRotation(room, rotation)
-    recordSecurityEvent(room, '令牌轮换落盘失败，已恢复旧令牌')
+    if (!tokenRotationRetryRooms.has(room.id)) {
+      recordSecurityEvent(room, '令牌轮换落盘失败，已恢复旧令牌')
+      tokenRotationRetryRooms.add(room.id)
+    }
+    scheduleTokenRotationRetry(room)
     return
   }
+  tokenRotationRetryRooms.delete(room.id)
   for (const client of roomSockets(room.id)) {
     const state = connectionState.get(client)
     if (!state) continue
     const next = rotation.get(state.token)
     if (next) state.token = next
   }
+}
+
+// 落盘恢复后自动补做一次令牌轮换，避免安全加固因瞬时落盘失败永久失效
+const scheduleTokenRotationRetry = (room: JunqiRoom) => {
+  if (shuttingDown || tokenRotationRetryTimers.has(room.id)) return
+  const timer = setTimeout(() => {
+    tokenRotationRetryTimers.delete(room.id)
+    if (shuttingDown) return
+    const current = rooms.get(room.id)
+    if (!current || current !== room) {
+      tokenRotationRetryRooms.delete(room.id)
+      return
+    }
+    if (room.status !== 'play' || room.game?.winner != null) {
+      tokenRotationRetryRooms.delete(room.id)
+      return
+    }
+    room.pendingTokenRotation = true
+    broadcast(room)
+  }, TOKEN_ROTATION_RETRY_MS)
+  timer.unref?.()
+  tokenRotationRetryTimers.set(room.id, timer)
 }
 
 export const broadcast = (room: JunqiRoom) => {
@@ -565,6 +602,10 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       const previousSpectating = state.spectating
       const asSpectator = Boolean(message.spectate) && seatOfToken(room, token) === null
       const existingSeat = asSpectator ? null : seatOfToken(room, token)
+      const sameRoomPreviousSeat =
+        previous !== null && previous.id === roomId && !previousSpectating && existingSeat === null
+          ? seatOfToken(room, state.token)
+          : null
       const existingSpectator = asSpectator
         ? room.spectators.some((slot) => slot.token === token)
         : false
@@ -595,7 +636,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         trackSpectator(token, ws)
         persistNow()
       } else {
-        const result = joinRoom(room, token, playerName)
+        const result = joinRoom(room, token, playerName, sameRoomPreviousSeat)
         if (!result.ok) {
           sendError(ws, result.error)
           return

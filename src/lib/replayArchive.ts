@@ -19,7 +19,8 @@ export const REPLAY_ARCHIVE_KEY = 'junqi.replays.v1'
 export const REPLAY_ARCHIVE_LIMIT = 12
 export const REPLAY_NAME_MAX_LENGTH = MAX_REPLAY_NAME_LENGTH
 // 导入复盘的安全上限：单文件体积与时间线帧数，避免超大文件进入内存 / 撑爆配额
-export const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024
+// 8MB 可覆盖 500 帧上限下漂亮打印导出的完整复盘（约 6.2MB），保证导出文件可再次回导
+export const MAX_IMPORT_FILE_BYTES = 8 * 1024 * 1024
 export const MAX_IMPORT_TIMELINE_FRAMES = 500
 
 export type ReplayArchiveMode = 'hotseat' | 'ai' | 'online' | 'import'

@@ -375,6 +375,66 @@ describe('WebSocket 网关边界', () => {
     expect(list.rooms.find((room) => room.id === roomId)?.players).toBe(2)
   })
 
+  it('满员房间同一连接换新令牌可复用原座位，不返回房间已满（低危观察 1）', async () => {
+    const clients = await Promise.all([0, 1, 2, 3].map(() => openClient()))
+    const queues = new Map<WebSocket, ServerMessage[]>()
+    for (const ws of clients) {
+      const queue: ServerMessage[] = []
+      queues.set(ws, queue)
+      ws.on('message', (raw) => queue.push(JSON.parse(raw.toString()) as ServerMessage))
+    }
+    const waitFor = async (ws: WebSocket, predicate: (message: ServerMessage) => boolean) => {
+      await vi.waitFor(
+        () => expect(queues.get(ws)!.findLast(predicate)).toBeTruthy(),
+        { timeout: 5000, interval: 10 },
+      )
+      return queues.get(ws)!.findLast(predicate)!
+    }
+
+    clients[0].send(
+      JSON.stringify({ type: 'create', name: '甲', visibility: 'open', token: 'full-a', version: RULES_VERSION }),
+    )
+    const roomId = String(
+      ((await waitFor(clients[0], (m) => m.type === 'snapshot')) as Snapshot).roomId,
+    )
+    for (let index = 1; index < 4; index += 1) {
+      clients[index].send(
+        JSON.stringify({
+          type: 'join',
+          roomId,
+          name: `玩家${index}`,
+          token: `full-${index}`,
+          version: RULES_VERSION,
+        }),
+      )
+      await waitFor(clients[index], (m) => m.type === 'snapshot' && m.roomId === roomId)
+    }
+    await waitFor(
+      clients[0],
+      (m) => m.type === 'snapshot' && m.seats.every((seat) => seat !== null),
+    )
+
+    clients[0].send(
+      JSON.stringify({ type: 'join', roomId, name: '甲', token: 'full-a-2', version: RULES_VERSION }),
+    )
+    await vi.waitFor(
+      () => {
+        expect(queues.get(clients[0])!.some((m) => m.type === 'error' && m.message === '房间已满')).toBe(false)
+        const latest = queues.get(clients[0])!.findLast((m) => m.type === 'snapshot') as Snapshot | undefined
+        expect(latest?.seats.every((seat) => seat !== null)).toBe(true)
+        expect(latest?.seats[0]?.name).toBe('甲')
+      },
+      { timeout: 5000, interval: 10 },
+    )
+    // 换令牌后仍可正常聊天，说明新令牌已接管原座位
+    clients[0].send(JSON.stringify({ type: 'chat', text: '换令牌后仍可发言' }))
+    const latestChat = (await waitFor(
+      clients[0],
+      (m) => m.type === 'snapshot' && m.chat.some((item) => item.text === '换令牌后仍可发言'),
+    )) as Snapshot
+    expect(latestChat.seats.filter((seat) => seat !== null)).toHaveLength(4)
+  })
+
   it('同一连接同房换旁观令牌重入先释放旧旁观槽位（SRV-02）', async () => {
     const owner = await openClient()
     const spec = await openClient()

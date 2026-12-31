@@ -635,18 +635,34 @@ describe('联机旁观与聊天', () => {
     expect(snapshot.timeline).toEqual(room.timeline)
   })
 
+  it('满员时同一连接换新令牌可复用原座位并保留房主与积分（SRV-02 补充）', () => {
+    const room = createRoom('TEST', TOKENS[0], NAMES[0], 'dark')
+    for (let seat = 1; seat < 4; seat += 1) {
+      expect(joinRoom(room, TOKENS[seat], NAMES[seat]).ok).toBe(true)
+    }
+    const result = joinRoom(room, 'new-host-token', NAMES[0], 0)
+    expect(result).toEqual({ ok: true, seat: 0 })
+    expect(seatOfToken(room, 'new-host-token')).toBe(0)
+    expect(seatOfToken(room, TOKENS[0])).toBeNull()
+    expect(room.hostToken).toBe('new-host-token')
+    expect(room.seats.filter((slot) => slot !== null)).toHaveLength(4)
+  })
+
   it('旁观名额只统计在线旁观者，满员时回收最久离线槽位（SRV-07）', () => {
     const room = createReadyRoom()
     for (let index = 0; index < 8; index += 1) {
       expect(joinSpectator(room, `sp${index}`, `观${index}`).ok).toBe(true)
     }
-    // 8 名旁观者全部掉线后，名额不应被永久占用
+    // 8 名旁观者全部掉线后，名额不应被永久占用；按离线时间回收最久离线的槽位而非数组顺序
     for (let index = 0; index < 8; index += 1) {
       markSpectatorConnected(room, `sp${index}`, false)
+      room.spectators[index].disconnectedAt = 1000 + index
     }
+    room.spectators[7].disconnectedAt = 500
     expect(joinSpectator(room, 'sp-new', '新旁观').ok).toBe(true)
     expect(room.spectators).toHaveLength(8)
-    expect(room.spectators.some((slot) => slot.token === 'sp0')).toBe(false)
+    expect(room.spectators.some((slot) => slot.token === 'sp7')).toBe(false)
+    expect(room.spectators.some((slot) => slot.token === 'sp0')).toBe(true)
     expect(room.spectators.some((slot) => slot.token === 'sp-new')).toBe(true)
   })
 
@@ -658,8 +674,10 @@ describe('联机旁观与聊天', () => {
 
     markSpectatorConnected(room, 'spec', false)
     expect(buildSnapshot(room, 0).spectators[0]?.connected).toBe(false)
+    expect(room.spectators[0]?.disconnectedAt).toBeTypeOf('number')
     markSpectatorConnected(room, 'spec', true)
     expect(buildSnapshot(room, 0).spectators[0]?.connected).toBe(true)
+    expect(room.spectators[0]?.disconnectedAt).toBeUndefined()
 
     removeSpectator(room, 'spec')
     expect(room.spectators.length).toBe(0)

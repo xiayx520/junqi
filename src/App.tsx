@@ -311,6 +311,36 @@ export default function App() {
     uiScale,
     pieceFontSize,
   ])
+  // 监听系统「减少动态效果」偏好的运行时切换，立即重算 data-animation 等根节点属性
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const apply = () => {
+      applyVisualSettingsToDocument({
+        theme,
+        pieceSkin,
+        materialTexture,
+        colorBlindAssist,
+        animationLevel,
+        lowPerformanceMode,
+        highContrast,
+        uiScale,
+        pieceFontSize,
+      })
+    }
+    media.addEventListener?.('change', apply)
+    return () => media.removeEventListener?.('change', apply)
+  }, [
+    theme,
+    pieceSkin,
+    materialTexture,
+    colorBlindAssist,
+    animationLevel,
+    lowPerformanceMode,
+    highContrast,
+    uiScale,
+    pieceFontSize,
+  ])
   const replaying = useJunqi((state) => state.replayIndex !== null)
   const latestChatId = useJunqi((state) =>
     state.chatMessages.length > 0
