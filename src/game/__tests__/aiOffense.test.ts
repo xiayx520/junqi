@@ -150,7 +150,8 @@ describe('进攻目标与工兵行为专项', () => {
     const move = { from: engineerNode, to: bombNode }
     const belief = buildBelief(emptyCampGame, 0, 'dark')
     const estimate = estimateTarget(emptyCampGame, move, belief)
-    expect(estimate?.bombProbability ?? 0).toBeGreaterThan(0.1)
+    // R6A-02 把隐藏军旗期望收口为 1 后，该唯一非军旗暗格的炸弹后验约为 0.096
+    expect(estimate?.bombProbability ?? 0).toBeGreaterThan(0.09)
     expect(
       isHighBombSuspicion(
         move,
@@ -244,7 +245,7 @@ describe('进攻目标与工兵行为专项', () => {
       [homeNodeId(1, 0, 1), 'flag', 1],
       [homeNodeId(1, 1, 0), 'mine', 1],
       [homeNodeId(1, 3, 4), 'platoonCommander', 1],
-    ])
+    ], true)
     const belief = buildBelief(game, 0, 'dark')
     const approachMove = { from: commanderNode, to: approachNode }
     expect(offenseObjectiveBonus(game, 0, approachMove, belief)).toBeGreaterThan(0)

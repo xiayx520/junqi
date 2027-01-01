@@ -40,6 +40,7 @@ export const SetupBar = memo(function SetupBar() {
   const redoSetup = useJunqi((state) => state.redoSetup)
   const restoreSetupBaseline = useJunqi((state) => state.restoreSetupBaseline)
   const focusNextSetupIssue = useJunqi((state) => state.focusNextSetupIssue)
+  const randomizeSetup = useJunqi((state) => state.randomizeSetup)
 
   if (stage !== 'setup') return null
   if (mode === 'online' && spectating) {
@@ -125,6 +126,15 @@ export const SetupBar = memo(function SetupBar() {
               aria-label="恢复进入布阵时的阵型"
             >
               恢复初始
+            </button>
+            <button
+              type="button"
+              className="setup-action-btn"
+              disabled={!editable}
+              onClick={() => randomizeSetup()}
+              title="随机生成当前阵型"
+            >
+              随机布阵
             </button>
           </div>
         )}

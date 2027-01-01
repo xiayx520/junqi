@@ -58,6 +58,8 @@ afterEach(async () => {
       await closed
     }),
   )
+  // 匿名连接按来源 IP 共享限流窗口，等待窗口自然过期，避免测试之间互相影响
+  await new Promise((resolve) => setTimeout(resolve, 1050))
 })
 
 afterAll(async () => {
@@ -89,6 +91,433 @@ describe('WebSocket 网关边界', () => {
     expect(messages.filter((message) => message.type === 'room-list')).toHaveLength(12)
     expect(messages.filter((message) => message.type === 'error')).toHaveLength(1)
     expect(messages[12]).toMatchObject({ type: 'error', message: '操作过于频繁，请稍后再试' })
+  })
+
+  it('同一身份断线重连后仍共享限流窗口，窗口过期后恢复', async () => {
+    const token = 'rate-reconnect-token'
+    const first = await openClient()
+    const firstMessages: ServerMessage[] = []
+    first.on('message', (raw) => firstMessages.push(JSON.parse(raw.toString()) as ServerMessage))
+    first.send(
+      JSON.stringify({
+        type: 'create',
+        name: '限流',
+        visibility: 'open',
+        token,
+        version: RULES_VERSION,
+      }),
+    )
+    await vi.waitFor(() => {
+      expect(firstMessages.some((message) => message.type === 'snapshot')).toBe(true)
+    })
+    const roomId = String(
+      firstMessages.findLast((message): message is Snapshot => message.type === 'snapshot')!.roomId,
+    )
+    // 连发聊天触发限流（12 次/秒）
+    for (let index = 0; index < 13; index += 1) {
+      first.send(JSON.stringify({ type: 'chat', text: `刷屏${index}` }))
+    }
+    await vi.waitFor(
+      () => {
+        expect(
+          firstMessages.some(
+            (message) => message.type === 'error' && message.message === '操作过于频繁，请稍后再试',
+          ),
+        ).toBe(true)
+      },
+      { timeout: 5000, interval: 10 },
+    )
+
+    const firstClosed = once(first, 'close')
+    first.close()
+    await firstClosed
+
+    // 断线重连以同一令牌 join，立刻再发聊天仍被同一身份窗口限流
+    const second = await openClient()
+    const secondMessages: ServerMessage[] = []
+    second.on('message', (raw) => secondMessages.push(JSON.parse(raw.toString()) as ServerMessage))
+    second.send(
+      JSON.stringify({ type: 'join', roomId, name: '限流', token, version: RULES_VERSION }),
+    )
+    second.send(JSON.stringify({ type: 'chat', text: '重连后立刻发言' }))
+    await vi.waitFor(
+      () => {
+        expect(
+          secondMessages.some(
+            (message) => message.type === 'error' && message.message === '操作过于频繁，请稍后再试',
+          ),
+        ).toBe(true)
+      },
+      { timeout: 5000, interval: 10 },
+    )
+
+    // 窗口过期后恢复发言
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    second.send(JSON.stringify({ type: 'chat', text: '窗口过期后恢复' }))
+    await vi.waitFor(
+      () => {
+        expect(
+          secondMessages.some(
+            (message) =>
+              message.type === 'snapshot' &&
+              message.chat.some((item) => item.text === '窗口过期后恢复'),
+          ),
+        ).toBe(true)
+      },
+      { timeout: 5000, interval: 10 },
+    )
+  })
+
+  it('同一座位多次重连轮换令牌后仍共享限流窗口（R3B-02）', async () => {
+    const frozen = Date.now()
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => frozen)
+    try {
+      const token = 'rate-rotate-token'
+      const first = await openClient()
+      const firstMessages: ServerMessage[] = []
+      first.on('message', (raw) => firstMessages.push(JSON.parse(raw.toString()) as ServerMessage))
+      first.send(
+        JSON.stringify({
+          type: 'create',
+          name: '轮换',
+          visibility: 'open',
+          token,
+          version: RULES_VERSION,
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(firstMessages.some((message) => message.type === 'snapshot')).toBe(true)
+      })
+      const firstSnapshot = firstMessages.findLast(
+        (message): message is Snapshot => message.type === 'snapshot',
+      )!
+      const roomId = String(firstSnapshot.roomId)
+      expect(firstSnapshot.yourToken).toBe(token)
+
+      for (let index = 0; index < 13; index += 1) {
+        first.send(JSON.stringify({ type: 'chat', text: `刷屏${index}` }))
+      }
+      await vi.waitFor(
+        () => {
+          expect(
+            firstMessages.some(
+              (message) =>
+                message.type === 'error' && message.message === '操作过于频繁，请稍后再试',
+            ),
+          ).toBe(true)
+        },
+        { timeout: 5000, interval: 10 },
+      )
+      const closedFirst = once(first, 'close')
+      first.close()
+      await closedFirst
+
+      // 第一次重连：使用旧令牌 join，快照下发轮换后的新令牌
+      const second = await openClient()
+      const secondMessages: ServerMessage[] = []
+      second.on('message', (raw) => secondMessages.push(JSON.parse(raw.toString()) as ServerMessage))
+      second.send(
+        JSON.stringify({ type: 'join', roomId, name: '轮换', token, version: RULES_VERSION }),
+      )
+      await vi.waitFor(
+        () => {
+          expect(secondMessages.some((message) => message.type === 'snapshot')).toBe(true)
+        },
+        { timeout: 5000, interval: 10 },
+      )
+      const rotatedToken = secondMessages.findLast(
+        (message): message is Snapshot => message.type === 'snapshot',
+      )!.yourToken
+      expect(rotatedToken).toBeTruthy()
+      expect(rotatedToken).not.toBe(token)
+      const closedSecond = once(second, 'close')
+      second.close()
+      await closedSecond
+
+      // 第二次重连：客户端使用轮换后的新令牌 join，仍在同一秒窗口内
+      const third = await openClient()
+      const thirdMessages: ServerMessage[] = []
+      third.on('message', (raw) => thirdMessages.push(JSON.parse(raw.toString()) as ServerMessage))
+      third.send(
+        JSON.stringify({
+          type: 'join',
+          roomId,
+          name: '轮换',
+          token: rotatedToken,
+          version: RULES_VERSION,
+        }),
+      )
+      await vi.waitFor(
+        () => {
+          expect(thirdMessages.some((message) => message.type === 'snapshot')).toBe(true)
+        },
+        { timeout: 5000, interval: 10 },
+      )
+      third.send(JSON.stringify({ type: 'chat', text: '轮换令牌后绕过限流' }))
+      await vi.waitFor(
+        () => {
+          expect(
+            thirdMessages.some(
+              (message) =>
+                message.type === 'error' && message.message === '操作过于频繁，请稍后再试',
+            ),
+          ).toBe(true)
+        },
+        { timeout: 5000, interval: 10 },
+      )
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('离房后限流身份回退匿名键，新入座玩家不被旧座位窗口限流（R4B-02）', async () => {
+    const frozen = Date.now()
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => frozen)
+    try {
+      const leaver = await openClient()
+      const leaverMessages: ServerMessage[] = []
+      leaver.on('message', (raw) => leaverMessages.push(JSON.parse(raw.toString()) as ServerMessage))
+      leaver.send(
+        JSON.stringify({
+          type: 'create',
+          name: '离房者',
+          visibility: 'open',
+          token: 'r4b02-leaver',
+          version: RULES_VERSION,
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(leaverMessages.some((message) => message.type === 'snapshot')).toBe(true)
+      })
+      const roomId = String(
+        leaverMessages.findLast((message): message is Snapshot => message.type === 'snapshot')!
+          .roomId,
+      )
+      leaver.send(JSON.stringify({ type: 'leave' }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+
+      const newcomer = await openClient()
+      const newcomerMessages: ServerMessage[] = []
+      newcomer.on('message', (raw) =>
+        newcomerMessages.push(JSON.parse(raw.toString()) as ServerMessage),
+      )
+      newcomer.send(
+        JSON.stringify({
+          type: 'join',
+          roomId,
+          name: '新玩家',
+          token: 'r4b02-newcomer',
+          version: RULES_VERSION,
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(newcomerMessages.some((message) => message.type === 'snapshot')).toBe(true)
+      })
+
+      // 离房者在大厅刷新房间列表：修后走匿名键，与来源 IP 共享的匿名窗口最多再放行 10 次
+      for (let index = 0; index < 11; index += 1) {
+        leaver.send(JSON.stringify({ type: 'rooms' }))
+      }
+      await vi.waitFor(
+        () => {
+          const handled = leaverMessages.filter(
+            (message) =>
+              message.type === 'room-list' ||
+              (message.type === 'error' && message.message === '操作过于频繁，请稍后再试'),
+          )
+          expect(handled.length).toBeGreaterThanOrEqual(11)
+        },
+        { timeout: 5000, interval: 10 },
+      )
+
+      newcomer.send(JSON.stringify({ type: 'chat', text: '新玩家第一条消息' }))
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      const throttled = newcomerMessages.some(
+        (message) =>
+          message.type === 'error' && message.message === '操作过于频繁，请稍后再试',
+      )
+      const chatted = newcomerMessages.some(
+        (message) =>
+          message.type === 'snapshot' &&
+          message.chat.some((item) => item.text === '新玩家第一条消息'),
+      )
+      expect(throttled).toBe(false)
+      expect(chatted).toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('换到空位后按新座位重算限流键，不占用旧座位窗口（R4B-02）', async () => {
+    const frozen = Date.now()
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => frozen)
+    try {
+      const owner = await openClient()
+      const mover = await openClient()
+      const newcomer = await openClient()
+      const queues = new Map<WebSocket, ServerMessage[]>()
+      for (const ws of [owner, mover, newcomer]) {
+        const queue: ServerMessage[] = []
+        queues.set(ws, queue)
+        ws.on('message', (raw) => queue.push(JSON.parse(raw.toString()) as ServerMessage))
+      }
+      const waitFor = async (ws: WebSocket, predicate: (message: ServerMessage) => boolean) => {
+        await vi.waitFor(
+          () => expect(queues.get(ws)!.findLast(predicate)).toBeTruthy(),
+          { timeout: 5000, interval: 10 },
+        )
+        return queues.get(ws)!.findLast(predicate)!
+      }
+
+      owner.send(
+        JSON.stringify({
+          type: 'create',
+          name: '房主',
+          visibility: 'open',
+          token: 'r4b02-swap-owner',
+          version: RULES_VERSION,
+        }),
+      )
+      const roomId = String(
+        ((await waitFor(owner, (message) => message.type === 'snapshot')) as Snapshot).roomId,
+      )
+      mover.send(
+        JSON.stringify({
+          type: 'join',
+          roomId,
+          name: '换位者',
+          token: 'r4b02-swap-mover',
+          version: RULES_VERSION,
+        }),
+      )
+      await waitFor(mover, (message) => message.type === 'snapshot')
+      mover.send(JSON.stringify({ type: 'swap-request', targetSeat: 2 }))
+      await waitFor(
+        mover,
+        (message) => message.type === 'snapshot' && message.seats[2]?.name === '换位者',
+      )
+
+      // 换位者离开 1 号位后，新玩家补进 1 号位
+      newcomer.send(
+        JSON.stringify({
+          type: 'join',
+          roomId,
+          name: '补位者',
+          token: 'r4b02-swap-newcomer',
+          version: RULES_VERSION,
+        }),
+      )
+      await waitFor(newcomer, (message) => message.type === 'snapshot')
+
+      // 换位者连发 11 次聊天：修后计在新座位 2 号位窗口，旧座位 1 号位仅剩换位请求 1 次
+      for (let index = 0; index < 11; index += 1) {
+        mover.send(JSON.stringify({ type: 'chat', text: `换位刷屏${index}` }))
+      }
+      await vi.waitFor(
+        () => {
+          const latest = queues
+            .get(mover)!
+            .findLast((message): message is Snapshot => message.type === 'snapshot')
+          expect(latest?.chat.filter((item) => item.text.startsWith('换位刷屏')).length).toBe(11)
+        },
+        { timeout: 5000, interval: 10 },
+      )
+
+      newcomer.send(JSON.stringify({ type: 'chat', text: '补位者第一条消息' }))
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      const throttled = queues
+        .get(newcomer)!
+        .some(
+          (message) =>
+            message.type === 'error' && message.message === '操作过于频繁，请稍后再试',
+        )
+      const chatted = queues
+        .get(newcomer)!
+        .some(
+          (message) =>
+            message.type === 'snapshot' &&
+            message.chat.some((item) => item.text === '补位者第一条消息'),
+        )
+      expect(throttled).toBe(false)
+      expect(chatted).toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('同一旁观令牌旁观两个房间，关闭一房连接不影响另一房在线状态（R3B-03）', async () => {
+    const ownerA = await openClient()
+    const ownerB = await openClient()
+    const specA = await openClient()
+    const specB = await openClient()
+    const queues = new Map<WebSocket, ServerMessage[]>()
+    for (const ws of [ownerA, ownerB, specA, specB]) {
+      const queue: ServerMessage[] = []
+      queues.set(ws, queue)
+      ws.on('message', (raw) => queue.push(JSON.parse(raw.toString()) as ServerMessage))
+    }
+    const waitForSnapshot = async (ws: WebSocket, predicate: (snapshot: Snapshot) => boolean) => {
+      await vi.waitFor(
+        () => {
+          const matched = queues
+            .get(ws)!
+            .findLast((message): message is Snapshot => message.type === 'snapshot' && predicate(message))
+          expect(matched).toBeTruthy()
+        },
+        { timeout: 5000, interval: 10 },
+      )
+      return queues
+        .get(ws)!
+        .findLast((message): message is Snapshot => message.type === 'snapshot' && predicate(message))!
+    }
+
+    ownerA.send(
+      JSON.stringify({ type: 'create', name: '房主甲', visibility: 'open', token: 'spec-owner-a', version: RULES_VERSION }),
+    )
+    ownerB.send(
+      JSON.stringify({ type: 'create', name: '房主乙', visibility: 'open', token: 'spec-owner-b', version: RULES_VERSION }),
+    )
+    const roomA = String((await waitForSnapshot(ownerA, () => true)).roomId)
+    const roomB = String((await waitForSnapshot(ownerB, () => true)).roomId)
+    expect(roomA).not.toBe(roomB)
+
+    const specToken = 'shared-spec-two-rooms'
+    specA.send(
+      JSON.stringify({
+        type: 'join',
+        roomId: roomA,
+        name: '观棋',
+        token: specToken,
+        spectate: true,
+        version: RULES_VERSION,
+      }),
+    )
+    await waitForSnapshot(ownerA, (snapshot) => snapshot.spectators[0]?.connected === true)
+    specB.send(
+      JSON.stringify({
+        type: 'join',
+        roomId: roomB,
+        name: '观棋',
+        token: specToken,
+        spectate: true,
+        version: RULES_VERSION,
+      }),
+    )
+    await waitForSnapshot(ownerB, (snapshot) => snapshot.spectators[0]?.connected === true)
+
+    const closed = once(specA, 'close')
+    specA.close()
+    await closed
+    const latestA = await waitForSnapshot(
+      ownerA,
+      (snapshot) => snapshot.spectators[0]?.connected === false,
+    )
+    expect(latestA.spectators[0]?.connected).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const latestB = queues
+      .get(ownerB)!
+      .findLast((message): message is Snapshot => message.type === 'snapshot')!
+    expect(latestB.spectators[0]?.connected).toBe(true)
   })
 
   it('超过 64 KiB 的消息由服务端按 1009 关闭', async () => {
@@ -551,6 +980,81 @@ describe('WebSocket 网关边界', () => {
       },
       { timeout: 5000, interval: 10 },
     )
+  })
+
+  it('共用旁观令牌一页 leave 后另一标签页仍保留旁观身份并可聊天（R4B-03）', async () => {
+    const owner = await openClient()
+    const specA = await openClient()
+    const specB = await openClient()
+    const ownerQueue: ServerMessage[] = []
+    const specBQueue: ServerMessage[] = []
+    owner.on('message', (raw) => ownerQueue.push(JSON.parse(raw.toString()) as ServerMessage))
+    specB.on('message', (raw) => specBQueue.push(JSON.parse(raw.toString()) as ServerMessage))
+    owner.send(
+      JSON.stringify({
+        type: 'create',
+        name: '房主',
+        visibility: 'open',
+        token: 'r4b03-owner',
+        version: RULES_VERSION,
+      }),
+    )
+    await vi.waitFor(() => {
+      expect(ownerQueue.some((message) => message.type === 'snapshot')).toBe(true)
+    })
+    const roomId = String(
+      ownerQueue.findLast((message): message is Snapshot => message.type === 'snapshot')!.roomId,
+    )
+    const specToken = 'r4b03-shared-spec'
+    for (const ws of [specA, specB]) {
+      ws.send(
+        JSON.stringify({
+          type: 'join',
+          roomId,
+          name: '共享观',
+          token: specToken,
+          spectate: true,
+          version: RULES_VERSION,
+        }),
+      )
+      await vi.waitFor(
+        () => {
+          const latest = ownerQueue.findLast(
+            (message): message is Snapshot => message.type === 'snapshot',
+          )
+          expect(latest?.spectators.some((slot) => slot.name === '共享观')).toBe(true)
+        },
+        { timeout: 5000, interval: 10 },
+      )
+    }
+    await vi.waitFor(() => {
+      expect(specBQueue.some((message) => message.type === 'snapshot')).toBe(true)
+    })
+
+    specA.send(JSON.stringify({ type: 'leave' }))
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    const ownerLatest = ownerQueue.findLast(
+      (message): message is Snapshot => message.type === 'snapshot',
+    )!
+    expect(
+      ownerLatest.spectators.some((slot) => slot.name === '共享观' && slot.connected),
+    ).toBe(true)
+
+    specB.send(JSON.stringify({ type: 'chat', text: '标签页B仍在旁观' }))
+    await vi.waitFor(
+      () => {
+        const latest = specBQueue.findLast(
+          (message): message is Snapshot => message.type === 'snapshot',
+        )
+        expect(latest?.chat.some((item) => item.text === '标签页B仍在旁观')).toBe(true)
+      },
+      { timeout: 5000, interval: 10 },
+    )
+    expect(
+      specBQueue.some(
+        (message) => message.type === 'error' && message.message === '你不在房间中',
+      ),
+    ).toBe(false)
   })
 
   it('正常客户端自动回应心跳并保持连接', async () => {

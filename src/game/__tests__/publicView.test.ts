@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { applyMove, createGame } from '../engine'
 import { PIECE_DEFS } from '../pieces'
 import { buildBattleResult, type BattleResultContext } from '../publicView'
-import type { Board, MoveRecord, Seat, Team } from '../types'
+import type { Board, Layout, MoveRecord, Seat, Team } from '../types'
 
 const flagsHidden = { 0: false, 1: false, 2: false, 3: false } as Record<Seat, boolean>
 
@@ -75,9 +76,9 @@ describe('战斗结果卡公开信息隔离', () => {
   })
 
   it('双明模式对家棋子可见，可识别工兵排雷', () => {
-    const teams = { 0: 0, 1: 0, 2: 1, 3: 1 } as Record<Seat, Team>
+    const teams = { 0: 0, 1: 1, 2: 0, 3: 1 } as Record<Seat, Team>
     const result = buildBattleResult(
-      record({ seat: 1, capturedOwner: 2, capturedType: 'mine' }),
+      record({ seat: 0, capturedOwner: 2, capturedType: 'mine' }),
       {},
       ctx({ visibility: 'partner', teams }),
     )
@@ -191,7 +192,7 @@ describe('战斗结果卡公开信息隔离', () => {
     expect(result?.title).toBe(`对方棋子 胜 ${PIECE_DEFS.companyCommander.name}`)
   })
 
-  it('夺旗结果同样遵守暗子可见性', () => {
+  it('夺旗结果同样遵守暗子可见性，并按是否终局选择提示文案', () => {
     const own = buildBattleResult(
       record({ capturedType: 'flag', capturedOwner: 2, outcome: 'flagCaptured' }),
       {},
@@ -200,6 +201,43 @@ describe('战斗结果卡公开信息隔离', () => {
     expect(own?.tone).toBe('flag')
     expect(own?.title).toBe(`${PIECE_DEFS.engineer.name} 夺得军旗`)
     expect(own?.ruleHint).toBe('夺得军旗即获胜')
+
+    const duelTeams = { 0: 0, 1: 0, 2: 1, 3: 0 } as Record<Seat, Team>
+    const duelTerminal = buildBattleResult(
+      record({ capturedType: 'flag', capturedOwner: 2, outcome: 'flagCaptured' }),
+      {},
+      ctx({
+        visibility: 'dark',
+        teams: duelTeams,
+        eliminated: { 0: false, 1: true, 2: true, 3: true },
+      }),
+    )
+    expect(duelTerminal?.ruleHint).toBe('夺得军旗即获胜')
+
+    const teamTeams = { 0: 0, 1: 1, 2: 0, 3: 1 } as Record<Seat, Team>
+    const teamOngoing = buildBattleResult(
+      record({ capturedType: 'flag', capturedOwner: 1, outcome: 'flagCaptured' }),
+      {},
+      ctx({
+        visibility: 'dark',
+        teams: teamTeams,
+        eliminated: { 0: false, 1: true, 2: false, 3: false },
+        participants: { 0: true, 1: true, 2: true, 3: true },
+      }),
+    )
+    expect(teamOngoing?.ruleHint).toBe('夺得军旗，淘汰该玩家')
+
+    const teamTerminal = buildBattleResult(
+      record({ capturedType: 'flag', capturedOwner: 1, outcome: 'flagCaptured' }),
+      {},
+      ctx({
+        visibility: 'dark',
+        teams: teamTeams,
+        eliminated: { 0: false, 1: true, 2: false, 3: true },
+        participants: { 0: true, 1: true, 2: true, 3: true },
+      }),
+    )
+    expect(teamTerminal?.ruleHint).toBe('夺得军旗即获胜')
 
     const enemy = buildBattleResult(
       record({
@@ -214,6 +252,28 @@ describe('战斗结果卡公开信息隔离', () => {
     )
     expect(enemy?.title).toBe('对方棋子 夺得军旗')
     expect(JSON.stringify(enemy)).not.toContain(PIECE_DEFS.engineer.name)
+  })
+
+  it('2v2 单旗被夺且队友存活时提示淘汰该玩家而非即获胜', () => {
+    const layouts: Record<Seat, Layout> = { 0: {}, 1: {}, 2: {}, 3: {} }
+    layouts[0]['h0-4-0'] = 'engineer'
+    layouts[1]['h1-4-0'] = 'flag'
+    layouts[1]['h1-0-0'] = 'commander'
+    layouts[3]['h3-0-0'] = 'commander'
+    const game = createGame(layouts, { 0: 0, 1: 1, 2: 0, 3: 1 })
+    const res = applyMove(game, { from: 'h0-4-0', to: 'h1-4-0' })
+    expect(res.record.outcome).toBe('flagCaptured')
+    expect(res.state.eliminated[1]).toBe(true)
+    expect(res.state.winner).toBeNull()
+    const battle = buildBattleResult(res.record, res.state.board, {
+      viewerSeat: 0,
+      visibility: 'open',
+      revealedFlags: res.state.revealedFlags,
+      eliminated: res.state.eliminated,
+      teams: res.state.teams,
+      participants: res.state.participants,
+    })
+    expect(battle?.ruleHint).toBe('夺得军旗，淘汰该玩家')
   })
 
   it('联机旁观 publicOnly 只展示公开信息', () => {

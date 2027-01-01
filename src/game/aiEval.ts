@@ -19,6 +19,7 @@ export const PIECE_VALUE: Record<PieceType, number> = {
   engineer: 10,
   mine: 22,
   bomb: 35,
+  hidden: 0,
 }
 
 // 司令阵亡会让军旗亮出，除子力损失外还有额外的战略代价

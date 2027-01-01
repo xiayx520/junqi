@@ -127,3 +127,8 @@ html[data-theme='classic'][data-high-contrast='true'] {
   --stats-panel-bg: linear-gradient(160deg, rgba(52, 67, 25, 0.98), rgba(28, 39, 15, 0.98) 70%);
   --step-panel-bg: linear-gradient(160deg, rgba(50, 64, 24, 0.98), rgba(26, 36, 14, 0.98));
 }
+
+/* 统计面板标题条压暗，保证浅色标题在渐变最亮处仍达到 WCAG AA */
+html[data-theme='classic'] .panel-strip {
+  background: linear-gradient(180deg, rgba(30, 42, 15, 0.72), rgba(20, 30, 10, 0.5));
+}

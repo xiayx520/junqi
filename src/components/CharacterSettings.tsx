@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type KeyboardEvent, useState } from 'react'
 import { CHARACTERS } from '../content/characters'
 import type { Seat } from '../game/types'
 import { progressHintFor } from '../lib/progress'
@@ -152,6 +152,24 @@ export function CharacterSettings() {
 
   const activeFrameName = findUnlockItem(frameActive)?.name ?? '无边框'
   const activeBadgeName = findUnlockItem(badgeActive)?.name ?? '无徽章'
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const buttons = Array.from(
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [],
+    )
+    const currentIndex = buttons.indexOf(event.currentTarget)
+    if (currentIndex < 0) return
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % buttons.length
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + buttons.length) % buttons.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = buttons.length - 1
+    if (nextIndex === null) return
+    const nextButton = buttons[nextIndex]
+    event.preventDefault()
+    setSeat(Number(nextButton.dataset.seat) as Seat)
+    setConfirmReset(false)
+    nextButton.focus({ preventScroll: true })
+  }
 
   return (
     <div className="character-settings">
@@ -174,8 +192,13 @@ export function CharacterSettings() {
                 key={item}
                 type="button"
                 role="tab"
+                id={`character-tab-${item}`}
                 aria-selected={seat === item}
+                aria-controls="character-panel"
+                tabIndex={seat === item ? 0 : -1}
+                data-seat={item}
                 className={`character-tab seat-${item}${seat === item ? ' active' : ''}`}
+                onKeyDown={handleTabKeyDown}
                 onClick={() => {
                   setSeat(item)
                   setConfirmReset(false)
@@ -197,7 +220,12 @@ export function CharacterSettings() {
           })}
         </div>
 
-        <div className="character-editor">
+        <div
+          className="character-editor"
+          role="tabpanel"
+          id="character-panel"
+          aria-labelledby={`character-tab-${seat}`}
+        >
           <div
             className={[
               'character-preview-card',

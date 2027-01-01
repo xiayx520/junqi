@@ -179,6 +179,8 @@ describe('工兵职责化与高疑似炸弹处理', () => {
       ),
       [homeNodeId(1, 0, 1), 'flag', 1],
       [homeNodeId(1, 1, 1), 'mine', 1],
+      // 对手保留一枚可动棋子，避免任意着法都因对手无棋可走而立即终局
+      [homeNodeId(1, 5, 0), 'engineer', 1],
     ])
     const engineer = game.board[campNode]!
     const entryRecord: MoveRecord = {

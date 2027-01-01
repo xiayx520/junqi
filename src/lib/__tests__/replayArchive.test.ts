@@ -94,7 +94,7 @@ describe('最近对局归档库数据规范化', () => {
     expect(entry.favorite).toBe(false)
     expect(entry.winner).toBeNull()
     expect(entry.perspective).toBe(0)
-    expect(entry.playerNames).toEqual([])
+    expect(entry.playerNames).toEqual(['', '', '', ''])
     expect(entry.moveCount).toBe(0)
     expect(entry.rulesVersion).toBe(0)
     expect(entry.events).toHaveLength(1)
@@ -117,7 +117,7 @@ describe('最近对局归档库数据规范化', () => {
     ])
     expect(normalized.map((item) => item.id)).toEqual(['newer', 'ok', 'bad-player-names'])
     expect(normalized[0].favorite).toBe(true)
-    expect(normalized[2].playerNames).toEqual([])
+    expect(normalized[2].playerNames).toEqual(['', '', '', ''])
   })
 
   it('非数组或对象包装的数据安全回退', () => {
@@ -266,5 +266,47 @@ describe('replayWinnerText 双人局胜方名字', () => {
   it('和棋与未分胜负文案保持不变', () => {
     expect(replayWinnerText(makeEntry({ winner: 'draw' }))).toBe('和棋')
     expect(replayWinnerText(makeEntry({ winner: null }))).toBe('未分胜负')
+  })
+
+  it('归档加载与创建保留 4 座位空位占位，不压缩双人局玩家名（R4B-04）', () => {
+    const normalized = normalizeArchivedReplays([
+      {
+        ...makeEntry({ id: 'duel-1', winner: 1, playerNames: names }),
+        timeline: duelTimeline(),
+      },
+    ])
+    expect(normalized).toHaveLength(1)
+    expect(normalized[0].playerNames).toEqual(['', '张三', '', '李四'])
+    expect(replayWinnerText(normalized[0])).toBe('李四 获胜')
+
+    const created = createArchivedReplay(
+      {
+        createdAt: 1000,
+        mode: 'online',
+        playerNames: ['', '  张三  ', '', '李四', '额外'],
+        moveCount: 3,
+        winner: 0,
+        rulesVersion: 10,
+        timeline: timeline() as ArchivedReplay['timeline'],
+        events: [],
+        perspective: 1,
+      },
+      [],
+    )
+    expect(created.playerNames).toEqual(['', '张三', '', '李四'])
+  })
+
+  it('旧版压缩玩家名数组按首帧参赛座位回填，不按数组下标错放到空座位（R6B-07）', () => {
+    const normalized = normalizeArchivedReplays([
+      makeEntry({
+        id: 'legacy-compact',
+        winner: 1,
+        playerNames: ['张三', '李四'],
+        timeline: duelTimeline(),
+      }),
+    ])
+    expect(normalized).toHaveLength(1)
+    expect(normalized[0].playerNames).toEqual(['', '张三', '', '李四'])
+    expect(replayWinnerText(normalized[0])).toBe('李四 获胜')
   })
 })

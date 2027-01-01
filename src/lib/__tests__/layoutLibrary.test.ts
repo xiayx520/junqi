@@ -91,6 +91,17 @@ describe('布局库数据规范化', () => {
     expect(normalized[0].name).toBe('未命名布局')
     expect(normalized[1].name).toHaveLength(LAYOUT_NAME_MAX_LENGTH)
   })
+
+  it('超过 30 条的合法布局按原顺序裁剪到上限', () => {
+    const overLimit = Array.from({ length: LAYOUT_LIBRARY_LIMIT + 1 }, (_, index) =>
+      makeEntry({ id: `l${index}`, name: `布局${index}` }),
+    )
+    const normalized = normalizeSavedLayouts(overLimit)
+    expect(normalized).toHaveLength(LAYOUT_LIBRARY_LIMIT)
+    expect(normalized.map((item) => item.id)).toEqual(
+      overLimit.slice(0, LAYOUT_LIBRARY_LIMIT).map((item) => item.id),
+    )
+  })
 })
 
 describe('布局库重命名、覆盖与最近使用排序', () => {
@@ -146,5 +157,17 @@ describe('布局库重命名、覆盖与最近使用排序', () => {
     expect(entry.name).toHaveLength(LAYOUT_NAME_MAX_LENGTH)
     expect(entry.lastUsedAt).toBe(0)
     expect(LAYOUT_LIBRARY_LIMIT).toBe(30)
+  })
+
+  it('超限数组重命名写回时按上限裁剪到 30 条', () => {
+    const overLimit = Array.from({ length: LAYOUT_LIBRARY_LIMIT + 1 }, (_, index) =>
+      makeEntry({ id: `l${index}`, name: `布局${index}` }),
+    )
+    const renamed = renameSavedLayoutEntry(overLimit, 'l0', '新名字')
+    expect(renamed).toHaveLength(LAYOUT_LIBRARY_LIMIT)
+    expect(renamed[0].name).toBe('新名字')
+    expect(renamed.map((item) => item.id)).toEqual(
+      overLimit.slice(0, LAYOUT_LIBRARY_LIMIT).map((item) => item.id),
+    )
   })
 })

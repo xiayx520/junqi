@@ -101,7 +101,8 @@ export const validateLayout = (seat: Seat, layout: Layout): SetupValidationError
     errors.push({ code: 'flag-count', message: '必须且只能有一枚军旗', nodeIds: flagNodes })
   }
   for (const id of flagNodes) {
-    if (nodesById[id].kind !== 'hq') {
+    const node = nodesById[id]
+    if (node && node.kind !== 'hq') {
       errors.push({ code: 'flag-hq', message: '军旗必须放在大本营', nodeIds: [id] })
     }
   }
@@ -109,7 +110,7 @@ export const validateLayout = (seat: Seat, layout: Layout): SetupValidationError
   const mineNodes = Object.entries(layout)
     .filter(([, type]) => type === 'mine')
     .map(([id]) => id)
-  const badMines = mineNodes.filter((id) => nodesById[id].r > 1)
+  const badMines = mineNodes.filter((id) => (nodesById[id]?.r ?? 0) > 1)
   if (badMines.length) {
     errors.push({ code: 'mine-row', message: '地雷只能放在最后两排', nodeIds: badMines })
   }
@@ -117,7 +118,7 @@ export const validateLayout = (seat: Seat, layout: Layout): SetupValidationError
   const bombNodes = Object.entries(layout)
     .filter(([, type]) => type === 'bomb')
     .map(([id]) => id)
-  const badBombs = bombNodes.filter((id) => nodesById[id].r > 4)
+  const badBombs = bombNodes.filter((id) => (nodesById[id]?.r ?? 0) > 4)
   if (badBombs.length) {
     errors.push({ code: 'bomb-row', message: '炸弹不能放在第一排', nodeIds: badBombs })
   }
@@ -257,12 +258,13 @@ export const toRelativeLayout = (seat: Seat, layout: Layout): RelativeLayout => 
   return result
 }
 
+const RELATIVE_NODE_KEY = /^[0-5]-[0-4]$/
+
 export const fromRelativeLayout = (seat: Seat, relative: RelativeLayout): Layout => {
   const result: Layout = {}
   for (const [key, type] of Object.entries(relative)) {
+    if (!RELATIVE_NODE_KEY.test(key)) continue
     const [r, c] = key.split('-').map(Number)
-    if (!Number.isFinite(r) || !Number.isFinite(c)) continue
-    if (r < 0 || r > 5 || c < 0 || c > 4) continue
     result[homeNodeId(seat, r, c)] = type
   }
   return result

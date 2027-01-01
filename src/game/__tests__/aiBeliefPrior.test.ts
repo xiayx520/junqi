@@ -10,7 +10,7 @@ import { playSelfPlayGame } from '../aiSelfPlay'
 import { homeNodeId, nodesById } from '../board'
 import { createGame } from '../engine'
 import { PIECE_DEFS, PIECE_ORDER } from '../pieces'
-import { createRandomLayout, mulberry32 } from '../setup'
+import { createRandomLayout, createRandomLayouts, mulberry32 } from '../setup'
 import type { Board, Layout, MoveRecord, PieceType, Seat } from '../types'
 
 const emptyLayouts = (): Record<Seat, Layout> => ({ 0: {}, 1: {}, 2: {}, 3: {} })
@@ -330,6 +330,41 @@ describe('暗子布局先验与战报推断（第三批）', () => {
     expect(counts.commander ?? 0).toBe(1)
     expect(counts.armyCommander ?? 0).toBe(1)
     expect(counts.divisionCommander ?? 0).toBe(2)
+  })
+
+  it('存活隐藏军旗不因暗子 bothDie 阵亡推断被稀释，counts 与概率列和保持为 1', () => {
+    const layouts = createRandomLayouts(mulberry32(77))
+    const defenderNode = Object.entries(layouts[1]).find(([, type]) => type !== 'flag')![0]
+    const attackerNode = Object.entries(layouts[2]).find(([, type]) => type === 'bomb')![0]
+    const game = createGame(layouts)
+    const deadDefender = game.board[defenderNode]!
+    const deadAttacker = game.board[attackerNode]!
+    game.board[defenderNode] = null
+    game.board[attackerNode] = null
+    const record: MoveRecord = {
+      index: 1,
+      seat: 2,
+      from: attackerNode,
+      to: defenderNode,
+      pieceType: deadAttacker.type,
+      pieceId: deadAttacker.id,
+      capturedType: deadDefender.type,
+      capturedOwner: 1,
+      outcome: 'bothDie',
+      commanderDown: false,
+      flagDown: false,
+    }
+    const belief = buildBelief(game, 0, 'dark', [], [record], { layoutPrior: 'ai' })
+    const seatBelief = belief.seats.get(1)!
+    expect(
+      Object.values(game.board).some((piece) => piece?.owner === 1 && piece.type === 'flag'),
+    ).toBe(true)
+    expect(seatBelief.counts.flag ?? 0).toBeCloseTo(1, 4)
+    let flagProb = 0
+    for (const nodeId of seatBelief.nodes) {
+      flagProb += seatBelief.probabilities.get(nodeId)?.flag ?? 0
+    }
+    expect(flagProb).toBeCloseTo(1, 4)
   })
 
   it('走子行为软证据：长铁路机动提高工兵权重，非铁路/进出后排降低相应权重', () => {

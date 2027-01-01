@@ -254,4 +254,25 @@ describe('第四批：深化评估与搜索先验', () => {
     expect(quietPenalty).toBeGreaterThan(1000)
     expect(after[quietIndex]).toBeLessThan(after[captureIndex])
   })
+
+  it('非终局夺旗着法仍接受根节点威胁修正（2v2 单旗被夺不跳过）', () => {
+    const flag1 = homeNodeId(1, 0, 1)
+    const attacker = homeNodeId(1, 1, 1)
+    const ownFlag = homeNodeId(0, 0, 1)
+    const enemyAtFlag = homeNodeId(0, 1, 1)
+    // 0 与 2 同队、1 与 3 同队；3 仍存活，因此夺 1 号旗不是终局
+    const game = stateWith([
+      [ownFlag, 'flag', 0],
+      [attacker, 'commander', 0],
+      [flag1, 'flag', 1],
+      [enemyAtFlag, 'platoonCommander', 3],
+    ])
+    const move = { from: attacker, to: flag1 }
+    const belief = buildBelief(game, 0, 'open')
+    const before = rootPriorScores(game, 0, [move], belief, [game.board], resolveTuning())
+    const after = [...before]
+    refineRootThreats(game, 0, [move], after, [game.board], resolveTuning(), 10)
+    // 非终局夺旗后己方军旗仍被敌子直接威胁，应照常扣减威胁损失
+    expect(after[0]).toBeLessThan(before[0])
+  })
 })

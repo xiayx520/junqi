@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { deriveSeatEmotions } from '../game/emotions'
 import { gameCoins, levelForScore, winRate } from '../game/levels'
@@ -54,7 +54,13 @@ export const StatsPanel = memo(function StatsPanel() {
             ? mySeat
             : turn
   const names = useMemo(
-    () => replayPlayerNames ?? profiles.map((item) => item.name),
+    () =>
+      [0, 1, 2, 3].map((seat) => {
+        const replayName = replayPlayerNames?.[seat]?.trim()
+        if (replayName) return replayName
+        const localName = profiles.find((item) => item.seat === seat)?.name.trim()
+        return localName || '未知玩家'
+      }),
     [profiles, replayPlayerNames],
   )
   // “我的阵营”筛选的视角座位：单机为人类座位，联机为本人座位，热座 / 复盘为当前视角
@@ -184,6 +190,26 @@ export const StatsPanel = memo(function StatsPanel() {
       teams,
       publicOnly,
     })
+  // 选中的「我的阵营」被禁用时，Tab 入口落到第一个可用页签，避免 roving tabindex 无可聚焦项
+  const tabbableFilter =
+    filter === 'mine' && filterViewerSeat === null ? REPLAY_LOG_FILTERS[0].id : filter
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const buttons = Array.from(
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [],
+    ).filter((button) => !button.disabled)
+    const currentIndex = buttons.indexOf(event.currentTarget)
+    if (currentIndex < 0) return
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % buttons.length
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + buttons.length) % buttons.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = buttons.length - 1
+    if (nextIndex === null) return
+    const nextButton = buttons[nextIndex]
+    event.preventDefault()
+    setFilter(nextButton.dataset.filter as ReplayLogFilter)
+    nextButton.focus({ preventScroll: true })
+  }
 
   return (
     <div className="stats-panel">
@@ -236,16 +262,27 @@ export const StatsPanel = memo(function StatsPanel() {
             type="button"
             role="tab"
             key={item.id}
+            id={`log-filter-tab-${item.id}`}
             className={`log-filter${filter === item.id ? ' active' : ''}`}
             aria-selected={filter === item.id}
+            aria-controls="stats-log-panel"
+            tabIndex={tabbableFilter === item.id ? 0 : -1}
+            data-filter={item.id}
             disabled={item.id === 'mine' && filterViewerSeat === null}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setFilter(item.id)}
           >
             {item.label}
           </button>
         ))}
       </div>
-      <div className="log-body" ref={logRef}>
+      <div
+        className="log-body"
+        ref={logRef}
+        role="tabpanel"
+        id="stats-log-panel"
+        aria-labelledby={`log-filter-tab-${filter}`}
+      >
         {filteredReplayEntries !== null ? (
           <>
             {filteredReplayEntries.map((entry) =>

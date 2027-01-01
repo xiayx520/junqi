@@ -19,6 +19,7 @@ export const StepPanel = memo(function StepPanel() {
   const replayIndex = useJunqi((state) => state.replayIndex)
   const stage = useJunqi((state) => state.stage)
   const autoPlay = useJunqi((state) => state.autoPlay)
+  const modal = useJunqi((state) => state.modal)
   const replaySpeed = normalizeReplaySpeed(useJunqi((state) => state.replaySpeed))
   const setReplayIndex = useJunqi((state) => state.setReplayIndex)
   const setReplaySpeed = useJunqi((state) => state.setReplaySpeed)
@@ -74,10 +75,10 @@ export const StepPanel = memo(function StepPanel() {
   }
 
   useEffect(() => {
-    if (!autoPlay || replayIndex === null) return
+    if (!autoPlay || replayIndex === null || modal !== 'none') return
     const timer = window.setTimeout(() => {
       const current = useJunqi.getState()
-      if (current.replayIndex === null) return
+      if (current.modal !== 'none' || current.replayIndex === null) return
       if (current.replayIndex >= current.timeline.length - 1) {
         current.setAutoPlay(false)
         return
@@ -85,7 +86,7 @@ export const StepPanel = memo(function StepPanel() {
       current.setReplayIndex(current.replayIndex + 1, { keepAutoPlay: true })
     }, replayStepDelay(replaySpeed))
     return () => window.clearTimeout(timer)
-  }, [autoPlay, replayIndex, timelineLength, replaySpeed])
+  }, [autoPlay, replayIndex, timelineLength, replaySpeed, modal])
 
   // 对局结束后关闭结算弹窗但未点击「查看复盘」时，不展示复盘步数框
   if (stage === 'end' && replayIndex === null) return null

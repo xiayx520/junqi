@@ -23,12 +23,17 @@ import {
   replayModeLabel,
   replayWinnerText,
 } from '../lib/replayArchive'
-import { cleanRoomCode } from '../lib/text'
+import {
+  cleanRoomCode,
+  MAX_PLAYER_NAME_LENGTH,
+  maxLengthForGraphemes,
+  truncateGrapheme,
+} from '../lib/text'
 import { winnerTeamSeats } from '../lib/resultRoster'
 import { CharacterSettings } from './CharacterSettings'
 import { LayoutThumbnail } from './LayoutThumbnail'
 import { VisualSettings } from './VisualSettings'
-import { isCompositionEnter } from '../ui/keyboard'
+import { isCompositionEnter, isCompositionKey } from '../ui/keyboard'
 import { useDialogFocus } from '../ui/useDialogFocus'
 function ModalShell({
   title,
@@ -58,12 +63,15 @@ function ModalShell({
     inertBackground,
   })
   return (
-    <div className="modal-backdrop" onMouseDown={closable ? onClose : undefined}>
+    <div
+      className={`modal-backdrop${inertBackground ? '' : ' modal-backdrop-nonblocking'}`}
+      onMouseDown={inertBackground && closable ? onClose : undefined}
+    >
       <div
         ref={ref}
         className={`modal ${wide ? 'modal-wide' : ''}`}
         role="dialog"
-        aria-modal="true"
+        aria-modal={inertBackground ? 'true' : undefined}
         aria-labelledby={titleId}
         aria-describedby={subtitle ? descId : undefined}
         onMouseDown={(event) => event.stopPropagation()}
@@ -92,7 +100,9 @@ function ModalShell({
 
 function NameEditor({ seat, name }: { seat: Seat; name: string }) {
   const updateName = useJunqi((state) => state.updateName)
+  const closeModal = useJunqi((state) => state.closeModal)
   const [value, setValue] = useState(name)
+  const skipBlurSave = useRef(false)
 
   // 外部名字变化时同步输入框：渲染期按 name 变化重置，避免在 effect 中同步 setState
   const [lastName, setLastName] = useState(name)
@@ -106,9 +116,15 @@ function NameEditor({ seat, name }: { seat: Seat; name: string }) {
       <span className="name-seat">{SEAT_NAMES[seat]}</span>
       <input
         value={value}
-        maxLength={8}
-        onChange={(event) => setValue(event.target.value)}
+        maxLength={maxLengthForGraphemes(MAX_PLAYER_NAME_LENGTH)}
+        onChange={(event) =>
+          setValue(truncateGrapheme(event.target.value, MAX_PLAYER_NAME_LENGTH))
+        }
         onBlur={() => {
+          if (skipBlurSave.current) {
+            skipBlurSave.current = false
+            return
+          }
           if (!value.trim()) {
             setValue(name)
             return
@@ -118,6 +134,14 @@ function NameEditor({ seat, name }: { seat: Seat; name: string }) {
         onKeyDown={(event) => {
           if (isCompositionEnter(event)) return
           if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+          if (event.key === 'Escape') {
+            if (isCompositionKey(event)) return
+            event.preventDefault()
+            event.stopPropagation()
+            skipBlurSave.current = true
+            setValue(name)
+            closeModal()
+          }
         }}
       />
     </div>
@@ -189,6 +213,7 @@ export function SettingsModal() {
         <div className="option-row">
           <button
             type="button"
+            aria-pressed={state.settings.mode === 'hotseat'}
             className={`option-card ${state.settings.mode === 'hotseat' ? 'active' : ''}`}
             onClick={() => state.setSettings({ mode: 'hotseat' })}
           >
@@ -197,6 +222,7 @@ export function SettingsModal() {
           </button>
           <button
             type="button"
+            aria-pressed={state.settings.mode === 'ai'}
             className={`option-card ${state.settings.mode === 'ai' ? 'active' : ''}`}
             onClick={() => state.setSettings({ mode: 'ai' })}
           >
@@ -205,6 +231,7 @@ export function SettingsModal() {
           </button>
           <button
             type="button"
+            aria-pressed={state.settings.mode === 'online'}
             className={`option-card ${state.settings.mode === 'online' ? 'active' : ''}`}
             onClick={() => {
               state.openModal('online')
@@ -247,6 +274,7 @@ export function SettingsModal() {
               <button
                 key={option.value}
                 type="button"
+                aria-pressed={state.settings.aiDifficulty === option.value}
                 className={`option-card ${
                   state.settings.aiDifficulty === option.value ? 'active' : ''
                 }`}
@@ -267,6 +295,7 @@ export function SettingsModal() {
                 <button
                   key={option.value}
                   type="button"
+                  aria-pressed={state.settings.aiTimeBudgetMs === option.value}
                   className={state.settings.aiTimeBudgetMs === option.value ? 'active' : ''}
                   onClick={() => state.setSettings({ aiTimeBudgetMs: option.value })}
                 >
@@ -288,6 +317,7 @@ export function SettingsModal() {
             <button
               key={option.value}
               type="button"
+              aria-pressed={state.settings.visibility === option.value}
               className={`option-card ${state.settings.visibility === option.value ? 'active' : ''}`}
               onClick={() => state.setSettings({ visibility: option.value })}
             >
@@ -306,6 +336,7 @@ export function SettingsModal() {
         <div className="toggle-row">
           <button
             type="button"
+            aria-pressed={state.settings.autoRotate}
             className={`toggle ${state.settings.autoRotate ? 'on' : ''}`}
             onClick={() => state.setSettings({ autoRotate: !state.settings.autoRotate })}
           >
@@ -528,9 +559,17 @@ export function LayoutsModal() {
       <div className="layout-toolbar">
         <input
           value={name}
-          onChange={(event) => setName(event.target.value)}
+          onChange={(event) => setName(truncateGrapheme(event.target.value, LAYOUT_NAME_MAX_LENGTH))}
           placeholder="给当前阵型起个名字"
-          maxLength={LAYOUT_NAME_MAX_LENGTH}
+          maxLength={maxLengthForGraphemes(LAYOUT_NAME_MAX_LENGTH)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              if (isCompositionKey(event)) return
+              event.preventDefault()
+              event.stopPropagation()
+              state.closeModal()
+            }
+          }}
         />
         <button
           type="button"
@@ -569,13 +608,18 @@ export function LayoutsModal() {
                 <div className="layout-rename">
                   <input
                     value={renameValue}
-                    onChange={(event) => setRenameValue(event.target.value)}
+                    onChange={(event) =>
+                      setRenameValue(truncateGrapheme(event.target.value, LAYOUT_NAME_MAX_LENGTH))
+                    }
                     onKeyDown={(event) => {
                       if (isCompositionEnter(event)) return
                       if (event.key === 'Enter') submitRename(saved.id)
-                      if (event.key === 'Escape') setRenamingId(null)
+                      if (event.key === 'Escape') {
+                        if (isCompositionKey(event)) return
+                        setRenamingId(null)
+                      }
                     }}
-                    maxLength={LAYOUT_NAME_MAX_LENGTH}
+                    maxLength={maxLengthForGraphemes(LAYOUT_NAME_MAX_LENGTH)}
                     aria-label="布局名称"
                     autoFocus
                   />
@@ -806,9 +850,19 @@ export function OnlineModal() {
           <div className="online-join online-name">
             <input
               value={name}
-              maxLength={8}
+              maxLength={maxLengthForGraphemes(MAX_PLAYER_NAME_LENGTH)}
               placeholder="输入昵称"
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) =>
+                setName(truncateGrapheme(event.target.value, MAX_PLAYER_NAME_LENGTH))
+              }
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  if (isCompositionKey(event)) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  state.closeModal()
+                }
+              }}
             />
           </div>
         </section>
@@ -826,6 +880,7 @@ export function OnlineModal() {
               <button
                 key={option.value}
                 type="button"
+                aria-pressed={visibility === option.value}
                 className={`option-card ${visibility === option.value ? 'active' : ''}`}
                 onClick={() => setVisibility(option.value)}
               >
@@ -852,6 +907,12 @@ export function OnlineModal() {
               onKeyDown={(event) => {
                 if (isCompositionEnter(event)) return
                 if (event.key === 'Enter') joinRoom()
+                if (event.key === 'Escape') {
+                  if (isCompositionKey(event)) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  state.closeModal()
+                }
               }}
             />
             <button type="button" className="btn btn-gold" onClick={joinRoom}>
@@ -1058,9 +1119,19 @@ export function OnlineModal() {
             <div className="online-join online-name room-rename">
               <input
                 value={name}
-                maxLength={8}
+                maxLength={maxLengthForGraphemes(MAX_PLAYER_NAME_LENGTH)}
                 placeholder="修改昵称"
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) =>
+                  setName(truncateGrapheme(event.target.value, MAX_PLAYER_NAME_LENGTH))
+                }
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    if (isCompositionKey(event)) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    state.closeModal()
+                  }
+                }}
               />
               <button type="button" className="btn btn-ghost" onClick={rename}>
                 保存昵称
@@ -1578,24 +1649,32 @@ export function ImportModal({ mode }: { mode: 'layout' | 'replay' }) {
     if (file) void state.importFile(file, mode)
   }
 
+  const openPicker = () => inputRef.current?.click()
+
   return (
     <ModalShell
       title={isLayout ? '调入布局' : '调入复盘'}
       subtitle={
         isLayout
           ? '仅支持本作导出的布局文件（kind: layout），应用到当前布阵方'
-          : '仅支持此前对局导出的复盘文件（kind: replay），单文件不超过 8MB、时间线不超过 500 帧'
+          : '仅支持此前对局导出的复盘文件（kind: replay），单文件不超过 8MB、时间线不超过 5000 帧'
       }
       onClose={() => state.closeModal()}
     >
       <div
         className="import-drop"
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            openPicker()
+          }
+        }}
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault()
           handleFiles(event.dataTransfer.files)
         }}
-        onClick={() => inputRef.current?.click()}
+        onClick={openPicker}
         role="button"
         tabIndex={0}
       >
@@ -1811,6 +1890,9 @@ export function ReplayLibraryModal() {
             const editing = editingId === entry.id
             const confirming = confirmDeleteId === entry.id
             const current = state.currentReplayId === entry.id
+            const playerNames = entry.playerNames
+              .map((name) => name.trim())
+              .filter(Boolean)
             return (
               <div
                 className={`replay-row${entry.favorite ? ' favorite' : ''}${current ? ' current' : ''}`}
@@ -1833,13 +1915,18 @@ export function ReplayLibraryModal() {
                       <input
                         aria-label="对局名称"
                         value={draftName}
-                        maxLength={REPLAY_NAME_MAX_LENGTH}
+                        maxLength={maxLengthForGraphemes(REPLAY_NAME_MAX_LENGTH)}
                         autoFocus
-                        onChange={(event) => setDraftName(event.target.value)}
+                        onChange={(event) =>
+                          setDraftName(truncateGrapheme(event.target.value, REPLAY_NAME_MAX_LENGTH))
+                        }
                         onKeyDown={(event) => {
                           if (isCompositionEnter(event)) return
                           if (event.key === 'Enter') commitRename()
-                          if (event.key === 'Escape') cancelRename()
+                          if (event.key === 'Escape') {
+                            if (isCompositionKey(event)) return
+                            cancelRename()
+                          }
                         }}
                       />
                       <button
@@ -1867,9 +1954,7 @@ export function ReplayLibraryModal() {
                   )}
                   <div className="replay-meta">
                     <span className="replay-players">
-                      {entry.playerNames.length > 0
-                        ? entry.playerNames.join('、')
-                        : '未知玩家'}
+                      {playerNames.length > 0 ? playerNames.join('、') : '未知玩家'}
                     </span>
                     <span>{formatReplayTime(entry.createdAt)}</span>
                     <span>{entry.moveCount} 步</span>

@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { HUMAN_SEAT } from '../game/ai'
 import { useJunqi } from '../store/gameStore'
+import { isCompositionKey } from '../ui/keyboard'
 
 const QUICK_EMOTES = ['👍', '👏', '😄', '😅', '🤝', '👋']
 
@@ -43,7 +44,11 @@ export const QuickChat = memo(function QuickChat() {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
     }
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key !== 'Escape' || isCompositionKey(event)) return
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return
+      setOpen(false)
     }
     window.addEventListener('pointerdown', closeOnOutside)
     window.addEventListener('keydown', closeOnEscape)

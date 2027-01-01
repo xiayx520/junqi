@@ -397,6 +397,11 @@ export default function App() {
         ) {
           return
         }
+        if (
+          target.closest('button, a[href], [role="button"], input, textarea, select, [contenteditable]')
+        ) {
+          return
+        }
       }
       if (event.key === 'ArrowLeft') {
         event.preventDefault()

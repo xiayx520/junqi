@@ -113,6 +113,7 @@ export function VisualSettings() {
               <button
                 key={skin.id}
                 type="button"
+                aria-pressed={settings.pieceSkin === skin.id}
                 className={settings.pieceSkin === skin.id ? 'active' : ''}
                 title={skin.description}
                 onClick={() => setSettings({ pieceSkin: skin.id })}
@@ -125,6 +126,7 @@ export function VisualSettings() {
         <div className="toggle-row">
           <button
             type="button"
+            aria-pressed={settings.materialTexture}
             className={`toggle ${settings.materialTexture ? 'on' : ''}`}
             onClick={() => setSettings({ materialTexture: !settings.materialTexture })}
           >
@@ -133,6 +135,7 @@ export function VisualSettings() {
           </button>
           <button
             type="button"
+            aria-pressed={settings.showMovedMarker}
             className={`toggle ${settings.showMovedMarker ? 'on' : ''}`}
             onClick={() => setSettings({ showMovedMarker: !settings.showMovedMarker })}
           >
@@ -150,6 +153,7 @@ export function VisualSettings() {
         <div className="toggle-row">
           <button
             type="button"
+            aria-pressed={settings.avatarAnimate}
             className={`toggle ${settings.avatarAnimate ? 'on' : ''}`}
             onClick={() => setSettings({ avatarAnimate: !settings.avatarAnimate })}
           >
@@ -158,6 +162,7 @@ export function VisualSettings() {
           </button>
           <button
             type="button"
+            aria-pressed={settings.characterDialogue}
             className={`toggle ${settings.characterDialogue ? 'on' : ''}`}
             onClick={() => setSettings({ characterDialogue: !settings.characterDialogue })}
           >
@@ -194,6 +199,7 @@ export function VisualSettings() {
           <div className="segmented">
             <button
               type="button"
+              aria-pressed={settings.animationLevel === 'full'}
               className={settings.animationLevel === 'full' ? 'active' : ''}
               onClick={() => setSettings({ animationLevel: 'full' })}
             >
@@ -201,6 +207,7 @@ export function VisualSettings() {
             </button>
             <button
               type="button"
+              aria-pressed={settings.animationLevel === 'reduced'}
               className={settings.animationLevel === 'reduced' ? 'active' : ''}
               onClick={() => setSettings({ animationLevel: 'reduced' })}
             >
@@ -213,6 +220,7 @@ export function VisualSettings() {
           <div className="segmented">
             <button
               type="button"
+              aria-pressed={settings.battleFxLevel === 'full'}
               className={settings.battleFxLevel === 'full' ? 'active' : ''}
               onClick={() => setSettings({ battleFxLevel: 'full' })}
             >
@@ -220,6 +228,7 @@ export function VisualSettings() {
             </button>
             <button
               type="button"
+              aria-pressed={settings.battleFxLevel === 'simple'}
               className={settings.battleFxLevel === 'simple' ? 'active' : ''}
               onClick={() => setSettings({ battleFxLevel: 'simple' })}
             >
@@ -230,6 +239,7 @@ export function VisualSettings() {
         <div className="toggle-row">
           <button
             type="button"
+            aria-pressed={settings.lowPerformanceMode}
             className={`toggle ${settings.lowPerformanceMode ? 'on' : ''}`}
             onClick={() => setSettings({ lowPerformanceMode: !settings.lowPerformanceMode })}
           >
@@ -238,6 +248,7 @@ export function VisualSettings() {
           </button>
           <button
             type="button"
+            aria-pressed={settings.battleResultCard}
             className={`toggle ${settings.battleResultCard ? 'on' : ''}`}
             onClick={() => setSettings({ battleResultCard: !settings.battleResultCard })}
           >
@@ -246,6 +257,7 @@ export function VisualSettings() {
           </button>
           <button
             type="button"
+            aria-pressed={settings.battleRuleHints}
             className={`toggle ${settings.battleRuleHints ? 'on' : ''}`}
             onClick={() => setSettings({ battleRuleHints: !settings.battleRuleHints })}
           >
@@ -278,6 +290,7 @@ export function VisualSettings() {
           <div className="segmented">
             <button
               type="button"
+              aria-pressed={settings.wordMode === 'two'}
               className={settings.wordMode === 'two' ? 'active' : ''}
               onClick={() => setSettings({ wordMode: 'two' })}
             >
@@ -285,6 +298,7 @@ export function VisualSettings() {
             </button>
             <button
               type="button"
+              aria-pressed={settings.wordMode === 'one'}
               className={settings.wordMode === 'one' ? 'active' : ''}
               onClick={() => setSettings({ wordMode: 'one' })}
             >
@@ -299,6 +313,7 @@ export function VisualSettings() {
               <button
                 key={option.value}
                 type="button"
+                aria-pressed={settings.pieceFontSize === option.value}
                 className={settings.pieceFontSize === option.value ? 'active' : ''}
                 onClick={() => setSettings({ pieceFontSize: option.value })}
               >
@@ -310,6 +325,7 @@ export function VisualSettings() {
         <div className="toggle-row">
           <button
             type="button"
+            aria-pressed={settings.highContrast}
             className={`toggle ${settings.highContrast ? 'on' : ''}`}
             onClick={() => setSettings({ highContrast: !settings.highContrast })}
           >
@@ -318,6 +334,7 @@ export function VisualSettings() {
           </button>
           <button
             type="button"
+            aria-pressed={settings.colorBlindAssist}
             className={`toggle ${settings.colorBlindAssist ? 'on' : ''}`}
             onClick={() => setSettings({ colorBlindAssist: !settings.colorBlindAssist })}
           >
@@ -335,6 +352,7 @@ export function VisualSettings() {
         <div className="toggle-row">
           <button
             type="button"
+            aria-pressed={settings.sound}
             className={`toggle ${settings.sound ? 'on' : ''}`}
             onClick={() => setSettings({ sound: !settings.sound })}
           >

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createGame, cloneGame } from '../../game/engine'
 import { createRandomLayouts, mulberry32 } from '../../game/setup'
 import type { Seat } from '../../game/types'
@@ -60,10 +60,16 @@ const createDraft = (): LocalAutosaveDraft => {
 
 describe('本地自动存档', () => {
   beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-01-01T00:00:00Z'))
     Object.defineProperty(globalThis, 'localStorage', {
       value: createMemoryStorage(),
       configurable: true,
     })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('保存后可还原棋盘、时间线、事件、标记、设置与剩余时间', () => {
@@ -150,5 +156,102 @@ describe('本地自动存档', () => {
 
     clearAutosave()
     expect(loadAutosave()).toBeNull()
+  })
+
+  it('交接状态往返保留 resumeElapsedMs 并据此还原剩余时间', () => {
+    const draft = createDraft()
+    saveAutosave({
+      ...draft,
+      handoff: { seat: draft.game.turn, kind: 'play', resumeElapsedMs: 20_000 },
+      turnRemainingMs: 10_000,
+    })
+    const loaded = loadAutosave()
+    expect(loaded?.handoff).toEqual({
+      seat: draft.game.turn,
+      kind: 'play',
+      resumeElapsedMs: 20_000,
+    })
+    expect(loaded?.turnRemainingMs).toBe(10_000)
+
+    saveAutosave({
+      ...draft,
+      handoff: { seat: draft.game.turn, kind: 'play', resumeElapsedMs: LOCAL_TURN_MS + 5_000 },
+      turnRemainingMs: 10_000,
+    })
+    const clamped = loadAutosave()
+    expect(clamped?.handoff?.resumeElapsedMs).toBe(LOCAL_TURN_MS)
+    expect(clamped?.turnRemainingMs).toBe(0)
+
+    saveAutosave({
+      ...draft,
+      handoff: { seat: draft.game.turn, kind: 'play' },
+      turnRemainingMs: 10_000,
+    })
+    const missing = loadAutosave()
+    expect(missing?.handoff).toEqual({ seat: draft.game.turn, kind: 'play' })
+    expect(missing?.turnRemainingMs).toBe(LOCAL_TURN_MS)
+  })
+
+  it('读回时按时钟在走的流逝时间扣减剩余时间（29 秒前存档 → 剩余 ≤1500）', () => {
+    const draft = createDraft()
+    saveAutosave({ ...draft, turnRemainingMs: LOCAL_TURN_MS })
+    const saved = JSON.parse(localStorage.getItem(AUTOSAVE_KEY) ?? '{}')
+    localStorage.setItem(
+      AUTOSAVE_KEY,
+      JSON.stringify({ ...saved, savedAt: Date.now() - 29_000, turnRemainingMs: LOCAL_TURN_MS }),
+    )
+    const loaded = loadAutosave()
+    expect(loaded?.turnRemainingMs).toBeLessThanOrEqual(1_500)
+    expect(loaded?.turnRemainingMs).toBeGreaterThanOrEqual(0)
+  })
+
+  it('暂停 / 弹窗冻结 / 交接存档读回不扣减剩余时间', () => {
+    const draft = createDraft()
+    saveAutosave({ ...draft, paused: true, turnRemainingMs: LOCAL_TURN_MS })
+    const pausedRaw = JSON.parse(localStorage.getItem(AUTOSAVE_KEY) ?? '{}')
+    localStorage.setItem(
+      AUTOSAVE_KEY,
+      JSON.stringify({
+        ...pausedRaw,
+        savedAt: Date.now() - 29_000,
+        paused: true,
+        turnRemainingMs: LOCAL_TURN_MS,
+      }),
+    )
+    expect(loadAutosave()?.turnRemainingMs).toBe(LOCAL_TURN_MS)
+
+    saveAutosave({ ...draft, clockFrozen: true, turnRemainingMs: LOCAL_TURN_MS })
+    const frozenRaw = JSON.parse(localStorage.getItem(AUTOSAVE_KEY) ?? '{}')
+    localStorage.setItem(
+      AUTOSAVE_KEY,
+      JSON.stringify({
+        ...frozenRaw,
+        savedAt: Date.now() - 29_000,
+        clockFrozen: true,
+        turnRemainingMs: LOCAL_TURN_MS,
+      }),
+    )
+    const frozenLoaded = loadAutosave()
+    expect(frozenLoaded?.turnRemainingMs).toBe(LOCAL_TURN_MS)
+    expect(frozenLoaded?.clockFrozen).toBe(true)
+
+    saveAutosave({
+      ...draft,
+      handoff: { seat: draft.game.turn, kind: 'play', resumeElapsedMs: 5_000 },
+      turnRemainingMs: 25_000,
+    })
+    const handoffRaw = JSON.parse(localStorage.getItem(AUTOSAVE_KEY) ?? '{}')
+    localStorage.setItem(
+      AUTOSAVE_KEY,
+      JSON.stringify({
+        ...handoffRaw,
+        savedAt: Date.now() - 29_000,
+        handoff: { seat: draft.game.turn, kind: 'play', resumeElapsedMs: 5_000 },
+        turnRemainingMs: 25_000,
+      }),
+    )
+    const handoffLoaded = loadAutosave()
+    expect(handoffLoaded?.turnRemainingMs).toBe(25_000)
+    expect(handoffLoaded?.handoff?.resumeElapsedMs).toBe(5_000)
   })
 })

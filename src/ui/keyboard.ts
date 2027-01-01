@@ -3,7 +3,16 @@
 export interface KeyboardLikeEvent {
   key?: string
   keyCode?: number
+  isComposing?: boolean
   nativeEvent?: { isComposing?: boolean }
+}
+
+/**
+ * 判断键盘事件是否发生在中文输入法（IME）组合态：
+ * 兼容 React 合成事件与原生 KeyboardEvent（isComposing / keyCode 229）。
+ */
+export function isCompositionKey(event: KeyboardLikeEvent): boolean {
+  return Boolean(event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229)
 }
 
 /**
@@ -13,8 +22,5 @@ export interface KeyboardLikeEvent {
  */
 export function isCompositionEnter(event: KeyboardLikeEvent): boolean {
   if (event.key !== 'Enter') return false
-  if (event.nativeEvent?.isComposing) return true
-  // 部分浏览器在组合态派发的 keydown keyCode 为 229
-  if (event.keyCode === 229) return true
-  return false
+  return isCompositionKey(event)
 }

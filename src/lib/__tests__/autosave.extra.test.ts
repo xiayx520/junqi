@@ -131,4 +131,31 @@ describe('跨标签自动存档主标识与本标签备份（D-07）', () => {
     expect(saveTabAutosaveBackup({ ...createDraft(), ownerTabId: 'x'.repeat(120) })).toBe(true)
     expect(loadTabAutosaveBackup()?.ownerTabId).toHaveLength(64)
   })
+
+  it('标签备份读回同样按时钟流逝扣减剩余时间，暂停存档不扣减', () => {
+    expect(saveTabAutosaveBackup({ ...createDraft(), turnRemainingMs: 30_000 })).toBe(true)
+    const raw = JSON.parse(sessionStorage.getItem('junqi.autosave.tab') ?? '{}')
+    sessionStorage.setItem(
+      'junqi.autosave.tab',
+      JSON.stringify({ ...raw, savedAt: Date.now() - 29_000, turnRemainingMs: 30_000 }),
+    )
+    const loaded = loadTabAutosaveBackup()
+    expect(loaded?.turnRemainingMs).toBeLessThanOrEqual(1_500)
+    expect(loaded?.turnRemainingMs).toBeGreaterThanOrEqual(0)
+
+    expect(
+      saveTabAutosaveBackup({ ...createDraft(), paused: true, turnRemainingMs: 30_000 }),
+    ).toBe(true)
+    const pausedRaw = JSON.parse(sessionStorage.getItem('junqi.autosave.tab') ?? '{}')
+    sessionStorage.setItem(
+      'junqi.autosave.tab',
+      JSON.stringify({
+        ...pausedRaw,
+        savedAt: Date.now() - 29_000,
+        paused: true,
+        turnRemainingMs: 30_000,
+      }),
+    )
+    expect(loadTabAutosaveBackup()?.turnRemainingMs).toBe(30_000)
+  })
 })

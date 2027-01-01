@@ -1,6 +1,6 @@
-import type { Server as HttpServer } from 'node:http'
+import type { IncomingMessage, Server as HttpServer } from 'node:http'
 import type { Http2SecureServer } from 'node:http2'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import { RULES_VERSION, type ClientMessage, type ErrorMessage } from '../src/net/protocol.ts'
@@ -51,6 +51,7 @@ import { SlidingWindowLimiter } from './rateLimit.ts'
 import { parseClientMessage } from './messageValidation.ts'
 import { collectHistoryRecords } from '../src/game/aiBelief.ts'
 import { getAllLegalMoves } from '../src/game/moves.ts'
+import { MAX_PLAYER_NAME_LENGTH, truncateGrapheme } from '../src/lib/text.ts'
 import type { GameState, Seat } from '../src/game/types.ts'
 import { AiWorkerPool } from './aiWorkerPool.ts'
 
@@ -71,8 +72,10 @@ interface ConnState {
   roomId: string | null
   token: string
   spectating: boolean
-  // 未入座消息也按独立连接限流，避免所有匿名连接共用一个空令牌
-  limitKey: string
+  spectatingName: string
+  // 绑定身份后的限流键（玩家按房间 + 座位、旁观按房间 + 旁观身份，跨重连与令牌轮换共享）；未绑定时按来源 IP 限流
+  identityKey: string | null
+  anonymousKey: string
   isAlive: boolean
   processedActionIds: Set<string>
 }
@@ -90,13 +93,25 @@ const turnTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const takeoverTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const takeoverKeys = new Map<string, string>()
 const takeoverJobs = new Map<string, PendingTakeover>()
-// 同一旁观令牌可能被多个标签页共用：按令牌记录活跃连接，全部断开才标记离线
+// 同一旁观令牌可能被多个标签页共用：按房间 + 令牌记录活跃连接，全部断开才标记离线
 const spectatorConnections = new Map<string, Set<WebSocket>>()
 let aiWorkerPool: AiWorkerPool | null = null
 const cleanupTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const restoredCleanupTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const tokenRotationRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const tokenRotationRetryRooms = new Set<string>()
+type TokenRotationRetry =
+  | { kind: 'initial' }
+  | { kind: 'reconnect'; seat: Seat; oldToken: string; ws: WebSocket }
+const tokenRotationRetries = new Map<string, Map<string, TokenRotationRetry>>()
+const reconnectRetryKey = (seat: Seat, oldToken: string): string => `reconnect:${seat}:${oldToken}`
+const ensureTokenRotationRetries = (roomId: string): Map<string, TokenRotationRetry> => {
+  let entries = tokenRotationRetries.get(roomId)
+  if (!entries) {
+    entries = new Map()
+    tokenRotationRetries.set(roomId, entries)
+  }
+  return entries
+}
 const connectionState = new WeakMap<WebSocket, ConnState>()
 const actionLimiter = new SlidingWindowLimiter(12, 1000)
 const rateLoggedAt = new Map<string, number>()
@@ -136,29 +151,93 @@ const persistNow = (): boolean => {
   return getPersistence()?.saveNow(buildPersistedState) ?? true
 }
 
-const trackSpectator = (token: string, ws: WebSocket) => {
-  let set = spectatorConnections.get(token)
+const cloneRoomState = (room: JunqiRoom): JunqiRoom =>
+  JSON.parse(JSON.stringify(room)) as JunqiRoom
+
+const restoreRoomState = (room: JunqiRoom, snapshot: JunqiRoom) => {
+  const copy = JSON.parse(JSON.stringify(snapshot)) as Record<string, unknown>
+  const target = room as unknown as Record<string, unknown>
+  for (const key of Object.keys(target)) {
+    if (!(key in copy)) delete target[key]
+  }
+  Object.assign(target, copy)
+}
+
+interface RoomRollback {
+  state: {
+    roomId: string | null
+    token: string
+    spectating: boolean
+    spectatingName: string
+    identityKey: string | null
+  }
+  ratings: Record<string, number>
+  rooms: Map<string, JunqiRoom>
+}
+
+const captureRoomRollback = (
+  targetRooms: JunqiRoom[],
+  state: ConnState,
+): RoomRollback => ({
+  state: {
+    roomId: state.roomId,
+    token: state.token,
+    spectating: state.spectating,
+    spectatingName: state.spectatingName,
+    identityKey: state.identityKey,
+  },
+  ratings: exportRatings(),
+  rooms: new Map(targetRooms.map((room) => [room.id, cloneRoomState(room)])),
+})
+
+const restoreRoomRollback = (rollback: RoomRollback, state: ConnState, ws: WebSocket) => {
+  importRatings(rollback.ratings)
+  rollback.rooms.forEach((snapshot, roomId) => {
+    const room = rooms.get(roomId)
+    if (room) restoreRoomState(room, snapshot)
+  })
+  state.roomId = rollback.state.roomId
+  state.token = rollback.state.token
+  state.spectating = rollback.state.spectating
+  state.spectatingName = rollback.state.spectatingName
+  state.identityKey = rollback.state.identityKey
+  if (state.spectating && state.roomId) {
+    trackSpectator(state.roomId, state.token, ws)
+  }
+}
+
+const spectatorTrackKey = (roomId: string, token: string): string => `${roomId}:${token}`
+
+const trackSpectator = (roomId: string, token: string, ws: WebSocket) => {
+  const key = spectatorTrackKey(roomId, token)
+  let set = spectatorConnections.get(key)
   if (!set) {
     set = new Set<WebSocket>()
-    spectatorConnections.set(token, set)
+    spectatorConnections.set(key, set)
   }
   set.add(ws)
 }
 
 // 返回是否已无活跃连接（true 可标记离线）；仍有其他连接时保留在线状态。
-const untrackSpectator = (token: string, ws: WebSocket): boolean => {
-  const set = spectatorConnections.get(token)
+const untrackSpectator = (roomId: string, token: string, ws: WebSocket): boolean => {
+  const key = spectatorTrackKey(roomId, token)
+  const set = spectatorConnections.get(key)
   if (!set) return true
   set.delete(ws)
   if (set.size === 0) {
-    spectatorConnections.delete(token)
+    spectatorConnections.delete(key)
     return true
   }
   return false
 }
 
-const clearSpectatorTrack = (token: string) => {
-  spectatorConnections.delete(token)
+const clearSpectatorTrack = (roomId: string, token: string) => {
+  spectatorConnections.delete(spectatorTrackKey(roomId, token))
+}
+
+// 单连接离开旁观：仅当该房间 + 令牌已无其他活跃标签页时才移除旁观槽位
+const leaveSpectatorConnection = (room: JunqiRoom, token: string, ws: WebSocket) => {
+  if (untrackSpectator(room.id, token, ws)) removeSpectator(room, token)
 }
 const closePersistence = () => {
   if (shuttingDown) return
@@ -177,7 +256,7 @@ const closePersistence = () => {
     for (const timer of store.values()) clearTimeout(timer)
     store.clear()
   }
-  tokenRotationRetryRooms.clear()
+  tokenRotationRetries.clear()
   takeoverKeys.clear()
   takeoverJobs.clear()
   spectatorConnections.clear()
@@ -202,12 +281,37 @@ const closePersistence = () => {
 }
 
 const sanitizeName = (name: unknown, fallback: string): string => {
-  const text = typeof name === 'string' ? name.trim().slice(0, 8) : ''
+  const text =
+    typeof name === 'string' ? truncateGrapheme(name.trim(), MAX_PLAYER_NAME_LENGTH) : ''
   return text || fallback
 }
 
 const sanitizeToken = (token: unknown): string =>
   typeof token === 'string' ? token.slice(0, 64) : ''
+
+// 旁观者身份键只保存令牌摘要，避免令牌原文进入键名或日志
+const tokenDigest = (token: string): string =>
+  createHash('sha256').update(token).digest('hex').slice(0, 16)
+
+// 玩家按房间 + 座位绑定稳定身份，令牌轮换与多次重连仍共用同一限流窗口
+const seatRateKey = (roomId: string, seat: Seat): string => `room:${roomId}:seat:${seat}`
+
+// 旁观令牌不随对局轮换，按房间 + 令牌摘要隔离不同房间与不同旁观身份
+const spectatorRateKey = (roomId: string, token: string): string =>
+  `room:${roomId}:spectator:${tokenDigest(token)}`
+
+const ROOM_ID_SPACE = ROOM_ALPHABET.length ** 4
+let fallbackRoomIdSeed = 0
+
+const encodeRoomId = (value: number): string => {
+  let rest = ((Math.trunc(value) % ROOM_ID_SPACE) + ROOM_ID_SPACE) % ROOM_ID_SPACE
+  let id = ''
+  for (let i = 0; i < 4; i += 1) {
+    id = ROOM_ALPHABET[rest % ROOM_ALPHABET.length] + id
+    rest = Math.floor(rest / ROOM_ALPHABET.length)
+  }
+  return id
+}
 
 const generateRoomId = (): string => {
   for (let attempt = 0; attempt < 50; attempt += 1) {
@@ -217,7 +321,14 @@ const generateRoomId = (): string => {
     }
     if (!rooms.has(id)) return id
   }
-  return `R${Date.now().toString(36).slice(-4).toUpperCase()}`
+  // 随机重试耗尽：回退码仍保持 4 位并与客户端 cleanRoomCode 一致，
+  // 且必须通过唯一性校验，绝不复用 / 覆盖已有房间
+  const seed = (Date.now() + fallbackRoomIdSeed++) % ROOM_ID_SPACE
+  for (let attempt = 0; attempt < ROOM_ID_SPACE; attempt += 1) {
+    const id = encodeRoomId((seed + attempt) % ROOM_ID_SPACE)
+    if (!rooms.has(id)) return id
+  }
+  throw new Error('房间码已用尽')
 }
 
 const sendJson = (ws: WebSocket, value: unknown) => {
@@ -235,6 +346,20 @@ const roomSockets = (roomId: string): WebSocket[] => {
     const state = connectionState.get(client)
     return client.readyState === WebSocket.OPEN && state?.roomId === roomId
   })
+}
+
+// 座位互换后按当前房间 + 实际座位重算连接限流身份，避免键仍指向旧座位
+const syncRoomIdentityKeys = (room: JunqiRoom) => {
+  for (const client of roomSockets(room.id)) {
+    const state = connectionState.get(client)
+    if (!state || state.roomId !== room.id) continue
+    if (state.spectating) {
+      state.identityKey = spectatorRateKey(room.id, state.token)
+      continue
+    }
+    const seat = seatOfToken(room, state.token)
+    state.identityKey = seat === null ? null : seatRateKey(room.id, seat)
+  }
 }
 
 const scheduleTurnTimer = (room: JunqiRoom) => {  const existing = turnTimers.get(room.id)
@@ -262,7 +387,7 @@ const scheduleTurnTimer = (room: JunqiRoom) => {  const existing = turnTimers.ge
 const deleteRoom = (roomId: string) => {
   const room = rooms.get(roomId)
   if (!room) return
-  for (const spectator of room.spectators) clearSpectatorTrack(spectator.token)
+  for (const spectator of room.spectators) clearSpectatorTrack(roomId, spectator.token)
   rooms.delete(roomId)
   const timerStores = [turnTimers, takeoverTimers, cleanupTimers, restoredCleanupTimers]
   timerStores.forEach((store) => {
@@ -270,6 +395,7 @@ const deleteRoom = (roomId: string) => {
     if (timer) clearTimeout(timer)
     store.delete(roomId)
   })
+  clearTokenRotationRetry(roomId)
   takeoverKeys.delete(roomId)
   takeoverJobs.delete(roomId)
   persistNow()
@@ -331,6 +457,9 @@ const restorePersistedState = () => {
       if (!normalizeRestoredRoom(room)) return
       rooms.set(room.id, room)
       scheduleRestoredCleanup(room)
+      // 重启前已开启的 AI 代管：恢复时立即完成当前回合，后续回合仍按标准调度续跑
+      if (takeoverSeatOf(room) !== null) runFallbackTakeover(room)
+      scheduleTakeoverTimer(room)
       restored += 1
     } catch (error) {
       // 单条损坏 / 残缺记录跳过，不拖垮整个服务启动
@@ -420,9 +549,27 @@ const scheduleTakeoverTimer = (room: JunqiRoom) => {
   takeoverKeys.set(room.id, key)
 }
 
+const clearTokenRotationRetry = (roomId: string) => {
+  const timer = tokenRotationRetryTimers.get(roomId)
+  if (timer) clearTimeout(timer)
+  tokenRotationRetryTimers.delete(roomId)
+  tokenRotationRetries.delete(roomId)
+}
+
+const deleteTokenRotationRetryEntry = (roomId: string, key: string) => {
+  const entries = tokenRotationRetries.get(roomId)
+  if (!entries) return
+  entries.delete(key)
+  if (entries.size > 0) return
+  tokenRotationRetries.delete(roomId)
+  const timer = tokenRotationRetryTimers.get(roomId)
+  if (timer) clearTimeout(timer)
+  tokenRotationRetryTimers.delete(roomId)
+}
+
 // 对局开始时轮换令牌：先同步所有在线连接，再广播新令牌；落盘失败时回滚，不下发未落盘凭证
-const applyPendingTokenRotation = (room: JunqiRoom) => {
-  if (!room.pendingTokenRotation) return
+const applyPendingTokenRotation = (room: JunqiRoom): boolean => {
+  if (!room.pendingTokenRotation) return true
   const activeTokens = new Set<string>()
   for (const client of roomSockets(room.id)) {
     const state = connectionState.get(client)
@@ -433,23 +580,27 @@ const applyPendingTokenRotation = (room: JunqiRoom) => {
   const saved = persistNow()
   if (!saved) {
     rollbackTokenRotation(room, rotation)
-    if (!tokenRotationRetryRooms.has(room.id)) {
+    const entries = ensureTokenRotationRetries(room.id)
+    if (!entries.has('initial')) {
       recordSecurityEvent(room, '令牌轮换落盘失败，已恢复旧令牌')
-      tokenRotationRetryRooms.add(room.id)
+      entries.set('initial', { kind: 'initial' })
     }
     scheduleTokenRotationRetry(room)
-    return
+    return false
   }
-  tokenRotationRetryRooms.delete(room.id)
+  deleteTokenRotationRetryEntry(room.id, 'initial')
   for (const client of roomSockets(room.id)) {
     const state = connectionState.get(client)
-    if (!state) continue
+    // 旁观连接保持自身令牌，绝不接收玩家座位轮换后的新凭证
+    if (!state || state.spectating) continue
     const next = rotation.get(state.token)
     if (next) state.token = next
   }
+  if ((tokenRotationRetries.get(room.id)?.size ?? 0) > 0) scheduleTokenRotationRetry(room)
+  return true
 }
 
-// 落盘恢复后自动补做一次令牌轮换，避免安全加固因瞬时落盘失败永久失效
+// 落盘恢复后自动补做待重试的令牌轮换（按座位 / 令牌分别保存，互不覆盖）
 const scheduleTokenRotationRetry = (room: JunqiRoom) => {
   if (shuttingDown || tokenRotationRetryTimers.has(room.id)) return
   const timer = setTimeout(() => {
@@ -457,15 +608,76 @@ const scheduleTokenRotationRetry = (room: JunqiRoom) => {
     if (shuttingDown) return
     const current = rooms.get(room.id)
     if (!current || current !== room) {
-      tokenRotationRetryRooms.delete(room.id)
+      tokenRotationRetries.delete(room.id)
       return
     }
-    if (room.status !== 'play' || room.game?.winner != null) {
-      tokenRotationRetryRooms.delete(room.id)
-      return
+    const entries = tokenRotationRetries.get(room.id)
+    if (!entries || entries.size === 0) return
+    let changed = false
+    if (entries.has('initial')) {
+      room.pendingTokenRotation = true
+      if (!applyPendingTokenRotation(room)) return
+      changed = true
     }
-    room.pendingTokenRotation = true
-    broadcast(room)
+    const pendingEntries = [...(tokenRotationRetries.get(room.id)?.entries() ?? [])]
+    let stillLocked = false
+    for (const [key, request] of pendingEntries) {
+      if (request.kind !== 'reconnect') continue
+      const seat = seatOfToken(room, request.oldToken)
+      if (seat === null) {
+        deleteTokenRotationRetryEntry(room.id, key)
+        continue
+      }
+      const holders = roomSockets(room.id).filter((client) => {
+        const state = connectionState.get(client)
+        return (
+          state !== undefined &&
+          state.roomId === room.id &&
+          !state.spectating &&
+          state.token === request.oldToken
+        )
+      })
+      if (holders.length === 0) {
+        deleteTokenRotationRetryEntry(room.id, key)
+        continue
+      }
+      const nextToken = rotateSeatToken(room, seat)
+      const rotation = new Map<string, string>([[request.oldToken, nextToken]])
+      if (!persistNow()) {
+        rollbackTokenRotation(room, rotation)
+        stillLocked = true
+        break
+      }
+      deleteTokenRotationRetryEntry(room.id, key)
+      const target = holders.includes(request.ws) ? request.ws : holders[0]
+      for (const client of holders) {
+        if (client === target) continue
+        const other = connectionState.get(client)
+        if (!other) continue
+        other.roomId = null
+        other.spectating = false
+        other.spectatingName = ''
+        other.identityKey = null
+        sendJson(client, {
+          type: 'error',
+          code: 'session-replaced',
+          message: '你的座位已在其他标签页登录，当前连接已退出房间',
+        })
+      }
+      const targetState = connectionState.get(target)
+      if (targetState) {
+        targetState.token = nextToken
+        targetState.identityKey = seatRateKey(room.id, seat)
+      }
+      changed = true
+    }
+    const remaining = tokenRotationRetries.get(room.id)
+    if (remaining && remaining.size > 0) {
+      scheduleTokenRotationRetry(room)
+    } else if (!stillLocked) {
+      tokenRotationRetries.delete(room.id)
+    }
+    if (changed) broadcast(room)
   }, TOKEN_ROTATION_RETRY_MS)
   timer.unref?.()
   tokenRotationRetryTimers.set(room.id, timer)
@@ -502,11 +714,11 @@ const applyAction = (
   room: JunqiRoom,
   run: () => string | null,
   actionId?: string,
-) => {
+): boolean => {
   const error = run()
   if (error) {
     sendError(ws, error)
-    return
+    return false
   }
   // 仅在动作成功后记录幂等 id：失败请求占用 id 会导致同 id 重试被静默吞掉
   if (actionId) {
@@ -517,6 +729,7 @@ const applyAction = (
     }
   }
   broadcast(room)
+  return true
 }
 
 const sendCurrentSnapshot = (ws: WebSocket, state: ConnState, room: JunqiRoom) => {
@@ -529,8 +742,8 @@ const sendCurrentSnapshot = (ws: WebSocket, state: ConnState, room: JunqiRoom) =
 }
 
 const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
-  // 限流键使用连接级稳定身份：座位令牌可轮换，不能作为窗口键，否则换令牌即绕过限流
-  const rateKey = state.limitKey
+  // 已绑定身份只查令牌摘要键，避免同 NAT 再叠加 IP 计数；匿名消息按来源 IP 限流
+  const rateKey = state.identityKey ?? state.anonymousKey
   if (!actionLimiter.allow(rateKey)) {
     const room = currentRoom(state)
     const now = Date.now()
@@ -559,13 +772,21 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         sendError(ws, '客户端版本已更新，请刷新页面后重新加入')
         return
       }
+      const previousState = {
+        roomId: state.roomId,
+        token: state.token,
+        spectating: state.spectating,
+        spectatingName: state.spectatingName,
+        identityKey: state.identityKey,
+      }
+      const previous = state.roomId ? currentRoom(state) : null
+      const rollback = previous ? captureRoomRollback([previous], state) : null
       if (state.roomId) {
-        const previous = currentRoom(state)
         state.roomId = null
+        state.identityKey = null
         if (previous) {
           if (state.spectating) {
-            removeSpectator(previous, state.token)
-            clearSpectatorTrack(state.token)
+            leaveSpectatorConnection(previous, state.token, ws)
           } else {
             leaveRoom(previous, state.token)
           }
@@ -573,6 +794,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         }
       }
       state.spectating = false
+      state.spectatingName = ''
       const roomId = generateRoomId()
       const room = createRoom(
         roomId,
@@ -583,7 +805,22 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       rooms.set(roomId, room)
       state.roomId = roomId
       state.token = room.seats[0]?.token ?? ''
-      persistNow()
+      state.identityKey = seatRateKey(roomId, 0)
+      if (!persistNow()) {
+        rooms.delete(roomId)
+        if (previous && rollback) {
+          restoreRoomRollback(rollback, state, ws)
+          broadcast(previous)
+        } else {
+          state.roomId = previousState.roomId
+          state.token = previousState.token
+          state.spectating = previousState.spectating
+          state.spectatingName = previousState.spectatingName
+          state.identityKey = previousState.identityKey
+        }
+        sendError(ws, '创建房间失败，请稍后重试')
+        return
+      }
       broadcast(room)
       return
     }
@@ -600,7 +837,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       }
       const previous = state.roomId ? currentRoom(state) : null
       const previousSpectating = state.spectating
-      const asSpectator = Boolean(message.spectate) && seatOfToken(room, token) === null
+      const asSpectator = Boolean(message.spectate)
       const existingSeat = asSpectator ? null : seatOfToken(room, token)
       const sameRoomPreviousSeat =
         previous !== null && previous.id === roomId && !previousSpectating && existingSeat === null
@@ -611,8 +848,10 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         : false
       const wasConnected = existingSeat !== null && (room.seats[existingSeat]?.connected ?? false)
       const playerName = sanitizeName(message.name, asSpectator ? '旁观者' : '玩家')
+      const rollbackRooms = previous && previous.id !== roomId ? [room, previous] : [room]
       // 先校验并完成目标房间的加入，失败时保持原房间与进行中的对局不受影响
       if (asSpectator) {
+        const rollback = captureRoomRollback(rollbackRooms, state)
         const result = joinSpectator(room, token, playerName)
         if (!result.ok) {
           sendError(ws, result.error)
@@ -622,9 +861,9 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         const keepIdentity = previous !== null && previous.id === roomId && previousSpectating && existingSpectator
         if (previous && !keepIdentity) {
           state.roomId = null
+          state.identityKey = null
           if (previousSpectating) {
-            removeSpectator(previous, state.token)
-            clearSpectatorTrack(state.token)
+            leaveSpectatorConnection(previous, state.token, ws)
           } else {
             leaveRoom(previous, state.token)
           }
@@ -633,9 +872,20 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         state.roomId = roomId
         state.token = token
         state.spectating = true
-        trackSpectator(token, ws)
-        persistNow()
+        state.spectatingName = playerName
+        state.identityKey = spectatorRateKey(roomId, token)
+        if (!persistNow()) {
+          restoreRoomRollback(rollback, state, ws)
+          if (previous) broadcast(previous)
+          sendError(ws, '加入房间失败，请稍后重试')
+          return
+        }
+        trackSpectator(roomId, token, ws)
       } else {
+        // 同房换新令牌重入会替换 / 迁移旧座位凭证，落盘失败时需要回滚到旧令牌与旧座位
+        const nonReconnectRollback =
+          existingSeat === null ? captureRoomRollback(rollbackRooms, state) : null
+        const sameRoomReentry = sameRoomPreviousSeat !== null && existingSeat === null
         const result = joinRoom(room, token, playerName, sameRoomPreviousSeat)
         if (!result.ok) {
           sendError(ws, result.error)
@@ -645,9 +895,9 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         const keepIdentity = previous !== null && previous.id === roomId && !previousSpectating && reconnecting
         if (previous && !keepIdentity) {
           state.roomId = null
+          state.identityKey = null
           if (previousSpectating) {
-            removeSpectator(previous, state.token)
-            clearSpectatorTrack(state.token)
+            leaveSpectatorConnection(previous, state.token, ws)
           } else {
             leaveRoom(previous, state.token)
           }
@@ -655,49 +905,107 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         }
         state.roomId = roomId
         state.spectating = false
+        state.spectatingName = ''
+        // 以房间 + 座位绑定稳定身份：同座位断线重连与令牌轮换仍共用原限流窗口
+        state.identityKey = seatRateKey(roomId, result.seat)
         if (reconnecting) {
-          // 重连后轮换令牌，旧令牌立即失效；同时通知本房间仍持有旧令牌的其他连接（如旧标签页）
+          // 重连后轮换令牌：先落盘再启用新令牌，失败则回滚并继续用旧令牌服务，绝不下发未落盘凭证
           const oldToken = room.seats[existingSeat]?.token ?? token
-          state.token = rotateSeatToken(room, existingSeat)
-          for (const client of roomSockets(room.id)) {
-            if (client === ws) continue
-            const other = connectionState.get(client)
-            if (!other || other.roomId !== room.id || other.token !== oldToken) continue
-            other.roomId = null
-            other.spectating = false
-            sendJson(client, {
-              type: 'error',
-              code: 'session-replaced',
-              message: '你的座位已在其他标签页登录，当前连接已退出房间',
+          const nextToken = rotateSeatToken(room, existingSeat)
+          const rotation = new Map<string, string>([[oldToken, nextToken]])
+          if (persistNow()) {
+            state.token = nextToken
+            deleteTokenRotationRetryEntry(roomId, reconnectRetryKey(existingSeat, oldToken))
+            clearSpectatorTrack(roomId, oldToken)
+            // 新令牌已落盘，通知本房间仍持有旧令牌的其他玩家连接（如旧标签页）退出；
+            // 旁观连接保持旁观身份，不参与座位顶号
+            for (const client of roomSockets(room.id)) {
+              if (client === ws) continue
+              const other = connectionState.get(client)
+              if (
+                !other ||
+                other.roomId !== room.id ||
+                other.spectating ||
+                other.token !== oldToken
+              ) {
+                continue
+              }
+              other.roomId = null
+              other.spectating = false
+              other.spectatingName = ''
+              other.identityKey = null
+              sendJson(client, {
+                type: 'error',
+                code: 'session-replaced',
+                message: '你的座位已在其他标签页登录，当前连接已退出房间',
+              })
+            }
+          } else {
+            rollbackTokenRotation(room, rotation)
+            state.token = oldToken
+            const retryKey = reconnectRetryKey(result.seat, oldToken)
+            const retryEntries = ensureTokenRotationRetries(room.id)
+            if (!retryEntries.has(retryKey)) {
+              recordSecurityEvent(room, '重连令牌轮换落盘失败，已恢复旧令牌')
+            }
+            retryEntries.set(retryKey, {
+              kind: 'reconnect',
+              seat: result.seat,
+              oldToken,
+              ws,
             })
+            scheduleTokenRotationRetry(room)
           }
           markReconnected(room, existingSeat, wasConnected)
         } else {
           state.token = token
+          // 新座位 / 换令牌重入必须在下发快照前落盘
+          if (!persistNow()) {
+            if (sameRoomReentry && nonReconnectRollback) {
+              restoreRoomRollback(nonReconnectRollback, state, ws)
+              recordSecurityEvent(room, '换令牌入房落盘失败，已恢复旧令牌')
+            } else {
+              if (nonReconnectRollback) restoreRoomRollback(nonReconnectRollback, state, ws)
+              if (previous) broadcast(previous)
+              sendError(ws, '加入房间失败，请稍后重试')
+              return
+            }
+          } else {
+            clearSpectatorTrack(roomId, token)
+          }
         }
         cancelRestoredCleanup(roomId)
         resumeRoomAfterRestore(room)
-        // 新令牌 / 新座位必须在下发快照前落盘
-        persistNow()
       }
       broadcast(room)
       return
     }
     case 'leave': {
       const room = currentRoom(state)
-      // 先清空房间上下文，避免离开者又收到原房间的快照
-      state.roomId = null
-      if (room) {
-        if (state.spectating) {
-          removeSpectator(room, state.token)
-          clearSpectatorTrack(state.token)
-        } else {
-          leaveRoom(room, state.token)
-        }
-        broadcast(room)
-        persistNow()
+      if (!room) {
+        state.roomId = null
+        state.identityKey = null
+        state.spectating = false
+        state.spectatingName = ''
+        return
       }
+      const rollback = captureRoomRollback([room], state)
+      if (state.spectating) {
+        leaveSpectatorConnection(room, state.token, ws)
+      } else {
+        leaveRoom(room, state.token)
+      }
+      if (!persistNow()) {
+        restoreRoomRollback(rollback, state, ws)
+        sendError(ws, '离开房间失败，请稍后重试')
+        return
+      }
+      // 落盘成功后再清空房间上下文，避免离开者又收到原房间的快照或留下幽灵座位
+      state.roomId = null
+      state.identityKey = null
       state.spectating = false
+      state.spectatingName = ''
+      broadcast(room)
       return
     }
     default:
@@ -710,6 +1018,11 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
     return
   }
 
+  if (state.spectating && message.type !== 'chat') {
+    sendError(ws, '旁观者不能执行该操作')
+    return
+  }
+
   const actionId = message.actionId
   if (actionId && state.processedActionIds.has(actionId)) {
     sendCurrentSnapshot(ws, state, room)
@@ -718,16 +1031,25 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
 
   switch (message.type) {
     case 'chat':
-      applyAction(ws, state, room, () => sendChat(room, state.token, message.text), actionId)
+      applyAction(ws, state, room, () =>
+        state.spectating
+          ? sendChat(room, state.token, message.text, state.spectatingName || '旁观')
+          : sendChat(room, state.token, message.text),
+        actionId,
+      )
       return
     case 'rename':
       applyAction(ws, state, room, () => renameSeat(room, state.token, message.name), actionId)
       return
     case 'swap-request':
-      applyAction(ws, state, room, () => requestSwap(room, state.token, message.targetSeat), actionId)
+      if (applyAction(ws, state, room, () => requestSwap(room, state.token, message.targetSeat), actionId)) {
+        syncRoomIdentityKeys(room)
+      }
       return
     case 'swap-response':
-      applyAction(ws, state, room, () => respondSwap(room, state.token, message.accept), actionId)
+      if (applyAction(ws, state, room, () => respondSwap(room, state.token, message.accept), actionId)) {
+        syncRoomIdentityKeys(room)
+      }
       return
     case 'layout':
       applyAction(ws, state, room, () => submitLayout(room, state.token, message.layout), actionId)
@@ -773,16 +1095,16 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
 const handleClose = (ws: WebSocket) => {
   const state = connectionState.get(ws)
   if (state) {
-    // 匿名连接使用随机 limitKey；连接结束后不再需要其限流窗口与日志节流记录
-    actionLimiter.reset(state.limitKey)
-    rateLoggedAt.delete(state.limitKey)
+    // 连接关闭不清身份限流窗口，同一身份重连仍受滑动窗口约束；仅清理日志节流记录
+    rateLoggedAt.delete(state.anonymousKey)
+    if (state.identityKey) rateLoggedAt.delete(state.identityKey)
   }
   if (shuttingDown || !state?.roomId) return
   const room = rooms.get(state.roomId)
   if (!room) return
   if (state.spectating) {
     // 同一旁观令牌可能有多条连接共用：全部断开才标记离线
-    if (untrackSpectator(state.token, ws)) markSpectatorConnected(room, state.token, false)
+    if (untrackSpectator(room.id, state.token, ws)) markSpectatorConnected(room, state.token, false)
   } else {
     markConnected(room, state.token, false)
   }
@@ -790,12 +1112,16 @@ const handleClose = (ws: WebSocket) => {
   broadcast(room)
 }
 
-const handleConnection = (ws: WebSocket) => {
+const handleConnection = (ws: WebSocket, request?: IncomingMessage) => {
+  const connectionId = randomUUID()
+  const remoteAddress = request?.socket?.remoteAddress
   connectionState.set(ws, {
     roomId: null,
     token: '',
     spectating: false,
-    limitKey: randomUUID(),
+    spectatingName: '',
+    identityKey: null,
+    anonymousKey: `ip:${remoteAddress || connectionId}`,
     isAlive: true,
     processedActionIds: new Set(),
   })

@@ -35,6 +35,21 @@ export const truncateGrapheme = (text: string, max: number): string => {
   return result.join('')
 }
 
+/** 按字素（视觉字符）计数，与 truncateGrapheme 同口径；环境不支持 Intl.Segmenter 时回退到码点计数。 */
+export const graphemeLength = (text: string): number => {
+  if (!segmenter) return Array.from(text).length
+  return Array.from(segmenter.segment(text)).length
+}
+
+// Unicode 扩展字素没有固定码元上界（组合符可无限叠加），不能用码元数反推字素上限。
+// 这里只提供一个远高于正常输入长度的防滥用码元上限，避免极端粘贴拖垮输入处理；
+// 真正的字素数量始终由受控输入的 truncateGrapheme 归一化。
+export const MAX_INPUT_UTF16_UNITS = 32768
+
+/** 受控字素输入框的防滥用 maxLength 码元上限；字素截断以 truncateGrapheme 为唯一口径。 */
+export const maxLengthForGraphemes = (maxGraphemes: number): number =>
+  maxGraphemes > 0 ? MAX_INPUT_UTF16_UNITS : 0
+
 /** 裁剪并按码点截断为普通昵称 / 名称，空白结果回退 fallback。 */
 export const normalizeDisplayName = (
   value: unknown,

@@ -209,10 +209,18 @@ export const applyMove = (state: GameState, move: Move): ApplyResult => {
   }
 
   if (next.winner === null && next.noCaptureMoves >= 70) {
-    next.winner = 'draw'
+    // 先结算下一家无子可走淘汰与胜负；若未分出胜负再按 70 步判和。
+    // 没有需要淘汰的座位时保持原回合座位，避免和棋额外推进回合。
+    const nextAlive = nextAliveSeat(next.turn, next.eliminated)
+    if (nextAlive !== null && !hasAnyLegalMove(next, nextAlive)) {
+      settleTurn(next)
+      if (next.winner === null) next.winner = 'draw'
+    } else {
+      next.winner = 'draw'
+    }
+  } else if (next.winner === null) {
+    settleTurn(next)
   }
-
-  if (next.winner === null) settleTurn(next)
 
   return { state: next, record: next.record as MoveRecord }
 }

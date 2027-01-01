@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -207,6 +207,28 @@ describe('SQLite 联机持久化', () => {
     db.exec('DROP TRIGGER fail_update')
     db.close()
     expect(store.saveNow(provider)).toBe(true)
+  })
+
+  it('数据库路径不可打开时 saveNow 返回 false，正常路径仍返回 true（R3B-05）', () => {
+    const dir = makeDir()
+    // 把 junqi.sqlite 占成目录使 SQLite 初始化失败、持久化降级禁用
+    mkdirSync(join(dir, 'junqi.sqlite'))
+    const failing = openStore(dir, 0)
+    const provider = () => ({
+      schemaVersion: PERSIST_SCHEMA_VERSION,
+      rulesVersion: RULES_VERSION,
+      rooms: [],
+      ratings: {},
+    })
+    expect(failing.saveNow(provider)).toBe(false)
+    expect(failing.flush()).toBe(false)
+    failing.close()
+    // 主动 close 后 flush 维持既有成功语义，不误报失败
+    expect(failing.flush()).toBe(true)
+
+    const okDir = makeDir()
+    const healthy = openStore(okDir, 0)
+    expect(healthy.saveNow(provider)).toBe(true)
   })
 
   it('事务失败后保留脏快照，下次 flush 自动重试', () => {

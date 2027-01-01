@@ -28,7 +28,7 @@ const BOMB_APPROACH_BONUS = 5.5
 const BOMB_CONFIDENCE_ATTACK = 0.6
 
 // 高疑似炸弹：除绝对概率外，也识别敌方后场未移动过的典型炸弹位
-// （当前暗子信念对后排静止暗子的炸弹概率约 0.1～0.12，但位置先验明确指向炸弹）
+// （隐藏军旗收口为 1 后，暗子信念对后排静止暗子的炸弹概率约 0.08～0.12，但位置先验明确指向炸弹）
 const isHighBombSuspicionNode = (
   nodeId: string,
   belief: BeliefModel,
@@ -36,7 +36,7 @@ const isHighBombSuspicionNode = (
   bombProbability: number,
 ): boolean => {
   if (bombProbability >= HIGH_BOMB_PROBABILITY) return true
-  if (bombProbability < 0.1) return false
+  if (bombProbability < 0.08) return false
   const node = nodesById[nodeId]
   if (!node || node.seat !== targetOwner) return false
   if (node.r < 2 || node.r > 4) return false
@@ -662,7 +662,7 @@ export const tacticalBonus = (
       score -= estimate.mineProbability * PIECE_VALUE[attacker.type] * risk
     }
     // 疑似炸弹按交换价值处理：小棋换炸弹是赚的，大子换炸弹是亏的
-    if (estimate.bombProbability > 0.1) {
+    if (estimate.bombProbability > 0.08) {
       const attackerValue = PIECE_VALUE[attacker.type]
       const trade = PIECE_VALUE.bomb - attackerValue
       score += estimate.bombProbability * trade * (trade > 0 ? 0.8 : 1.5)

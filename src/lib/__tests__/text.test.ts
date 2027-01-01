@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   cleanRoomCode,
+  MAX_COMMENT_LENGTH,
+  MAX_PLAYER_NAME_LENGTH,
+  maxLengthForGraphemes,
   normalizeDisplayName,
   normalizePlayerNames,
   normalizeTimestamp,
@@ -25,6 +28,16 @@ describe('截断工具', () => {
     expect(normalizeDisplayName('   ', 8, '默认')).toBe('默认')
     expect(normalizeDisplayName(123, 8, '默认')).toBe('默认')
     expect(normalizeDisplayName('甲乙丙丁戊己庚辛壬癸', 8, '默认')).toBe('甲乙丙丁戊己庚辛')
+  })
+
+  it('maxLengthForGraphemes 只作防滥用码元上限，不截断 65 码元的合法组合字素', () => {
+    const stacked = 'a' + '\u0301'.repeat(64)
+    const eight = stacked.repeat(MAX_PLAYER_NAME_LENGTH)
+    const comment = stacked.repeat(MAX_COMMENT_LENGTH)
+    expect(truncateGrapheme(eight, MAX_PLAYER_NAME_LENGTH)).toBe(eight)
+    expect(truncateGrapheme(comment, MAX_COMMENT_LENGTH)).toBe(comment)
+    expect(maxLengthForGraphemes(MAX_PLAYER_NAME_LENGTH)).toBeGreaterThanOrEqual(eight.length)
+    expect(maxLengthForGraphemes(MAX_COMMENT_LENGTH)).toBeGreaterThanOrEqual(comment.length)
   })
 })
 

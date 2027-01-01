@@ -152,9 +152,66 @@ export const applyFast = (state: GameState, move: Move): GameState => {
     }
   }
 
-  if (next.winner === null && next.noCaptureMoves >= 70) next.winner = 'draw'
+  if (next.winner === null && next.noCaptureMoves >= 70) {
+    // 与正式引擎一致：下一家无棋可走时先结算淘汰 / 胜负，未分胜负再判和；
+    // 否则保持原回合座位直接判和。
+    const nextAlive = nextAliveTurn(next.turn, next.eliminated)
+    if (getAllLegalMoves(next, nextAlive).length === 0) {
+      settleFastTurn(next)
+      if (next.winner === null) next.winner = 'draw'
+    } else {
+      next.winner = 'draw'
+    }
+  } else if (next.winner === null) {
+    settleFastTurn(next)
+  }
+  return next
+}
+
+// 与正式引擎一致：淘汰指定座位并移除其全部棋子，再从给定回合起结算无棋可走座位与胜负
+export const settleAfterElimination = (
+  state: GameState,
+  seat: Seat,
+  turn: Seat = state.turn,
+): GameState => {
+  const next = cloneFastState(state)
+  next.turn = turn
+  if (!next.eliminated[seat]) eliminateFastPlayer(next, seat)
   if (next.winner === null) settleFastTurn(next)
   return next
+}
+
+export interface SimulatedMove {
+  state: GameState
+  flagCaptured: boolean
+  capturedFlagOwner: Seat | null
+  changed: boolean
+}
+
+// AI 轻量推演走子：与 applyFast / 正式引擎一致地处理夺旗淘汰、无棋可走淘汰与终局判定
+export const simulateMoveForEval = (
+  game: GameState,
+  board: Board,
+  move: Move,
+): SimulatedMove => {
+  const attacker = board[move.from]
+  if (!attacker) {
+    return {
+      state: { ...game, board },
+      flagCaptured: false,
+      capturedFlagOwner: null,
+      changed: false,
+    }
+  }
+  const defender = board[move.to] ?? null
+  const result = resolveCombat(attacker, defender)
+  const flagCaptured =
+    result.outcome === 'flagCaptured' ||
+    (result.outcome === 'bothDie' && defender?.type === 'flag')
+  const capturedFlagOwner = flagCaptured ? (defender?.owner ?? null) : null
+  // 按走子方回合推进，保证后续 settleTurn 与真实引擎从同一座位开始轮转
+  const state = applyFast({ ...game, board, turn: attacker.owner }, move)
+  return { state, flagCaptured, capturedFlagOwner, changed: true }
 }
 
 const terminalScore = (state: GameState, seat: Seat): number | null => {
@@ -353,40 +410,6 @@ const PUCT_INTERNAL_EVAL_SCALE = 0.4
 const ROOT_THREAT_TOP_MOVES = 12
 const PRIOR_FLAG_CAPTURE_BONUS = 5000
 
-// 仅用于先验评估的轻量走子：不推进回合 / 出局结算，避免为每个候选着法枚举下一方全部合法着法
-const simulateBoardForEval = (
-  board: Board,
-  move: Move,
-): { board: Board; flagCaptured: boolean; changed: boolean } => {
-  const next: Board = { ...board }
-  const attacker = next[move.from]
-  if (!attacker) return { board: next, flagCaptured: false, changed: false }
-  const defender = next[move.to]
-  const result = resolveCombat(attacker, defender)
-  switch (result.outcome) {
-    case 'move':
-    case 'attackerWins':
-      next[move.to] = attacker
-      next[move.from] = null
-      break
-    case 'flagCaptured':
-      next[move.to] = attacker
-      next[move.from] = null
-      return { board: next, flagCaptured: true, changed: true }
-    case 'defenderWins':
-      next[move.from] = null
-      break
-    case 'bothDie':
-      next[move.from] = null
-      next[move.to] = null
-      if (defender?.type === 'flag') {
-        return { board: next, flagCaptured: true, changed: true }
-      }
-      break
-  }
-  return { board: next, flagCaptured: false, changed: true }
-}
-
 const scorePuctMoveCandidates = (
   state: GameState,
   legalMoves: Move[],
@@ -404,13 +427,14 @@ const scorePuctMoveCandidates = (
     const mover = state.turn
     const baseEval = evaluateForSeat(state, mover, tuning)
     for (let index = 0; index < evalLimit; index += 1) {
-      const simulation = simulateBoardForEval(state.board, scored[index].move)
+      const simulation = simulateMoveForEval(state, state.board, scored[index].move)
       let delta = 0
-      if (simulation.flagCaptured) {
+      if (simulation.state.winner !== null) {
+        delta = (terminalScore(simulation.state, mover) ?? 0) - baseEval
+      } else if (simulation.flagCaptured) {
         delta = 500
       } else if (simulation.changed) {
-        delta =
-          evaluateForSeat({ ...state, board: simulation.board }, mover, tuning) - baseEval
+        delta = evaluateForSeat(simulation.state, mover, tuning) - baseEval
       }
       scored[index].prior += delta * tuning.rootEvalPriorWeight * PUCT_INTERNAL_EVAL_SCALE
     }
@@ -444,13 +468,13 @@ export const rootPriorScores = (
       let deltaTotal = 0
       for (let index = 0; index < evalStates.length; index += 1) {
         const state = evalStates[index]
-        const simulation = simulateBoardForEval(state.board, move)
-        if (simulation.flagCaptured) {
+        const simulation = simulateMoveForEval(state, state.board, move)
+        if (simulation.state.winner !== null) {
+          deltaTotal += (terminalScore(simulation.state, seat) ?? 0) - baseEvals[index]
+        } else if (simulation.flagCaptured) {
           deltaTotal += PRIOR_FLAG_CAPTURE_BONUS
         } else if (simulation.changed) {
-          deltaTotal +=
-            evaluateForSeat({ ...state, board: simulation.board }, seat, tuning) -
-            baseEvals[index]
+          deltaTotal += evaluateForSeat(simulation.state, seat, tuning) - baseEvals[index]
         }
       }
       prior += (deltaTotal / evalStates.length) * tuning.rootEvalPriorWeight
@@ -488,10 +512,10 @@ export const refineRootThreats = (
     let loss = 0
     let valid = 0
     for (const board of threatBoards) {
-      const simulation = simulateBoardForEval(board, moves[index])
-      // 已经夺旗获胜的着法不需要再防守
-      if (simulation.flagCaptured) continue
-      loss += analyzeThreats(game, seat, simulation.board).loss
+      const simulation = simulateMoveForEval(game, board, moves[index])
+      // 走子后已终局（夺旗或结算无棋可走淘汰）不再需要防守修正；单旗被夺仍继续评估威胁
+      if (simulation.state.winner !== null) continue
+      loss += analyzeThreats(simulation.state, seat, simulation.state.board).loss
       valid += 1
     }
     if (valid > 0) priors[index] -= (loss / valid) * tuning.rootThreatWeight
@@ -784,7 +808,7 @@ export const chooseMcts = (
   const forcedCapture = moves.map(
     (move) =>
       flagNodeSet.has(move.to) &&
-      priorBoards.some((board) => simulateBoardForEval(board, move).flagCaptured),
+      priorBoards.some((board) => simulateMoveForEval(game, board, move).flagCaptured),
   )
   const conversionKeys = new Set(
     moves
@@ -869,7 +893,10 @@ export const chooseMcts = (
 
   const worldCount = endgame ? tuning.mctsEndgameWorlds : tuning.mctsWorlds
   const maxDepth = endgame ? tuning.mctsEndgameDepth : tuning.mctsDepth
-  const worlds = sampleDistinctBoards(drawBoard, worldCount, belief)
+  const sampledWorlds = sampleDistinctBoards(drawBoard, worldCount, belief)
+  // 兜底：即使调用方传入异常世界数导致抽样为空，也保证至少有一个可推演世界
+  const worlds =
+    sampledWorlds.length > 0 ? sampledWorlds : [sampleBoardFromBelief(game, belief, rng)]
   // 置换表哈希包含完整抽样棋盘，多个粒子世界可以安全共用同一张表
   const table = new TranspositionTable(48_000)
 

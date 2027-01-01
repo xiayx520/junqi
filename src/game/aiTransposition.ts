@@ -74,7 +74,10 @@ export const hashGameState = (state: GameState): number => {
   const winner = winnerKeys[winnerIndex]
   hi ^= winner.hi
   lo ^= winner.lo
-  const noCapture = noCaptureKeys[Math.max(0, Math.min(70, Math.trunc(state.noCaptureMoves)))]
+  const boundedCapture = Number.isFinite(state.noCaptureMoves)
+    ? Math.max(0, Math.min(70, Math.trunc(state.noCaptureMoves)))
+    : 0
+  const noCapture = noCaptureKeys[boundedCapture]
   hi ^= noCapture.hi
   lo ^= noCapture.lo
   return (hi & 0x1fffff) * 4294967296 + lo

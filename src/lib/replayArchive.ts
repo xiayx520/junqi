@@ -8,8 +8,8 @@ import {
 import {
   MAX_COMMENT_LENGTH,
   MAX_EVENT_TEXT_LENGTH,
+  MAX_PLAYER_NAME_LENGTH,
   MAX_REPLAY_NAME_LENGTH,
-  normalizePlayerNames,
   normalizeTimestamp,
   normalizeDisplayName,
   truncateGrapheme,
@@ -19,9 +19,10 @@ export const REPLAY_ARCHIVE_KEY = 'junqi.replays.v1'
 export const REPLAY_ARCHIVE_LIMIT = 12
 export const REPLAY_NAME_MAX_LENGTH = MAX_REPLAY_NAME_LENGTH
 // 导入复盘的安全上限：单文件体积与时间线帧数，避免超大文件进入内存 / 撑爆配额
-// 8MB 可覆盖 500 帧上限下漂亮打印导出的完整复盘（约 6.2MB），保证导出文件可再次回导
+// 8MB 单文件体积防线可覆盖数百帧漂亮打印导出的完整复盘（500 帧约 6.2MB），
+// 时间线帧数上限提高到 5000，避免长对局导出文件被帧数硬拒而无法回导
 export const MAX_IMPORT_FILE_BYTES = 8 * 1024 * 1024
-export const MAX_IMPORT_TIMELINE_FRAMES = 500
+export const MAX_IMPORT_TIMELINE_FRAMES = 5000
 
 export type ReplayArchiveMode = 'hotseat' | 'ai' | 'online' | 'import'
 export type ReplayArchiveWinner = Team | 'draw' | null
@@ -167,17 +168,54 @@ const normalizeTimeline = (raw: unknown): GameState[] | null => {
   return timeline
 }
 
+// 归档玩家名按座位下标对齐：固定 4 位、逐座位截断，空位保留 ''，非数组回退 4 个空占位。
+// 旧版压缩格式（非 4 长度，已过滤空位）按时间线推断出的参赛座位顺序依次填入。
+export const normalizeSeatPlayerNames = (
+  raw: unknown,
+  timeline?: readonly GameState[],
+): string[] => {
+  if (!Array.isArray(raw)) return ['', '', '', '']
+  const sanitize = (value: unknown): string =>
+    typeof value === 'string' ? truncateGrapheme(value.trim(), MAX_PLAYER_NAME_LENGTH) : ''
+  const isLegacyCompact =
+    raw.length !== 4 &&
+    raw.every((value) => typeof value === 'string' && value.trim() !== '')
+  if (!isLegacyCompact) {
+    return [0, 1, 2, 3].map((seat) => sanitize(raw[seat]))
+  }
+  const names = raw.slice(0, 4).map(sanitize).filter((name) => name !== '')
+  const first = timeline && timeline.length > 0 ? timeline[0] : undefined
+  const inferred = participantsFromFirstFrame(first)
+  const order = inferred && inferred.length > 0 ? inferred : [...SEATS]
+  const result = ['', '', '', '']
+  let index = 0
+  for (const seat of order) {
+    if (index >= names.length) break
+    result[seat] = names[index] as string
+    index += 1
+  }
+  for (const seat of SEATS) {
+    if (index >= names.length) break
+    if (result[seat] === '') {
+      result[seat] = names[index] as string
+      index += 1
+    }
+  }
+  return result
+}
+
 const normalizeEntry = (raw: unknown): ArchivedReplay | null => {
   if (!isRecord(raw)) return null
   if (typeof raw.id !== 'string' || !raw.id.trim()) return null
-  const timeline = normalizeTimeline(raw.timeline)
-  if (!timeline) return null
+  const rawTimeline = normalizeTimeline(raw.timeline)
+  if (!rawTimeline) return null
+  const timeline = fillMissingParticipants(rawTimeline)
   const createdAt = normalizeTimestamp(raw.createdAt) ?? 0
   const mode =
     typeof raw.mode === 'string' && (MODES as readonly string[]).includes(raw.mode)
       ? (raw.mode as ReplayArchiveMode)
       : 'hotseat'
-  const playerNames = normalizePlayerNames(raw.playerNames)
+  const playerNames = normalizeSeatPlayerNames(raw.playerNames, timeline)
   const events = normalizeArchiveEvents(raw.events, timeline.length - 1)
   const maxStep = timeline.length - 1
   const entry: ArchivedReplay = {
@@ -279,7 +317,7 @@ export const createArchivedReplay = (
     ),
     createdAt,
     mode: input.mode,
-    playerNames: normalizePlayerNames(input.playerNames),
+    playerNames: normalizeSeatPlayerNames(input.playerNames, input.timeline),
     moveCount: Math.max(0, Math.round(input.moveCount)),
     winner: normalizeArchiveWinner(input.winner),
     favorite: input.favorite === true,
@@ -343,6 +381,10 @@ const teamsFromTimeline = (
 
 const participantsFromFirstFrame = (first: GameState | undefined): Seat[] | null => {
   if (!first || !first.board) return null
+  if (first.participants) {
+    const explicit = SEATS.filter((seat) => first.participants?.[seat])
+    return explicit.length > 0 ? explicit : null
+  }
   const withPieces = new Set<Seat>()
   for (const piece of Object.values(first.board)) {
     if (piece) withPieces.add(piece.owner)
@@ -351,6 +393,16 @@ const participantsFromFirstFrame = (first: GameState | undefined): Seat[] | null
     (seat) => withPieces.has(seat) || first.eliminated?.[seat] !== true,
   )
   return participants.length > 0 ? participants : null
+}
+
+const fillMissingParticipants = (timeline: GameState[]): GameState[] => {
+  const participants = participantsFromFirstFrame(timeline[0])
+  if (!participants) return timeline
+  const record = { 0: false, 1: false, 2: false, 3: false } as Record<Seat, boolean>
+  for (const seat of participants) record[seat] = true
+  return timeline.map((frame) =>
+    frame.participants ? frame : { ...frame, participants: { ...record } },
+  )
 }
 
 // 兼容缺少时间线的旧归档 / 双人局记录：恰为对位两座有名字、另两座为空字符串时按座位顺序分属两队

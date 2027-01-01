@@ -19,6 +19,7 @@ scope.onmessage = (event) => {
       records: request.records,
       layoutPrior: request.layoutPrior,
       layoutPriorSeats: request.layoutPriorSeats,
+      tuning: request.tuning,
     })
     scope.postMessage({
       id: request.id,

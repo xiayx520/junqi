@@ -12,9 +12,8 @@ import type {
   VisibilityMode,
 } from '../game/types'
 import { RULES_VERSION } from '../net/protocol'
-import { isReplayEventKind } from '../game/replayAnalysis'
+import { isReplayEventKind, type ReplayEvent } from '../game/replayAnalysis'
 import { normalizeTimestamp } from './text'
-import type { HandoffState, ReplayEvent } from '../store/gameStore'
 
 export const AUTOSAVE_KEY = 'junqi.autosave.v1'
 export const AUTOSAVE_SCHEMA_VERSION = 1
@@ -29,6 +28,13 @@ export interface LocalBattleSettings {
   autoRotate: boolean
   aiDifficulty: AiDifficulty
   aiTimeBudgetMs: number
+}
+
+export interface HandoffState {
+  seat: Seat
+  kind: 'setup' | 'play'
+  // 设置中切换明暗度生成的同回合交接：关闭幕布后按已消耗时间继续原回合剩余时间
+  resumeElapsedMs?: number
 }
 
 export interface LocalAutosave {
@@ -48,6 +54,8 @@ export interface LocalAutosave {
   handoff: HandoffState | null
   paused: boolean
   turnRemainingMs: number
+  // 写入时回合时钟是否因本地弹窗冻结；旧存档无此字段按时钟仍在走处理
+  clockFrozen?: boolean
   // 本局实例标识：跨标签页识别自动存档是否属于当前对局，避免静默覆盖其他标签页的进度
   instanceId?: string
   // 写入该存档的浏览器标签页标识（sessionStorage 级），用于检测跨标签页存档冲突
@@ -145,6 +153,9 @@ export const isGameState = (value: unknown): value is GameState => {
     if (!isRecord(teams) || !SEATS.every((seat) => teams[seat] === 0 || teams[seat] === 1)) {
       return false
     }
+  }
+  if (value.participants !== undefined && !isSeatBooleanRecord(value.participants)) {
+    return false
   }
   return true
 }
@@ -276,16 +287,41 @@ const validateAutosave = (raw: unknown): LocalAutosave | null => {
       return null
     }
     handoff = { seat: raw.handoff.seat, kind: 'play' }
+    if (
+      typeof raw.handoff.resumeElapsedMs === 'number' &&
+      Number.isFinite(raw.handoff.resumeElapsedMs)
+    ) {
+      handoff.resumeElapsedMs = Math.max(
+        0,
+        Math.min(LOCAL_TURN_MS, raw.handoff.resumeElapsedMs),
+      )
+    }
   }
   const paused = !handoff && raw.paused === true
-  const remaining =
+  const clockFrozen = raw.clockFrozen === true
+  const savedAt = normalizeTimestamp(raw.savedAt) ?? 0
+  const storedRemaining =
     typeof raw.turnRemainingMs === 'number' && Number.isFinite(raw.turnRemainingMs)
       ? Math.max(0, Math.min(LOCAL_TURN_MS, raw.turnRemainingMs))
       : LOCAL_TURN_MS
+  // 交接中按已消耗时间还原剩余；暂停 / 弹窗冻结 / 交接存档保持冻结语义；
+  // 其余（含旧存档缺少 clockFrozen）按时钟一直在走，按距 savedAt 的流逝时间扣减
+  let turnRemainingMs: number
+  if (handoff) {
+    turnRemainingMs = Math.max(0, LOCAL_TURN_MS - (handoff.resumeElapsedMs ?? 0))
+  } else if (paused || clockFrozen) {
+    turnRemainingMs = storedRemaining
+  } else {
+    const elapsedSinceSave = Math.max(0, Date.now() - savedAt)
+    turnRemainingMs = Math.max(
+      0,
+      Math.min(LOCAL_TURN_MS, storedRemaining - elapsedSinceSave),
+    )
+  }
   const record: LocalAutosave = {
     schemaVersion: AUTOSAVE_SCHEMA_VERSION,
     rulesVersion: RULES_VERSION,
-    savedAt: normalizeTimestamp(raw.savedAt) ?? 0,
+    savedAt,
     mode,
     battleSettings,
     game: raw.game,
@@ -300,8 +336,9 @@ const validateAutosave = (raw: unknown): LocalAutosave | null => {
     perspective: raw.perspective,
     handoff,
     paused,
-    turnRemainingMs: handoff ? LOCAL_TURN_MS : remaining,
+    turnRemainingMs,
   }
+  if (clockFrozen) record.clockFrozen = true
   if (typeof raw.instanceId === 'string' && raw.instanceId.trim()) {
     record.instanceId = raw.instanceId.trim()
   }

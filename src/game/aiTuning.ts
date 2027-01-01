@@ -68,10 +68,88 @@ export const DEFAULT_AI_TUNING: AiTuning = {
   mctsMaxIterations: 4000,
 }
 
-export const resolveTuning = (overrides?: Partial<AiTuning>): AiTuning => ({
-  ...DEFAULT_AI_TUNING,
-  ...overrides,
-})
+const resolveWeight = (value: unknown, fallback: number): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return fallback
+  return value
+}
+
+const resolveCount = (
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min) return fallback
+  return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+// 统一校验调参覆盖：非有限值或语义不合理的值回退默认，计数类取整并限制上限，
+// 合法自定义值（包括 0 权重、endgameSearchMaxPieces=0 等有意义的 0）原样保留。
+export const resolveTuning = (overrides?: Partial<AiTuning>): AiTuning => {
+  const base = DEFAULT_AI_TUNING
+  const raw = overrides ?? {}
+  return {
+    openingWeight: resolveWeight(raw.openingWeight, base.openingWeight),
+    endgameKnowledgeWeight: resolveWeight(raw.endgameKnowledgeWeight, base.endgameKnowledgeWeight),
+    tacticalWeight: resolveWeight(raw.tacticalWeight, base.tacticalWeight),
+    styleWeight: resolveWeight(raw.styleWeight, base.styleWeight),
+    campValueWeight: resolveWeight(raw.campValueWeight, base.campValueWeight),
+    flagDefenseWeight: resolveWeight(raw.flagDefenseWeight, base.flagDefenseWeight),
+    attackObjectiveWeight: resolveWeight(raw.attackObjectiveWeight, base.attackObjectiveWeight),
+    positionWeight: resolveWeight(raw.positionWeight, base.positionWeight),
+    rootEvalPriorWeight: resolveWeight(raw.rootEvalPriorWeight, base.rootEvalPriorWeight),
+    rootThreatWeight: resolveWeight(raw.rootThreatWeight, base.rootThreatWeight),
+    endgameKnowledgeMaxMovablePieces: resolveCount(
+      raw.endgameKnowledgeMaxMovablePieces,
+      base.endgameKnowledgeMaxMovablePieces,
+      0,
+      100,
+    ),
+    endgameSearchMaxPieces: resolveCount(
+      raw.endgameSearchMaxPieces,
+      base.endgameSearchMaxPieces,
+      0,
+      100,
+    ),
+    endgameHeuristicSamples: resolveCount(
+      raw.endgameHeuristicSamples,
+      base.endgameHeuristicSamples,
+      1,
+      200,
+    ),
+    endgameShallowSamples: resolveCount(
+      raw.endgameShallowSamples,
+      base.endgameShallowSamples,
+      1,
+      200,
+    ),
+    endgameShallowTopMoves: resolveCount(
+      raw.endgameShallowTopMoves,
+      base.endgameShallowTopMoves,
+      1,
+      200,
+    ),
+    endgameShallowReplies: resolveCount(
+      raw.endgameShallowReplies,
+      base.endgameShallowReplies,
+      1,
+      200,
+    ),
+    quiescenceDepth: resolveCount(raw.quiescenceDepth, base.quiescenceDepth, 1, 16),
+    quiescenceEndgameDepth: resolveCount(
+      raw.quiescenceEndgameDepth,
+      base.quiescenceEndgameDepth,
+      1,
+      16,
+    ),
+    mctsC: resolveWeight(raw.mctsC, base.mctsC),
+    mctsDepth: resolveCount(raw.mctsDepth, base.mctsDepth, 1, 16),
+    mctsEndgameDepth: resolveCount(raw.mctsEndgameDepth, base.mctsEndgameDepth, 1, 16),
+    mctsWorlds: resolveCount(raw.mctsWorlds, base.mctsWorlds, 1, 64),
+    mctsEndgameWorlds: resolveCount(raw.mctsEndgameWorlds, base.mctsEndgameWorlds, 1, 64),
+    mctsMaxIterations: resolveCount(raw.mctsMaxIterations, base.mctsMaxIterations, 1, 200_000),
+  }
+}
 
 // 知识规则分组：用于规则归类、分组上限与后续分项调参
 export type KnowledgeCategory =

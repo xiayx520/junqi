@@ -1,6 +1,7 @@
 import { nodesById } from '../src/game/board.ts'
 import { PIECE_DEFS } from '../src/game/pieces.ts'
 import type { Layout, Seat, VisibilityMode } from '../src/game/types.ts'
+import { graphemeLength, MAX_COMMENT_LENGTH, MAX_INPUT_UTF16_UNITS, MAX_PLAYER_NAME_LENGTH } from '../src/lib/text.ts'
 import type { ClientMessage } from '../src/net/protocol.ts'
 
 type MessageObject = Record<string, unknown>
@@ -11,6 +12,18 @@ const isObject = (value: unknown): value is MessageObject =>
 const isString = (value: unknown, maxLength: number, allowEmpty = true): value is string =>
   typeof value === 'string' &&
   value.length <= maxLength &&
+  (allowEmpty || value.trim().length > 0)
+
+// 与客户端受控输入共用同一防滥用码元上限，字素数量仍是唯一长度口径：
+// 客户端允许的组合序列不会被服务端按码元误拒，同时仍拒绝无限长的异常载荷。
+const isGraphemeString = (
+  value: unknown,
+  maxGraphemes: number,
+  allowEmpty = true,
+): value is string =>
+  typeof value === 'string' &&
+  value.length <= MAX_INPUT_UTF16_UNITS &&
+  graphemeLength(value) <= maxGraphemes &&
   (allowEmpty || value.trim().length > 0)
 
 const isInteger = (value: unknown): value is number =>
@@ -60,7 +73,7 @@ const parseMessageObject = (value: MessageObject): ClientMessage | null => {
   switch (value.type) {
     case 'create':
       if (
-        !isString(value.name, 64) ||
+        !isGraphemeString(value.name, MAX_PLAYER_NAME_LENGTH) ||
         !isVisibility(value.visibility) ||
         !isString(value.token, 64) ||
         !isInteger(value.version)
@@ -77,7 +90,7 @@ const parseMessageObject = (value: MessageObject): ClientMessage | null => {
     case 'join':
       if (
         !isString(value.roomId, 16, false) ||
-        !isString(value.name, 64) ||
+        !isGraphemeString(value.name, MAX_PLAYER_NAME_LENGTH) ||
         !isString(value.token, 64, false) ||
         !isInteger(value.version) ||
         (value.spectate !== undefined && typeof value.spectate !== 'boolean')
@@ -93,9 +106,13 @@ const parseMessageObject = (value: MessageObject): ClientMessage | null => {
         spectate: value.spectate as boolean | undefined,
       }
     case 'chat':
-      return isString(value.text, 200) ? { type: 'chat', text: value.text } : null
+      return isGraphemeString(value.text, MAX_COMMENT_LENGTH)
+        ? { type: 'chat', text: value.text }
+        : null
     case 'rename':
-      return isString(value.name, 64) ? { type: 'rename', name: value.name } : null
+      return isGraphemeString(value.name, MAX_PLAYER_NAME_LENGTH)
+        ? { type: 'rename', name: value.name }
+        : null
     case 'swap-request':
       return isSeat(value.targetSeat) ? { type: 'swap-request', targetSeat: value.targetSeat } : null
     case 'swap-response':

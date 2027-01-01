@@ -5,6 +5,7 @@ import type { MoveRecord, Piece, Seat, Team, VisibilityMode } from './types'
 export interface VisibilityContext {
   eliminated?: Record<Seat, boolean>
   teams?: Record<Seat, Team>
+  participants?: Record<Seat, boolean>
   // 联机旁观进行中：viewer=null 也不代表全知，仅保留公开信息；结算复盘时不设置
   publicOnly?: boolean
 }
@@ -16,12 +17,31 @@ const teammatesOf = (seat: Seat, teams?: Record<Seat, Team>): Seat[] => {
   )
 }
 
-// 双明的可见范围：队友 + 对位座位。
-// 四人局对位就是队友；对位双人局里对位是对手，但房间选择双明即表示双方明棋。
-const partnerSeatsOf = (seat: Seat, teams?: Record<Seat, Team>): Seat[] => {
-  const seats = new Set<Seat>([partnerOf(seat)])
-  for (const teammate of teammatesOf(seat, teams)) seats.add(teammate)
-  return [...seats]
+const aliveSeatsOf = (context?: VisibilityContext): Seat[] => {
+  const eliminated = context?.eliminated
+  if (!eliminated) return []
+  return ([0, 1, 2, 3] as Seat[]).filter(
+    (seat) => !eliminated[seat] && context?.participants?.[seat] !== false,
+  )
+}
+
+// 双明的可见范围：按实际 teams 显示队友；对位座位仅在“对位双人局”中额外可见。
+// 对位双人局的两名参赛者互为对位且其余座位出局，双方互相明棋；
+// 自定义 3:1 或 2:2 阵营里对位可能是敌人，不能按固定对位亮棋。
+const partnerSeatsOf = (seat: Seat, context?: VisibilityContext): Seat[] => {
+  const seats = teammatesOf(seat, context?.teams)
+  const partner = partnerOf(seat)
+  if (!seats.includes(partner)) {
+    const alive = aliveSeatsOf(context)
+    if (
+      alive.length === 2 &&
+      alive.includes(seat) &&
+      alive.find((item) => item !== seat) === partner
+    ) {
+      seats.push(partner)
+    }
+  }
+  return seats
 }
 
 export const visibleSeats = (
@@ -34,7 +54,7 @@ export const visibleSeats = (
   if (viewer === null) return null
   const seats = new Set<Seat>([viewer])
   if (visibility === 'partner') {
-    for (const partner of partnerSeatsOf(viewer, context?.teams)) seats.add(partner)
+    for (const partner of partnerSeatsOf(viewer, context)) seats.add(partner)
   }
   // 暗棋模式下自己出局后，队友的棋子对本家明牌
   if (context?.eliminated?.[viewer]) {

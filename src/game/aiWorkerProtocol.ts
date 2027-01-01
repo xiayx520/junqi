@@ -1,4 +1,5 @@
 import type { LayoutPriorMode } from './aiBelief.ts'
+import type { AiTuning } from './aiTuning.ts'
 import type {
   AiDifficulty,
   GameState,
@@ -18,6 +19,7 @@ export interface AiWorkerRequest {
   records: MoveRecord[]
   layoutPrior?: LayoutPriorMode
   layoutPriorSeats?: Seat[]
+  tuning?: Partial<AiTuning>
 }
 
 export interface AiWorkerResponse {

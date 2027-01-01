@@ -92,3 +92,27 @@ describe('WebSocket 客户端消息运行时校验', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'layout', layout: oversized }))).toBeNull()
   })
 })
+
+describe('R5B-03 服务端文本按字素校验', () => {
+  const family = '👨‍👩‍👧‍👦'
+
+  it('接受按字素上限发出的组合 emoji 昵称与聊天', () => {
+    const name = family.repeat(8)
+    expect(parseClientMessage(JSON.stringify({ type: 'create', name, visibility: 'open', token: 't', version: RULES_VERSION }))).not.toBeNull()
+    expect(parseClientMessage(JSON.stringify({ type: 'join', roomId: 'ABCD', name, token: 't', version: RULES_VERSION }))).not.toBeNull()
+    expect(parseClientMessage(JSON.stringify({ type: 'rename', name }))).not.toBeNull()
+    const chat = family.repeat(30)
+    expect(parseClientMessage(JSON.stringify({ type: 'chat', text: chat }))).not.toBeNull()
+    expect(parseClientMessage(JSON.stringify({ type: 'chat', text: family.repeat(200) }))).not.toBeNull()
+  })
+
+  it('超字素上限或超大码元载荷仍被拒绝，非用户文本字段保持原限长', () => {
+    expect(parseClientMessage(JSON.stringify({ type: 'create', name: family.repeat(9), visibility: 'open', token: 't', version: RULES_VERSION }))).toBeNull()
+    expect(parseClientMessage(JSON.stringify({ type: 'rename', name: '😀'.repeat(9) }))).toBeNull()
+    expect(parseClientMessage(JSON.stringify({ type: 'chat', text: family.repeat(201) }))).toBeNull()
+    expect(parseClientMessage(JSON.stringify({ type: 'chat', text: 'x'.repeat(200 * 64 + 1) }))).toBeNull()
+    expect(parseClientMessage(JSON.stringify({ type: 'join', roomId: 'A'.repeat(17), name: '甲', token: 't', version: RULES_VERSION }))).toBeNull()
+    expect(parseClientMessage(JSON.stringify({ type: 'create', name: '甲', visibility: 'open', token: 't'.repeat(65), version: RULES_VERSION }))).toBeNull()
+    expect(parseClientMessage(JSON.stringify({ type: 'move', from: 'a', to: 'b', actionId: 'x'.repeat(65) }))).toBeNull()
+  })
+})

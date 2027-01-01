@@ -564,6 +564,18 @@ html[data-theme='fieldHQ'] .quick-chat-head {
   color: #f0dfb2;
 }
 
+html[data-theme='fieldHQ'] .quick-chat-close {
+  color: #f0dfb2;
+}
+
+html[data-theme='fieldHQ'] .quick-chat-close:hover {
+  color: #fff3d0;
+}
+
+html[data-theme='fieldHQ'] .layout-info span {
+  color: #eef2e1;
+}
+
 html[data-theme='fieldHQ'] .btn-orange,
 html[data-theme='fieldHQ'] .btn-green,
 html[data-theme='fieldHQ'] .btn-gold {
@@ -721,12 +733,104 @@ html[data-theme='fieldHQ'] .acting-arrow path {
   fill: #f0ba58;
 }
 
+/* 标记面板与角色台词气泡 */
+html[data-theme='fieldHQ'] .mark-picker-backdrop {
+  background: transparent;
+}
+
+html[data-theme='fieldHQ'] .mark-picker {
+  border-color: #a68a55;
+  background: linear-gradient(180deg, #3b4740 0%, #26302b 48%, #161d19 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 205, 0.14),
+    0 16px 36px rgba(0, 0, 0, 0.7);
+  color: #f0e6c8;
+}
+
+html[data-theme='fieldHQ'] .mark-picker-head {
+  border-bottom-color: rgba(190, 176, 134, 0.42);
+  background: linear-gradient(180deg, rgba(86, 104, 91, 0.95), rgba(42, 53, 46, 0.95));
+}
+
+html[data-theme='fieldHQ'] .mark-picker-close {
+  color: #d8cba4;
+}
+
+html[data-theme='fieldHQ'] .mark-picker-close:hover {
+  color: #fff0c4;
+}
+
+html[data-theme='fieldHQ'] .mark-symbol-btn {
+  border-color: rgba(190, 176, 134, 0.3);
+  background: rgba(16, 22, 18, 0.6);
+  color: #ffc06b;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+html[data-theme='fieldHQ'] .mark-symbol-btn:hover {
+  background: rgba(74, 86, 70, 0.65);
+}
+
+html[data-theme='fieldHQ'] .mark-bar-btn {
+  border-color: rgba(190, 176, 134, 0.3);
+  background: rgba(16, 22, 18, 0.6);
+}
+
+html[data-theme='fieldHQ'] .mark-bar-btn i {
+  background: linear-gradient(90deg, #ffe8b0, #c58b3f);
+}
+
+html[data-theme='fieldHQ'] .mark-rank-btn {
+  border-color: #b99a5d;
+  background: linear-gradient(180deg, #7d6535, #4c3d21 70%, #322814);
+  color: #ffe1a1;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.7);
+  box-shadow: inset 0 1px 0 rgba(255, 238, 190, 0.22);
+}
+
+html[data-theme='fieldHQ'] .mark-symbol-btn.active,
+html[data-theme='fieldHQ'] .mark-bar-btn.active,
+html[data-theme='fieldHQ'] .mark-rank-btn.active {
+  border-color: #ffe08a;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 224, 138, 0.45),
+    0 0 8px rgba(255, 210, 110, 0.28);
+}
+
+html[data-theme='fieldHQ'] .mark-clear {
+  border-color: #93bf76;
+  background: linear-gradient(180deg, #4e6b40, #2b3d23);
+  color: #f2f7e8;
+  box-shadow: inset 0 1px 0 rgba(230, 247, 214, 0.3);
+}
+
+html[data-theme='fieldHQ'] .mark-hint {
+  color: #c4c4ad;
+}
+
+html[data-theme='fieldHQ'] .dialogue-bubble {
+  border-color: #a68a55;
+  background: linear-gradient(160deg, #3d493f 0%, #232b25 100%);
+  color: #f3e8c8;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 210, 0.22),
+    0 4px 12px rgba(0, 0, 0, 0.48);
+}
+
+html[data-theme='fieldHQ'] .dialogue-speaker {
+  color: #f0c36a;
+}
+
+html[data-theme='fieldHQ'] .dialogue-text {
+  color: #efe5c9;
+}
+
 /* 移动端与低性能降级 */
 html[data-theme='fieldHQ'] .scene.mobile .board-decor .decor-detail {
   display: none;
 }
 
-html[data-theme='fieldHQ'] .scene.mobile .scene::before {
+html[data-theme='fieldHQ'] .scene.mobile::before {
   opacity: 0.24;
 }
 
@@ -737,4 +841,9 @@ html[data-low-performance='true'] .board-decor .decor-contours {
 
 html[data-low-performance='true'] .board-vignette {
   filter: none;
+}
+
+/* 统计面板标题条压暗，保证浅色标题在渐变最亮处仍达到 WCAG AA */
+html[data-theme='fieldHQ'] .panel-strip {
+  background: linear-gradient(180deg, rgba(23, 33, 27, 0.72), rgba(16, 23, 19, 0.5));
 }

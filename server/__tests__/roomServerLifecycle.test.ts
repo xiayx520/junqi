@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { RULES_VERSION } from '../../src/net/protocol'
+import { PERSIST_SCHEMA_VERSION, Persistence } from '../persist'
+import { createRoom } from '../room'
 import { attachJunqiServer } from '../roomServer'
 
 const servers = new Set<HttpServer>()
@@ -133,5 +135,37 @@ describe('联机服务关闭生命周期', () => {
     const secondClosed = once(secondClient, 'close')
     await closeServer(second.server)
     await secondClosed
+  })
+
+  it('缺少 confirmed 的持久化房间恢复后可正常加入并返回快照（R4B-01）', async () => {
+    const dataDir = join(makeTempDir(), 'restore-nested')
+    const room = createRoom('ZZZZ', 'token-a', '甲', 'open')
+    const corrupted = { ...room } as Record<string, unknown>
+    delete corrupted.confirmed
+    const store = new Persistence(dataDir, 0)
+    expect(
+      store.saveNow(() => ({
+        schemaVersion: PERSIST_SCHEMA_VERSION,
+        rulesVersion: RULES_VERSION,
+        rooms: [corrupted as never],
+        ratings: {},
+      })),
+    ).toBe(true)
+    store.close()
+
+    process.env.JUNQI_DATA_DIR = dataDir
+    const { url } = await startServer()
+    const ws = await openClient(url)
+    const response = receive(ws)
+    ws.send(
+      JSON.stringify({
+        type: 'join',
+        roomId: 'ZZZZ',
+        name: '甲',
+        token: 'token-a',
+        version: RULES_VERSION,
+      }),
+    )
+    expect(await response).toMatchObject({ type: 'snapshot', roomId: 'ZZZZ' })
   })
 })

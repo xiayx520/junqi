@@ -1,4 +1,5 @@
 import { PIECE_DEFS } from './pieces.ts'
+import { isParticipantSeat, sameSide } from './relations.ts'
 import { canSeePiece } from './view.ts'
 import type {
   Board,
@@ -16,6 +17,7 @@ export interface BattleResultContext {
   revealedFlags: Record<Seat, boolean>
   eliminated?: Record<Seat, boolean>
   teams?: Record<Seat, Team>
+  participants?: Record<Seat, boolean>
   publicOnly?: boolean
 }
 
@@ -143,13 +145,30 @@ export const buildBattleResult = (
           : {}),
       }
     }
-    case 'flagCaptured':
+    case 'flagCaptured': {
+      const defenderOwner = record.capturedOwner
+      const eliminated = ctx.eliminated
+      const hasAliveTeammate =
+        defenderOwner !== null &&
+        eliminated !== undefined &&
+        ([0, 1, 2, 3] as Seat[]).some(
+          (seat) =>
+            seat !== defenderOwner &&
+            sameSide(ctx.teams, defenderOwner, seat) &&
+            !eliminated[seat] &&
+            isParticipantSeat(seat, {
+              eliminated,
+              teams: ctx.teams,
+              participants: ctx.participants,
+            }),
+        )
       return {
         ...base,
         tone: 'flag',
         title: `${attackerLabel} 夺得军旗`,
-        ruleHint: '夺得军旗即获胜',
+        ruleHint: hasAliveTeammate ? '夺得军旗，淘汰该玩家' : '夺得军旗即获胜',
       }
+    }
   }
   return null
 }
@@ -296,15 +315,22 @@ export const deriveDialogueCandidates = (input: DialogueCandidateInput): Dialogu
 
   // 队友出局只需按淘汰状态生成一次；调用方按 key 去重，不会在后续步数重复触发。
   if (game.eliminated) {
+    const participantContext = {
+      eliminated: game.eliminated,
+      teams: game.teams,
+      participants: game.participants,
+    }
     SEAT_ORDER.forEach((outSeat) => {
       if (!game.eliminated[outSeat]) return
+      if (!isParticipantSeat(outSeat, participantContext)) return
       const outTeam = teamFor(game, outSeat)
       const teammate =
         SEAT_ORDER.find(
           (seat) =>
             seat !== outSeat &&
             teamFor(game, seat) === outTeam &&
-            !game.eliminated[seat],
+            !game.eliminated[seat] &&
+            isParticipantSeat(seat, participantContext),
         ) ?? null
       if (teammate === null) return
       addCandidate(candidates, seen, {

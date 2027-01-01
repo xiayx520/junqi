@@ -63,6 +63,8 @@ const collectHidden = (
   const hidden = new Map<Seat, string[]>()
   for (const [nodeId, piece] of Object.entries(game.board)) {
     if (!piece) continue
+    // 与 getLegalMoves 一致：不在节点表内的畸形棋子直接跳过，不参与信念推断
+    if (!nodesById[nodeId]) continue
     if (canSeePiece(piece, viewer, visibility, game.revealedFlags, context)) continue
     const list = hidden.get(piece.owner) ?? []
     list.push(nodeId)
@@ -101,7 +103,9 @@ const onlyEngineerRailMove = (from: string, to: string): boolean => {
     const next = edge.a === current ? edge.b : edge.a
     if (next === to) return true
     // 大本营可以进入但不能穿过，与正常铁路走法保持一致
-    if (nodesById[next].kind === 'hq') return false
+    const nextNode = nodesById[next]
+    if (!nextNode) return false
+    if (nextNode.kind === 'hq') return false
     const key = `${next}|${prevEdgeId}`
     if (visited.has(key)) return false
     visited.add(key)
@@ -229,14 +233,17 @@ const consumeMass = (
   caps: TypeCounts,
   preferred: PieceType[],
   amount: number,
+  allowedPool: readonly PieceType[] = PIECE_ORDER,
 ): number => {
   if (amount <= 1e-9) return 0
   let left = amount
   let guard = 0
   while (left > 1e-9 && guard < 16) {
     guard += 1
-    const preferredPool = preferred.filter((type) => (caps[type] ?? 0) > 1e-9)
-    const allPool = PIECE_ORDER.filter((type) => (caps[type] ?? 0) > 1e-9)
+    const preferredPool = preferred.filter(
+      (type) => allowedPool.includes(type) && (caps[type] ?? 0) > 1e-9,
+    )
+    const allPool = allowedPool.filter((type) => (caps[type] ?? 0) > 1e-9)
     const pool = preferredPool.length > 0 ? preferredPool : allPool
     if (pool.length === 0) break
     const total = pool.reduce((sum, type) => sum + Math.max(0, caps[type] ?? 0), 0)
@@ -267,6 +274,102 @@ const normalizeCounts = (caps: TypeCounts, targetTotal: number): TypeCounts => {
     caps[largest] = Math.max(0, (caps[largest] ?? 0) - residual)
   }
   return caps
+}
+
+// 让剩余棋种期望与 allowed 硬约束相容：
+// - 单值硬约束落点必须由该棋种承担，counts 至少抬升到强制节点数；
+// - 抬升所需数量从仍有富余（counts > 强制下界）的棋种中扣除，保持总和等于暗子数；
+// - 任一棋种不能超过允许它的落点数，超出的数量再分配给仍有容量（counts < 上界）的棋种；
+// - 暗子中存在隐藏军旗时，不因收口扣减军旗期望，已为 1 的军旗保持恰为 1。
+const reconcileCountsWithAllowed = (
+  nodeIds: readonly string[],
+  allowed: Map<string, PieceType[]>,
+  counts: TypeCounts,
+  hiddenFlag: boolean,
+): void => {
+  if (nodeIds.length === 0) return
+  if (hiddenFlag) {
+    // 存活隐藏军旗期望为 1 且唯一允许落点必然承担军旗：
+    // 该落点不能再分给其他棋种，先锁定其 allowed，避免出现
+    // “同一格既确定是军旗又必须分摊地雷等期望”的不可行边际。
+    const flagSlots = nodeIds.filter((nodeId) =>
+      (allowed.get(nodeId) ?? []).includes('flag'),
+    )
+    if (flagSlots.length === 1) {
+      allowed.set(flagSlots[0], ['flag'])
+    }
+  }
+  const lower: TypeCounts = {}
+  const upper: TypeCounts = {}
+  for (const type of PIECE_ORDER) {
+    lower[type] = 0
+    upper[type] = 0
+  }
+  for (const nodeId of nodeIds) {
+    const list = allowed.get(nodeId) ?? []
+    if (list.length === 0) continue
+    for (const type of list) upper[type] = (upper[type] ?? 0) + 1
+    if (list.length === 1) lower[list[0]] = (lower[list[0]] ?? 0) + 1
+  }
+  if (hiddenFlag && (upper.flag ?? 0) >= 1) {
+    // 存活且未被判定阵亡的隐藏军旗必然存在：直接抬升下界到 1，
+    // 由后续抬升 / 富余再平衡把被阵亡推断稀释的期望恢复到恰为 1。
+    lower.flag = Math.max(lower.flag ?? 0, 1)
+  }
+  for (const type of PIECE_ORDER) {
+    counts[type] = Math.max(0, counts[type] ?? 0)
+  }
+
+  let raised = 0
+  for (const type of PIECE_ORDER) {
+    const need = lower[type] ?? 0
+    if ((counts[type] ?? 0) < need) {
+      raised += need - (counts[type] ?? 0)
+      counts[type] = need
+    }
+  }
+  if (raised > 1e-9) {
+    const slack: TypeCounts = {}
+    let slackTotal = 0
+    for (const type of PIECE_ORDER) {
+      const value = Math.max(0, (counts[type] ?? 0) - (lower[type] ?? 0))
+      slack[type] = value
+      slackTotal += value
+    }
+    if (slackTotal > 1e-9) {
+      for (const type of PIECE_ORDER) {
+        const value = slack[type] ?? 0
+        if (value <= 0) continue
+        counts[type] = (counts[type] ?? 0) - raised * (value / slackTotal)
+      }
+    }
+  }
+
+  let excess = 0
+  for (const type of PIECE_ORDER) {
+    const cap = upper[type] ?? 0
+    if ((counts[type] ?? 0) > cap) {
+      excess += (counts[type] ?? 0) - cap
+      counts[type] = cap
+    }
+  }
+  if (excess > 1e-9) {
+    const room: TypeCounts = {}
+    let roomTotal = 0
+    for (const type of PIECE_ORDER) {
+      const value = Math.max(0, (upper[type] ?? 0) - (counts[type] ?? 0))
+      room[type] = value
+      roomTotal += value
+    }
+    if (roomTotal > 1e-9) {
+      for (const type of PIECE_ORDER) {
+        const value = room[type] ?? 0
+        if (value <= 0) continue
+        counts[type] = (counts[type] ?? 0) + excess * (value / roomTotal)
+      }
+    }
+  }
+  normalizeCounts(counts, nodeIds.length)
 }
 
 // 在“每个落点只能放一枚棋子 + 各棋种剩余数量固定”的联合约束下，
@@ -310,7 +413,7 @@ const computeMarginalProbabilities = (
     }
   }
 
-  for (let iteration = 0; iteration < 80; iteration += 1) {
+  for (let iteration = 0; iteration < 120; iteration += 1) {
     for (const nodeId of nodeIds) normalizeRow(matrix.get(nodeId) as TypeCounts)
     const columnSums: TypeCounts = {}
     for (const nodeId of nodeIds) {
@@ -321,19 +424,25 @@ const computeMarginalProbabilities = (
       }
     }
     let maxDelta = 0
+    const scales: TypeCounts = {}
     for (const type of types) {
       const target = counts[type] ?? 0
       const current = columnSums[type] ?? 0
       if (current <= 1e-12) continue
-      const scale = target / current
       maxDelta = Math.max(maxDelta, Math.abs(current - target))
+      scales[type] = target / current
+    }
+    // 行已归一化时若列偏差已足够小就直接停止，避免最后一次列缩放破坏行和
+    if (maxDelta < 4e-5) break
+    for (const type of types) {
+      const scale = scales[type]
+      if (scale === undefined) continue
       for (const nodeId of nodeIds) {
         const row = matrix.get(nodeId) as TypeCounts
         const value = row[type]
         if (value && value > 0) row[type] = value * scale
       }
     }
-    if (maxDelta < 1e-4) break
   }
 
   for (const nodeId of nodeIds) {
@@ -391,7 +500,7 @@ export const buildBelief = (
 
   const nodeByPieceId = new Map<string, string>()
   Object.entries(game.board).forEach(([nodeId, piece]) => {
-    if (piece) nodeByPieceId.set(piece.id, nodeId)
+    if (piece && nodesById[nodeId]) nodeByPieceId.set(piece.id, nodeId)
   })
   const movesByPiece = new Map<string, MoveRecord[]>()
   for (const record of knownRecords) {
@@ -412,7 +521,7 @@ export const buildBelief = (
       priorMode === 'ai' && (!priorSeats || priorSeats.has(owner)) ? 'ai' : 'general'
     const rawCounts = emptyCounts()
     for (const [nodeId, piece] of Object.entries(game.board)) {
-      if (!piece || piece.owner !== owner || nodeSet.has(nodeId)) continue
+      if (!piece || !nodesById[nodeId] || piece.owner !== owner || nodeSet.has(nodeId)) continue
       rawCounts[piece.type] = (rawCounts[piece.type] ?? 0) - 1
     }
     for (const type of PIECE_ORDER) {
@@ -424,13 +533,15 @@ export const buildBelief = (
     const flagNodes: string[] = []
     for (const nodeId of nodeIds) {
       const node = nodesById[nodeId]
-      const piece = game.board[nodeId] as Piece
+      const piece = game.board[nodeId] as Piece | undefined
+      if (!node || !piece) continue
       const moved = movedIds.has(piece.id)
       const types = available.filter((type) => {
         if ((type === 'flag' || type === 'mine') && moved) return false
         if (type === 'flag' && node.kind !== 'hq') return false
-        if (type === 'mine' && node.r > 1) return false
-        if (type === 'bomb' && node.r > 4) return false
+        // 初始布阵位置硬约束只作用于未移动暗子；已合法移动的炸弹/地雷不再受初始排数限制
+        if (!moved && type === 'mine' && node.r > 1) return false
+        if (!moved && type === 'bomb' && node.r > 4) return false
         return true
       })
       const list = types.length ? types : [...available]
@@ -526,25 +637,27 @@ export const buildBelief = (
           record.outcome === 'bothDie' ||
           record.outcome === 'flagCaptured')
       ) {
-        if (record.outcome === 'flagCaptured') {
+        // 只有夺旗或明确标记 flagDown 的阵亡才指向军旗；
+        // 其余阵亡候选池默认排除 flag，避免把存活隐藏军旗的期望稀释到 1 以下
+        if (record.outcome === 'flagCaptured' || record.flagDown) {
           addDeadInference(['flag'], ['flag'])
-        } else if (attackerVisible) {
-          const attackerType = record.pieceType
-          addDeadInference(
-            record.outcome === 'attackerWins'
-              ? defenderTypesLosingTo(attackerType)
-              : defenderTypesBothDieWith(attackerType),
-            record.outcome === 'attackerWins'
-              ? PIECE_ORDER.filter((type) => type !== 'flag' && type !== 'bomb')
-              : PIECE_ORDER,
-          )
+        } else if (record.outcome === 'attackerWins') {
+          const fallback = PIECE_ORDER.filter((type) => type !== 'flag' && type !== 'bomb')
+          if (attackerVisible) {
+            addDeadInference(defenderTypesLosingTo(record.pieceType), fallback)
+          } else {
+            addDeadInference([], fallback)
+          }
         } else {
-          addDeadInference(
-            [],
-            record.outcome === 'attackerWins'
-              ? PIECE_ORDER.filter((type) => type !== 'flag' && type !== 'bomb')
-              : PIECE_ORDER,
-          )
+          const fallback = PIECE_ORDER.filter((type) => type !== 'flag')
+          if (attackerVisible) {
+            addDeadInference(
+              defenderTypesBothDieWith(record.pieceType).filter((type) => type !== 'flag'),
+              fallback,
+            )
+          } else {
+            addDeadInference([], fallback)
+          }
         }
       }
     }
@@ -564,9 +677,17 @@ export const buildBelief = (
         remainingCaps,
         preferred.length > 0 ? preferred : inference.fallback,
         take,
+        inference.fallback,
       )
     }
-    if (deadLeft > 1e-9) deadLeft -= consumeMass(remainingCaps, PIECE_ORDER, deadLeft)
+    if (deadLeft > 1e-9) {
+      deadLeft -= consumeMass(
+        remainingCaps,
+        PIECE_ORDER.filter((type) => type !== 'flag'),
+        deadLeft,
+        PIECE_ORDER.filter((type) => type !== 'flag'),
+      )
+    }
     const counts = normalizeCounts(remainingCaps, nodeIds.length)
 
     // 棋种期望被阵亡扣减为零后，同步收紧 allowed
@@ -657,6 +778,9 @@ export const buildBelief = (
       weights.set(nodeId, weight)
     }
 
+    // 强制约束与小数期望可能冲突：在计算边际概率与抽样前先做可行性收口
+    reconcileCountsWithAllowed(nodeIds, allowed, counts, (rawCounts.flag ?? 0) > 0.5)
+
     // 军旗落点同步过滤为当前允许棋种
     const finalFlagNodes = flagNodes.filter((nodeId) =>
       (allowed.get(nodeId) ?? []).includes('flag'),
@@ -704,21 +828,22 @@ export const sampleBoardFromBelief = (
     const seatBelief = belief.seats.get(owner)
     if (!seatBelief) return
     const remaining: TypeCounts = { ...seatBelief.counts }
-    const pending = [...nodeIds]
+    const pending = nodeIds.filter((nodeId) => Boolean(nodesById[nodeId] && game.board[nodeId]))
 
     const removePending = (nodeId: string) => {
       const index = pending.indexOf(nodeId)
       if (index >= 0) pending.splice(index, 1)
     }
 
-    // 先把军旗放到信念允许的大本营，避免把前沿暗子误判为军旗
-    if ((remaining.flag ?? 0) > 0) {
+    // 先把军旗放到信念允许的大本营，避免把前沿暗子误判为军旗；
+    // 军旗数量按整数 1 处理，放置后直接清零，避免浮点残差再次被抽中
+    if ((remaining.flag ?? 0) >= 0.5) {
       const candidates = seatBelief.flagNodes.filter((nodeId) => pending.includes(nodeId))
       if (candidates.length > 0) {
         const flagNode = candidates[Math.floor(rng() * candidates.length)]
         const piece = game.board[flagNode] as Piece
         board[flagNode] = { ...piece, type: 'flag' }
-        remaining.flag = (remaining.flag ?? 0) - 1
+        remaining.flag = 0
         removePending(flagNode)
       }
     }
@@ -759,6 +884,9 @@ export const sampleBoardFromBelief = (
       remaining.mine = (remaining.mine ?? 0) - 1
       removePending(chosen.nodeId)
     }
+    // 本粒子已按随机取整确定整数地雷数，剩余小数期望不能再参与普通分配，
+    // 否则同一枚地雷会被“期望取整 + 兜底抽样”重复抽中，导致地雷概率虚高。
+    remaining.mine = 0
 
     // 先洗牌再按可选棋种数量升序分配，优先满足最受限制的落点，
     // 降低出现“唯一合法棋种被其他落点抢占”的概率。

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   campNodeIds,
   centerNodeIds,
+  homeNodeId,
   hqNodeIds,
   nodesById,
   railEdges,
@@ -20,8 +21,8 @@ import {
 } from '../engine'
 import { computeScores } from '../levels'
 import { maskGameFor } from '../mask'
-import { findMovePath, getLegalMoves, hasAnyLegalMove } from '../moves'
-import { createRandomLayouts, validateLayout } from '../setup'
+import { findMovePath, getAllLegalMoves, getLegalMoves, hasAnyLegalMove } from '../moves'
+import { createRandomLayouts, fromRelativeLayout, validateLayout } from '../setup'
 import type { GameState, Layout, Piece, PieceType, Seat } from '../types'
 import { canSeePiece } from '../view.ts'
 
@@ -175,6 +176,28 @@ describe('布阵', () => {
     bombLayout[bombNode] = frontPiece
     expect(validateLayout(0, bombLayout).map((error) => error.code)).toContain('bomb-row')
   })
+
+  it('含未知落点 id 的布局归入 coverage 错误返回而不抛异常', () => {
+    const layouts = createRandomLayouts()
+    const layout: Layout = { ...layouts[0], 'not-a-node': 'flag' }
+    let errors: ReturnType<typeof validateLayout> = []
+    expect(() => {
+      errors = validateLayout(0, layout)
+    }).not.toThrow()
+    const coverage = errors.find((error) => error.code === 'coverage')
+    expect(coverage?.nodeIds).toContain('not-a-node')
+  })
+
+  it('相对坐标键严格校验，非法键不会产生非法节点 id', () => {
+    const layout = fromRelativeLayout(0, {
+      '1.5-2': 'flag',
+      '0-0': 'commander',
+      '1-2-extra': 'mine',
+      '1-5': 'bomb',
+    })
+    expect(layout).toEqual({ [homeNodeId(0, 0, 0)]: 'commander' })
+    expect(Object.keys(layout).some((id) => !nodesById[id])).toBe(false)
+  })
 })
 
 describe('走子', () => {
@@ -258,6 +281,23 @@ describe('走子', () => {
     expect(getLegalMoves(state, 'h0-0-3')).toHaveLength(0)
   })
 
+  it('可从相邻公路进入大本营，进入后冻结不可移出，且不能从铁路直接跳入大本营', () => {
+    const state = emptyState()
+    put(state, 'h0-1-1', 'companyCommander', 0)
+    const dests = getLegalMoves(state, 'h0-1-1').map((move) => move.to)
+    expect(dests).toContain('h0-0-1')
+
+    // 前沿铁路与最后一排公路不连通，不能一步从铁路直接落入大本营
+    put(state, 'h0-5-1', 'companyCommander', 0)
+    expect(getLegalMoves(state, 'h0-5-1').map((move) => move.to)).not.toContain('h0-0-1')
+
+    // 棋子进入大本营后不可再移动
+    state.board['h0-1-1'] = null
+    state.board['h0-5-1'] = null
+    put(state, 'h0-0-1', 'companyCommander', 0)
+    expect(getLegalMoves(state, 'h0-0-1')).toHaveLength(0)
+  })
+
   it('铁路被棋子阻挡时不能越过', () => {
     const state = emptyState()
     put(state, 'h2-3-0', 'companyCommander', 0)
@@ -278,6 +318,16 @@ describe('走子', () => {
     const targets = getLegalMoves(state, 'h0-3-1').map((move) => move.to)
     expect(targets).not.toContain('h0-2-1')
     expect(targets).not.toContain('h0-3-0')
+  })
+
+  it('棋盘注入棋盘外坐标时 getAllLegalMoves 忽略非法节点不抛异常', () => {
+    const state = emptyState()
+    put(state, 'h0-5-2', 'platoonCommander', 0)
+    state.board['off-board'] = piece('commander', 0)
+    expect(() => getAllLegalMoves(state, 0)).not.toThrow()
+    const moves = getAllLegalMoves(state, 0)
+    expect(moves.length).toBeGreaterThan(0)
+    expect(moves.every((move) => move.from !== 'off-board')).toBe(true)
   })
 })
 
@@ -382,8 +432,26 @@ describe('战斗与胜负', () => {
     const state = emptyState()
     state.noCaptureMoves = 69
     put(state, 'h0-5-2', 'companyCommander', 0)
+    put(state, 'h1-5-2', 'companyCommander', 1)
+    put(state, 'h2-5-2', 'companyCommander', 2)
+    put(state, 'h3-5-2', 'companyCommander', 3)
     const result = applyMove(state, { from: 'h0-5-2', to: 'h0-5-1' })
     expect(result.state.winner).toBe('draw')
+    expect(result.state.turn).toBe(0)
+  })
+
+  it('70 步无吃子与下一家无棋可走同时成立时先判无子可走淘汰', () => {
+    const state = emptyState()
+    state.noCaptureMoves = 69
+    put(state, 'h0-5-2', 'companyCommander', 0)
+    put(state, 'h1-0-1', 'flag', 1)
+    put(state, 'h1-1-1', 'mine', 1)
+    put(state, 'h2-5-2', 'companyCommander', 2)
+    put(state, 'h3-5-2', 'companyCommander', 3)
+    const result = applyMove(state, { from: 'h0-5-2', to: 'h0-5-1' })
+    expect(result.state.eliminated[1]).toBe(true)
+    expect(result.state.winner).toBe('draw')
+    expect(result.state.turn).toBe(2)
   })
 
   it('一队两家都出局时，另一方以 0 队获胜也能正确判定', () => {

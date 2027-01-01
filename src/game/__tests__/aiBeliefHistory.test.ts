@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { buildBelief } from '../aiBelief'
 import { homeNodeId } from '../board'
-import { createGame } from '../engine'
+import { applyMove, createGame } from '../engine'
 import { PIECE_DEFS } from '../pieces'
+import { createRandomLayouts, mulberry32 } from '../setup'
 import type { Layout, MoveRecord, Seat } from '../types'
 
 const emptyLayouts = (): Record<Seat, Layout> => ({ 0: {}, 1: {}, 2: {}, 3: {} })
@@ -134,5 +135,32 @@ describe('暗子信念全量战报约束', () => {
     const belief = buildBelief(game, 0, 'dark', [], records)
     const weights = belief.seats.get(1)?.weights.get(to)
     expect(weights?.bomb).toBeCloseTo(0.65 ** 3)
+  })
+
+  it('已合法移动到首排的暗子炸弹仍保留在 allowed，未移动首排暗子仍排除炸弹', () => {
+    const layouts = createRandomLayouts(mulberry32(42))
+    const bombAt = Object.entries(layouts[1]).find(([, type]) => type === 'bomb')![0]
+    const targetStart = homeNodeId(1, 4, 0)
+    const moveNode = homeNodeId(1, 5, 0)
+    const occupant = layouts[1][targetStart]!
+    layouts[1][targetStart] = 'bomb'
+    layouts[1][bombAt] = occupant
+
+    const stationary = createGame(layouts)
+    const base = createGame(layouts)
+    base.board[moveNode] = null
+    const res = applyMove({ ...base, turn: 1 }, { from: targetStart, to: moveNode })
+    expect(res.state.board[moveNode]?.type).toBe('bomb')
+    const movedBelief = buildBelief(res.state, 0 as Seat, 'dark', [], [res.record], {
+      layoutPrior: 'ai',
+    })
+    expect(movedBelief.seats.get(1)?.allowed.get(moveNode)).toContain('bomb')
+
+    const unmovedBelief = buildBelief(stationary, 0 as Seat, 'dark', [], [], {
+      layoutPrior: 'ai',
+    })
+    const unmovedAllowed = unmovedBelief.seats.get(1)?.allowed.get(moveNode) ?? []
+    expect(unmovedAllowed.length).toBeGreaterThan(0)
+    expect(unmovedAllowed).not.toContain('bomb')
   })
 })

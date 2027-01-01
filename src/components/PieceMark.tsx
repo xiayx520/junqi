@@ -83,7 +83,11 @@ interface MarkPickerProps {
 }
 
 export function MarkPicker({ x, y, current, onSelect, onClear, onClose }: MarkPickerProps) {
-  const { ref } = useDialogFocus<HTMLDivElement>({ open: true, onClose })
+  const { ref } = useDialogFocus<HTMLDivElement>({
+    open: true,
+    onClose,
+    inertBackground: true,
+  })
   return (
     <>
       <div className="mark-picker-backdrop" onMouseDown={onClose} />

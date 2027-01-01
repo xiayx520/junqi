@@ -87,7 +87,16 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const gameLive = winner == null
   const turnSeat = game?.turn ?? null
   const eliminatedMap = game?.eliminated
-  const eliminated = Boolean(eliminatedMap?.[seat])
+  const replaying = replayIndex !== null
+  const replayNameRaw = replayPlayerNames?.[seat]
+  const replayNameTrimmed = typeof replayNameRaw === 'string' ? replayNameRaw.trim() : ''
+  const participants = game?.participants
+  const replayEmptySeat =
+    replaying &&
+    (participants
+      ? !participants[seat]
+      : Array.isArray(replayPlayerNames) && replayNameTrimmed === '')
+  const eliminated = !replayEmptySeat && Boolean(eliminatedMap?.[seat])
   const mySeatEliminated = mySeat !== null ? Boolean(eliminatedMap?.[mySeat]) : false
   const setupSeat = useJunqi((state) => state.setupSeat)
   const roomDuel = useJunqi((state) => state.roomDuel)
@@ -163,7 +172,8 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const avatarMotion = avatarAnimate && animationLevel !== 'reduced' && !lowPerformanceMode
 
   // 联机模式下空座位不显示本地默认昵称，用友好占位卡代替
-  if (online && !seatInfo) {
+  if ((online && !seatInfo) || replayEmptySeat) {
+    const emptySeat = replayEmptySeat && !online
     return (
       <div className={`player-card empty-player seat-${seat} pos-${displayPos}`}>
         <div className="card-aura" />
@@ -178,7 +188,7 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
         )}
         <div className="empty-seat-body">
           <span className="empty-seat-icon">＋</span>
-          <span className="empty-seat-text">等待玩家加入</span>
+          <span className="empty-seat-text">{emptySeat ? '空位' : '等待玩家加入'}</span>
         </div>
         <div className="card-footer">
           <span className="seat-chip">{SEAT_NAMES[displayPos]}</span>
@@ -204,8 +214,9 @@ export const PlayerCard = memo(function PlayerCard({ seat }: { seat: Seat }) {
   const isAi = mode === 'ai' && seat !== HUMAN_SEAT
   const isSelf = online && mySeat === seat
   const disconnected = online && seatInfo !== null && !seatInfo.connected
-  const replayName = replayPlayerNames?.[seat]
-  const displayName = online ? (seatInfo?.name ?? profile.name) : (replayName ?? profile.name)
+  const displayName = online
+    ? (seatInfo?.name ?? profile.name)
+    : (replayNameTrimmed || profile.name)
   const canToggleTakeover =
     online &&
     roomStatus === 'play' &&

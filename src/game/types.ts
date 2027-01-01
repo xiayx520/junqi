@@ -14,6 +14,8 @@ export type PieceType =
   | 'engineer'
   | 'mine'
   | 'bomb'
+  // 仅用于信息裁剪占位，不会出现在真实棋盘 / 阵型中
+  | 'hidden'
 
 export type NodeKind = 'normal' | 'camp' | 'hq' | 'center'
 
@@ -106,6 +108,8 @@ export interface GameState {
   record: MoveRecord | null
   // 双人对战等特殊赛制可覆盖默认阵营；未设置时按 0/2、1/3 分队
   teams?: Record<Seat, Team>
+  // 实际参赛座位：双人局空位为 false；未设置时（旧存档 / 快照）按 teams 与出局状态回退推断
+  participants?: Record<Seat, boolean>
 }
 
 export type VisibilityMode = 'open' | 'partner' | 'dark'

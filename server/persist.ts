@@ -220,7 +220,7 @@ export class Persistence {
   }
 
   private write(state: PersistedState): boolean {
-    if (!this.db || !this.statements) return true
+    if (!this.db || !this.statements) return false
     this.primeSnapshot()
     const currentRooms = new Map<string, string>()
     state.rooms.forEach((room) => {
@@ -301,8 +301,7 @@ export class Persistence {
     }
     if (this.closed || !this.provider) return true
     try {
-      this.write(this.provider())
-      return true
+      return this.write(this.provider())
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       this.warnOnce(`[junqi] 写入 SQLite 失败：${reason}`)

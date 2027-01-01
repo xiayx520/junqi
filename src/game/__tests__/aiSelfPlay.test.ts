@@ -16,6 +16,34 @@ describe('离线自对弈调参', () => {
     })
   })
 
+  it('resolveTuning 对非有限与不合理值回退默认，并保留合法自定义值', () => {
+    expect(resolveTuning({ mctsWorlds: 0 }).mctsWorlds).toBe(DEFAULT_AI_TUNING.mctsWorlds)
+    expect(resolveTuning({ mctsWorlds: -3 }).mctsWorlds).toBe(DEFAULT_AI_TUNING.mctsWorlds)
+    expect(resolveTuning({ mctsWorlds: Number.NaN }).mctsWorlds).toBe(
+      DEFAULT_AI_TUNING.mctsWorlds,
+    )
+    expect(resolveTuning({ mctsWorlds: Number.POSITIVE_INFINITY }).mctsWorlds).toBe(
+      DEFAULT_AI_TUNING.mctsWorlds,
+    )
+    expect(resolveTuning({ openingWeight: -1 }).openingWeight).toBe(
+      DEFAULT_AI_TUNING.openingWeight,
+    )
+    expect(resolveTuning({ mctsMaxIterations: 0 }).mctsMaxIterations).toBe(
+      DEFAULT_AI_TUNING.mctsMaxIterations,
+    )
+    expect(resolveTuning({ quiescenceDepth: 2.6 }).quiescenceDepth).toBe(3)
+    expect(resolveTuning({ mctsWorlds: 999 }).mctsWorlds).toBeLessThanOrEqual(64)
+    // 有意义的 0 与合法自定义值必须原样保留
+    expect(resolveTuning({ rootThreatWeight: 0 }).rootThreatWeight).toBe(0)
+    expect(resolveTuning({ endgameSearchMaxPieces: 0 }).endgameSearchMaxPieces).toBe(0)
+    expect(resolveTuning({ endgameKnowledgeMaxMovablePieces: 0 }).endgameKnowledgeMaxMovablePieces).toBe(0)
+    expect(resolveTuning({ openingWeight: 1.35, mctsWorlds: 4 })).toEqual({
+      ...DEFAULT_AI_TUNING,
+      openingWeight: 1.35,
+      mctsWorlds: 4,
+    })
+  })
+
   it('确定性自对弈产生可复现结果', () => {
     const options = {
       seed: 7,

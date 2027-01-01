@@ -1,37 +1,18 @@
-import { partnerOf, teamOf } from './pieces.ts'
-import type { GameState, Layout, PieceType, Seat, Team, VisibilityMode } from './types'
+import { visibleSeats, type VisibilityContext } from './view.ts'
+import type { GameState, Layout, PieceType, Seat, VisibilityMode } from './types'
 
-// 暗子使用一个合法的占位棋种，客户端 face-up 判定为 false 时不会渲染其文字；
-// 这样既避免把真实棋种下发给对手，也不会破坏 PIECE_DEFS 的取值。
-export const HIDDEN_PIECE_TYPE: PieceType = 'platoonCommander'
-
-interface SeatVisibilityContext {
-  eliminated?: Record<Seat, boolean>
-  teams?: Record<Seat, Team>
-}
+// 暗子使用独立的占位棋种，客户端 face-up 判定为 false 时不会渲染其文字；
+// 它不在 PIECE_ORDER / 真实阵型中，因此不会与任何真实棋种重合而被反推出棋种。
+export const HIDDEN_PIECE_TYPE: PieceType = 'hidden'
 
 const seatVisible = (
   owner: Seat,
   viewer: Seat,
   visibility: VisibilityMode,
-  context?: SeatVisibilityContext,
+  context?: VisibilityContext,
 ): boolean => {
-  if (visibility === 'open') return true
-  if (owner === viewer) return true
-  if (visibility === 'partner') {
-    // 对位在四人局是队友，在对位双人局是对手；双明房间下双方都应可见
-    if (owner === partnerOf(viewer)) return true
-    const viewerTeam = context?.teams?.[viewer] ?? teamOf(viewer)
-    const ownerTeam = context?.teams?.[owner] ?? teamOf(owner)
-    if (viewerTeam === ownerTeam) return true
-  }
-  // 暗棋模式下自己出局后，队友的棋子对本家明牌
-  if (context?.eliminated?.[viewer] && owner !== viewer) {
-    const viewerTeam = context.teams?.[viewer] ?? teamOf(viewer)
-    const ownerTeam = context.teams?.[owner] ?? teamOf(owner)
-    if (viewerTeam === ownerTeam) return true
-  }
-  return false
+  const seats = visibleSeats(viewer, visibility, context)
+  return seats === null || seats.has(owner)
 }
 
 // 按接收者座位裁剪对局：隐藏暗子的真实棋种，并清理战报里可能泄露的吃子信息。
@@ -115,7 +96,8 @@ export const maskLayoutFor = (
   owner: Seat,
   viewer: Seat,
   visibility: VisibilityMode,
+  context?: VisibilityContext,
 ): Layout => {
-  if (seatVisible(owner, viewer, visibility)) return { ...layout }
+  if (seatVisible(owner, viewer, visibility, context)) return { ...layout }
   return maskLayoutPieces(layout)
 }

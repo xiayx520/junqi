@@ -1,5 +1,6 @@
 import { teamOf } from './pieces.ts'
 import { buildBattleResult } from './publicView.ts'
+import { isParticipantSeat } from './relations.ts'
 import { canSeePiece } from './view.ts'
 import type { GameState, MoveRecord, Seat, Team, VisibilityMode } from './types.ts'
 
@@ -76,6 +77,7 @@ export const deriveSeatEmotions = (input: SeatEmotionInput): Record<Seat, SeatEm
     revealedFlags,
     eliminated,
     teams,
+    participants: game.participants,
     publicOnly,
   }
 
@@ -114,10 +116,15 @@ export const deriveSeatEmotions = (input: SeatEmotionInput): Record<Seat, SeatEm
     return proudKeyFor(record)
   }
 
+  const participantContext = { eliminated, teams, participants: game.participants }
   for (const seat of SEATS) {
     const team = teamOfSeat(seat)
     const teammateOut = SEATS.some(
-      (other) => other !== seat && teamOfSeat(other) === team && Boolean(eliminated[other]),
+      (other) =>
+        other !== seat &&
+        teamOfSeat(other) === team &&
+        Boolean(eliminated[other]) &&
+        isParticipantSeat(other, participantContext),
     )
     const tense = Boolean(revealedFlags[seat]) || teammateOut
     const thinking = live && game.turn === seat

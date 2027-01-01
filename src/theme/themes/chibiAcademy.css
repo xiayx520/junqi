@@ -36,8 +36,8 @@ html[data-theme='chibiAcademy'] {
   --stats-panel-bg: linear-gradient(160deg, #59c9ba 0%, #3a9fc2 75%);
   --step-panel-bg: linear-gradient(160deg, #6dc9d8 0%, #3f96c4 75%);
   --modal-bg:
-    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.22), transparent 55%),
-    linear-gradient(160deg, #2f7d9c 0%, #26698c 62%, #1c5476 100%);
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.12), transparent 55%),
+    linear-gradient(160deg, #236680 0%, #1f5c74 62%, #1c5476 100%);
   --panel-edge: #fff1c8;
 
   --board-bg: #fff1cf;
@@ -860,6 +860,61 @@ html[data-theme='chibiAcademy'] .quick-chat-panel {
   background: linear-gradient(160deg, #68c6d4 0%, #3d92bd 78%);
 }
 
+html[data-theme='chibiAcademy'] .quick-phrase-list button {
+  color: #061e2d;
+}
+
+html[data-theme='chibiAcademy'] .quick-phrase-list button:hover {
+  background: rgba(255, 255, 255, 0.24);
+  color: #041a27;
+}
+
+html[data-theme='chibiAcademy'] .quick-phrase-dot {
+  color: #061e2d;
+}
+
+html[data-theme='chibiAcademy'] .quick-chat-close {
+  color: #fff8d8;
+}
+
+html[data-theme='chibiAcademy'] .quick-chat-close:hover {
+  color: #ffffff;
+}
+
+html[data-theme='chibiAcademy'] .quick-emoji-row button {
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(12, 48, 68, 0.36);
+}
+
+html[data-theme='chibiAcademy'] .quick-emoji-row button:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+/* 复盘 / 布局 / 联机 / 结算 / 导入 / 续局弹窗文字：以弹窗渐变最亮处（含径向提亮合成）为基准达到 AA */
+html[data-theme='chibiAcademy'] .replay-meta,
+html[data-theme='chibiAcademy'] .replay-empty,
+html[data-theme='chibiAcademy'] .replay-empty b,
+html[data-theme='chibiAcademy'] .replay-name,
+html[data-theme='chibiAcademy'] .replay-result,
+html[data-theme='chibiAcademy'] .layout-info b,
+html[data-theme='chibiAcademy'] .layout-info span,
+html[data-theme='chibiAcademy'] .layout-info .layout-last-used,
+html[data-theme='chibiAcademy'] .online-status,
+html[data-theme='chibiAcademy'] .result-hero h3,
+html[data-theme='chibiAcademy'] .result-hero p,
+html[data-theme='chibiAcademy'] .result-row,
+html[data-theme='chibiAcademy'] .result-row.head,
+html[data-theme='chibiAcademy'] .result-row.winner,
+html[data-theme='chibiAcademy'] .result-player,
+html[data-theme='chibiAcademy'] .import-drop,
+html[data-theme='chibiAcademy'] .import-drop b,
+html[data-theme='chibiAcademy'] .import-drop span,
+html[data-theme='chibiAcademy'] .import-note,
+html[data-theme='chibiAcademy'] .resume-row,
+html[data-theme='chibiAcademy'] .resume-row b {
+  color: #ffffff;
+}
+
 /* 复盘评论 / 联机聊天：加深面板并改为暖白文字，避免浅橄榄字落在青蓝底上看不清 */
 html[data-theme='chibiAcademy'] .comment-box {
   background: linear-gradient(160deg, #247a97 0%, #17516c 78%);
@@ -1225,7 +1280,7 @@ html[data-theme='chibiAcademy'] .ai-chip {
 }
 
 html[data-theme='chibiAcademy'] .import-note {
-  color: #e2f7ff;
+  color: #ffffff;
 }
 
 html[data-theme='chibiAcademy'] .dialogue-bubble {
@@ -1244,6 +1299,81 @@ html[data-theme='chibiAcademy'] .dialogue-speaker {
 
 html[data-theme='chibiAcademy'] .dialogue-text {
   color: #355a70;
+}
+
+/* 标记面板 */
+html[data-theme='chibiAcademy'] .mark-picker-backdrop {
+  background: transparent;
+}
+
+html[data-theme='chibiAcademy'] .mark-picker {
+  border-color: #fff3d1;
+  background: linear-gradient(180deg, #fffdf6 0%, #fff2d2 55%, #cdeefa 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 16px 36px rgba(35, 92, 121, 0.42);
+  color: #294d63;
+}
+
+html[data-theme='chibiAcademy'] .mark-picker-head {
+  border-bottom-color: rgba(43, 111, 142, 0.24);
+  background: linear-gradient(180deg, rgba(255, 236, 176, 0.95), rgba(255, 214, 140, 0.9));
+}
+
+html[data-theme='chibiAcademy'] .mark-picker-close {
+  color: #35657c;
+}
+
+html[data-theme='chibiAcademy'] .mark-picker-close:hover {
+  color: #17384e;
+}
+
+html[data-theme='chibiAcademy'] .mark-symbol-btn {
+  border-color: rgba(255, 255, 255, 0.7);
+  background: linear-gradient(180deg, #ffe89a, #ffc964);
+  color: #7a3d0e;
+  text-shadow: none;
+}
+
+html[data-theme='chibiAcademy'] .mark-symbol-btn:hover {
+  background: linear-gradient(180deg, #fff1b0, #ffd87c);
+}
+
+html[data-theme='chibiAcademy'] .mark-bar-btn {
+  border-color: rgba(255, 255, 255, 0.7);
+  background: linear-gradient(180deg, #fffdf6, #ffe9be);
+}
+
+html[data-theme='chibiAcademy'] .mark-bar-btn i {
+  background: linear-gradient(90deg, #f0a63a, #d4701d);
+}
+
+html[data-theme='chibiAcademy'] .mark-rank-btn {
+  border-color: #fff3d1;
+  background: linear-gradient(180deg, #3d9bc0, #1c6287);
+  color: #fffbe6;
+  text-shadow: 0 1px 1px rgba(20, 78, 108, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+html[data-theme='chibiAcademy'] .mark-symbol-btn.active,
+html[data-theme='chibiAcademy'] .mark-bar-btn.active,
+html[data-theme='chibiAcademy'] .mark-rank-btn.active {
+  border-color: #ffd65c;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 224, 138, 0.6),
+    0 0 8px rgba(255, 180, 80, 0.4);
+}
+
+html[data-theme='chibiAcademy'] .mark-clear {
+  border-color: #fff3d1;
+  background: linear-gradient(180deg, #b7ecd8, #74d3b3);
+  color: #0f3d2e;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+html[data-theme='chibiAcademy'] .mark-hint {
+  color: #35657c;
 }
 
 /* 高对比度：保留 Q 版明快蓝金配色，但压暗面板与卡面，避免浅底浅字 */
@@ -1360,6 +1490,36 @@ html[data-theme='chibiAcademy'][data-high-contrast='true'] .acting-ribbon {
 }
 
 /* 轻量移动端降级 */
-html[data-theme='chibiAcademy'] .scene.mobile .scene::before {
+html[data-theme='chibiAcademy'] .scene.mobile::before {
   opacity: 0.1;
+}
+
+/* 统计面板浅青底配深色文字，评论 / 聊天次要文字改用纯白达到 WCAG AA */
+html[data-theme='chibiAcademy'] .info-fields,
+html[data-theme='chibiAcademy'] .info-waiting,
+html[data-theme='chibiAcademy'] .info-fields span,
+html[data-theme='chibiAcademy'] .info-fields b,
+html[data-theme='chibiAcademy'] .log-head,
+html[data-theme='chibiAcademy'] .log-count,
+html[data-theme='chibiAcademy'] .panel-strip,
+html[data-theme='chibiAcademy'] .log-body,
+html[data-theme='chibiAcademy'] .log-line.system,
+html[data-theme='chibiAcademy'] .log-line.muted {
+  color: #04202a;
+}
+
+html[data-theme='chibiAcademy'] .log-filter {
+  color: #eef7e6;
+}
+
+html[data-theme='chibiAcademy'] .log-filter.active {
+  color: #fff3c4;
+}
+
+html[data-theme='chibiAcademy'] .comment-badge,
+html[data-theme='chibiAcademy'] .comment-count,
+html[data-theme='chibiAcademy'] .comment-box .chat-tab,
+html[data-theme='chibiAcademy'] .comment-box .chat-tab-hint,
+html[data-theme='chibiAcademy'] .comment-box .chat-empty {
+  color: #ffffff;
 }

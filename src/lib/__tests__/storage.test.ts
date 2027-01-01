@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_SETTINGS,
   loadProgress,
+  loadSavedLayouts,
   loadSettings,
   normalizeSettings,
   resetProfiles,
   resetProgress,
   saveProgress,
+  saveSavedLayouts,
   saveSettings,
 } from '../storage'
+import { createRandomLayout, toRelativeLayout } from '../../game/setup'
+import { LAYOUT_LIBRARY_LIMIT, type SavedLayout } from '../layoutLibrary'
 
 const createMemoryStorage = (): Storage => {
   const map = new Map<string, string>()
@@ -233,5 +237,36 @@ describe('设置持久化与迁移', () => {
       battleResultCard: false,
       battleRuleHints: true,
     })
+  })
+})
+
+describe('布局库读取裁剪', () => {
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+    })
+  })
+
+  it('loadSavedLayouts 读取 31 条合法布局时裁剪为 30 条', () => {
+    const cells = toRelativeLayout(0, createRandomLayout(0))
+    const overLimit: SavedLayout[] = Array.from(
+      { length: LAYOUT_LIBRARY_LIMIT + 1 },
+      (_, index) => ({
+        id: `l${index}`,
+        name: `布局${index}`,
+        seat: 0,
+        createdAt: index + 1,
+        updatedAt: index + 1,
+        lastUsedAt: 0,
+        cells,
+      }),
+    )
+    expect(saveSavedLayouts(overLimit)).toBe(true)
+    const loaded = loadSavedLayouts()
+    expect(loaded).toHaveLength(LAYOUT_LIBRARY_LIMIT)
+    expect(loaded.map((item) => item.id)).toEqual(
+      overLimit.slice(0, LAYOUT_LIBRARY_LIMIT).map((item) => item.id),
+    )
   })
 })

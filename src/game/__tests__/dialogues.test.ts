@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { DIALOGUES, pickDialogue } from '../../content/dialogues'
+import { createAiGameLayouts } from '../aiLayout'
+import { createGame } from '../engine'
 import {
   deriveDialogueCandidates,
   type DialogueCandidateInput,
   type DialogueEvent,
 } from '../publicView'
+import { mulberry32 } from '../setup'
 import type { GameState, MoveRecord, Seat, Team } from '../types'
 
 const off = { 0: false, 1: false, 2: false, 3: false } as Record<Seat, boolean>
@@ -135,6 +138,89 @@ describe('角色台词候选推导', () => {
       key: 'out:1',
       groupId: 'out:1',
       seat: 3,
+      event: 'teammateOut',
+    })
+  })
+
+  it('对位双人局空位不生成队友出局台词，真实 2v2 队友出局仍生成', () => {
+    const duelState = (first: Seat, second: Seat): GameState => {
+      const layouts = createAiGameLayouts(mulberry32(5))
+      const teams: Record<Seat, Team> = { 0: 0, 1: 0, 2: 0, 3: 0 }
+      teams[first] = 0
+      teams[second] = 1
+      const game = createGame(layouts, teams)
+      for (const seat of [0, 1, 2, 3] as Seat[]) {
+        if (seat !== first && seat !== second) game.eliminated[seat] = true
+      }
+      if (game.eliminated[game.turn]) game.turn = first
+      return game
+    }
+    for (const [first, second] of [
+      [0, 2],
+      [1, 3],
+      [2, 0],
+      [3, 1],
+    ] as Array<[Seat, Seat]>) {
+      const game = duelState(first, second)
+      const candidates = deriveDialogueCandidates({
+        stage: 'play',
+        game,
+        handoff: false,
+        replayIndex: null,
+        viewerSeat: first,
+        turnStartedAt: 123,
+      })
+      expect({
+        first,
+        second,
+        teammateOut: candidates.filter((item) => item.event === 'teammateOut'),
+      }).toEqual({ first, second, teammateOut: [] })
+    }
+
+    const teamGame = createGame(createAiGameLayouts(mulberry32(5)), {
+      0: 0,
+      1: 1,
+      2: 0,
+      3: 1,
+    })
+    teamGame.eliminated[2] = true
+    teamGame.turn = 0
+    const teamCandidates = deriveDialogueCandidates({
+      stage: 'play',
+      game: teamGame,
+      handoff: false,
+      replayIndex: null,
+      viewerSeat: 0,
+      turnStartedAt: 123,
+    })
+    expect(teamCandidates).toContainEqual({
+      key: 'out:2',
+      groupId: 'out:2',
+      seat: 0,
+      event: 'teammateOut',
+    })
+
+    // 旧存档缺少 participants：自定义 3:1 四家真实队友出局仍生成台词
+    const legacyCustom = createGame(createAiGameLayouts(mulberry32(9)), {
+      0: 0,
+      1: 0,
+      2: 0,
+      3: 1,
+    })
+    legacyCustom.eliminated[2] = true
+    legacyCustom.turn = 0
+    const legacyCandidates = deriveDialogueCandidates({
+      stage: 'play',
+      game: legacyCustom,
+      handoff: false,
+      replayIndex: null,
+      viewerSeat: 0,
+      turnStartedAt: 123,
+    })
+    expect(legacyCandidates).toContainEqual({
+      key: 'out:2',
+      groupId: 'out:2',
+      seat: 0,
       event: 'teammateOut',
     })
   })

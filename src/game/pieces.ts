@@ -57,6 +57,8 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   engineer: { type: 'engineer', name: '工兵', oneChar: '工', rank: 1, count: 3 },
   mine: { type: 'mine', name: '地雷', oneChar: '雷', rank: 0, count: 3 },
   bomb: { type: 'bomb', name: '炸弹', oneChar: '炸', rank: 0, count: 2 },
+  // 裁剪占位棋种：不计入 PIECE_ORDER / 棋子总数，避免与真实棋种重合泄露信息
+  hidden: { type: 'hidden', name: '暗子', oneChar: '暗', rank: 0, count: 0 },
 }
 
 export const PIECE_ORDER: PieceType[] = [

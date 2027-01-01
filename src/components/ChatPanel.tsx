@@ -1,5 +1,10 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { MAX_COMMENT_LENGTH } from '../lib/text'
+import {
+  graphemeLength,
+  MAX_COMMENT_LENGTH,
+  maxLengthForGraphemes,
+  truncateGrapheme,
+} from '../lib/text'
 import { useJunqi } from '../store/gameStore'
 import { isCompositionEnter } from '../ui/keyboard'
 
@@ -82,9 +87,11 @@ export const ChatPanel = memo(function ChatPanel() {
           <div className="chat-input">
             <input
               value={text}
-              maxLength={200}
+              maxLength={maxLengthForGraphemes(MAX_COMMENT_LENGTH)}
               placeholder="输入聊天内容，回车发送"
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) =>
+                setText(truncateGrapheme(event.target.value, MAX_COMMENT_LENGTH))
+              }
               onKeyDown={(event) => {
                 if (isCompositionEnter(event)) return
                 if (event.key === 'Enter') {
@@ -105,11 +112,11 @@ export const ChatPanel = memo(function ChatPanel() {
             value={comment}
             onChange={(event) => addComment(displayIndex, event.target.value)}
             placeholder="您可以在这里写下对该步棋的评论！"
-            maxLength={MAX_COMMENT_LENGTH}
+            maxLength={maxLengthForGraphemes(MAX_COMMENT_LENGTH)}
             spellCheck={false}
           />
           <div className="comment-count">
-            {Math.min(comment.length, MAX_COMMENT_LENGTH)} / {MAX_COMMENT_LENGTH}
+            {graphemeLength(comment)} / {MAX_COMMENT_LENGTH}
           </div>
         </>
       )}

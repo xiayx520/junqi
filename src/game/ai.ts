@@ -1,9 +1,13 @@
 import { nodesById, railNodeIds } from './board.ts'
 import { findMovePath, getAllLegalMoves } from './moves.ts'
 import { teamOf } from './pieces.ts'
-import { resolveCombat } from './engine.ts'
 import { buildBelief, collectHistoryRecords, createBeliefSampler, type BeliefModel, type LayoutPriorMode } from './aiBelief.ts'
-import { chooseMcts } from './aiSearch.ts'
+import {
+  chooseMcts,
+  settleAfterElimination,
+  simulateMoveForEval,
+  type SimulatedMove,
+} from './aiSearch.ts'
 import {
   chooseFlagConversionSearch,
   chooseEndgameSearch,
@@ -31,7 +35,6 @@ import type {
   MoveRecord,
   Piece,
   Seat,
-  Team,
   VisibilityMode,
 } from './types.ts'
 
@@ -82,58 +85,40 @@ const teammatesOf = (game: GameState, seat: Seat): Seat[] =>
     (item) => item !== seat && !game.eliminated[item] && teamOfSeat(game, item) === teamOfSeat(game, seat),
   )
 
-interface Simulation {
-  board: Board
-  flagCaptured: boolean
+const FLAG_CAPTURE_BONUS = 5_000
+const TERMINAL_WIN_SCORE = 1_000_000
+
+// 只有被夺旗方所在整队出局（含同回合无棋可走淘汰）才算终局夺旗；单旗被夺在 2v2 中仍继续对局
+export const isTerminalFlagCapture = (
+  game: GameState,
+  capturedFlagOwner: Seat | null,
+): boolean => {
+  if (capturedFlagOwner === null) return false
+  if (game.winner !== null) return game.winner !== 'draw'
+  const settled = settleAfterElimination(game, capturedFlagOwner, game.turn)
+  return settled.winner !== null && settled.winner !== 'draw'
 }
 
-const simulateMove = (board: Board, move: Move): Simulation => {
-  const next: Board = { ...board }
-  const attacker = next[move.from]
-  if (!attacker) return { board: next, flagCaptured: false }
-  const defender = next[move.to]
-  const result = resolveCombat(attacker, defender)
-
-  switch (result.outcome) {
-    case 'move':
-      next[move.to] = attacker
-      next[move.from] = null
-      break
-    case 'flagCaptured':
-      next[move.to] = attacker
-      next[move.from] = null
-      return { board: next, flagCaptured: true }
-    case 'attackerWins':
-      next[move.to] = attacker
-      next[move.from] = null
-      break
-    case 'defenderWins':
-      next[move.from] = null
-      break
-    case 'bothDie':
-      next[move.from] = null
-      next[move.to] = null
-      // 炸弹炸毁军旗同样视为夺旗胜利
-      if (defender?.type === 'flag') return { board: next, flagCaptured: true }
-      break
-  }
-  return { board: next, flagCaptured: false }
-}
-
-// 静态局面评估升级：子力 + 行营 + 司令存活 + 军旗守卫，残局使用专用评估
+// 静态局面评估升级：子力 + 行营 + 司令存活 + 军旗守卫，残局使用专用评估；结算后终局给终局分
 const evaluateBoard = (
-  board: Board,
+  simulation: SimulatedMove,
   seat: Seat,
-  flagCaptured: boolean,
   endgame: boolean,
-  teams?: Record<Seat, Team>,
   tuning?: Partial<AiTuning>,
-): number =>
-  flagCaptured
-    ? 1_000_000
-    : endgame
-      ? endgameEval(board, seat, teams, tuning)
-      : materialEval(board, seat, teams, tuning)
+): number => {
+  const { state, capturedFlagOwner } = simulation
+  const ownTeam = teamOfSeat(state, seat)
+  if (state.winner !== null) {
+    if (state.winner === 'draw') return 0
+    return state.winner === ownTeam ? TERMINAL_WIN_SCORE : -TERMINAL_WIN_SCORE
+  }
+  const base = endgame
+    ? endgameEval(state.board, seat, state.teams, tuning)
+    : materialEval(state.board, seat, state.teams, tuning)
+  if (capturedFlagOwner === null) return base
+  const capturedTeam = teamOfSeat(state, capturedFlagOwner)
+  return base + (capturedTeam === ownTeam ? -FLAG_CAPTURE_BONUS : FLAG_CAPTURE_BONUS)
+}
 
 interface TeammateIntent {
   target: string
@@ -236,15 +221,8 @@ const heuristicScores = (
   return moves.map((move) => {
     let total = 0
     for (const sample of samples) {
-      const simulation = simulateMove(sample, move)
-      total += evaluateBoard(
-        simulation.board,
-        seat,
-        simulation.flagCaptured,
-        endgame,
-        game.teams,
-        tuning,
-      )
+      const simulation = simulateMoveForEval(game, sample, move)
+      total += evaluateBoard(simulation, seat, endgame, tuning)
     }
     let score = total / samples.length
 
@@ -319,10 +297,10 @@ const refineThreatScores = (
   for (const index of indices) {
     let loss = 0
     for (const board of boards) {
-      const simulation = simulateMove(board, moves[index])
-      // 已经夺旗的着法不再需要防守修正
-      if (simulation.flagCaptured) continue
-      loss += analyzeThreats(game, seat, simulation.board).loss
+      const simulation = simulateMoveForEval(game, board, moves[index])
+      // 走子后已终局（夺旗或结算无棋可走淘汰）不再需要防守修正；单旗被夺仍继续评估威胁
+      if (simulation.state.winner !== null) continue
+      loss += analyzeThreats(simulation.state, seat, simulation.state.board).loss
     }
     scores[index] -= (loss / boards.length) * tuning.rootThreatWeight
   }
@@ -385,27 +363,25 @@ const chooseShallow = (
     let worst = Infinity
     let flagWin = false
     for (const sample of searchSamples) {
-      const after = simulateMove(sample, move)
-      if (after.flagCaptured) {
+      const after = simulateMoveForEval(game, sample, move)
+      if (after.state.winner === teamOfSeat(game, seat)) {
         flagWin = true
         break
       }
-      let value = evaluateBoard(after.board, seat, false, endgame, game.teams, tuning)
-      const replyState: GameState = { ...game, board: after.board }
-      for (const enemy of enemies) {
-        // 按快速评估挑出对手威胁最大的应手，再逐一计算最坏局面
-        const replies = getAllLegalMoves(replyState, enemy)
-          .map((reply) => ({ reply, threat: quickMoveScore(after.board, reply, rng) }))
-          .sort((a, b) => b.threat - a.threat)
-          .slice(0, endgame ? tuning.endgameShallowReplies : SHALLOW_REPLIES)
-        for (const { reply } of replies) {
-          const simulation = simulateMove(after.board, reply)
-          value = Math.min(
-            value,
-            simulation.flagCaptured
-              ? -1_000_000
-              : evaluateBoard(simulation.board, seat, false, endgame, game.teams, tuning),
-          )
+      let value = evaluateBoard(after, seat, endgame, tuning)
+      if (after.state.winner === null) {
+        const replyState = after.state
+        for (const enemy of enemies) {
+          // 按快速评估挑出对手威胁最大的应手，再逐一计算最坏局面
+          const replies = getAllLegalMoves(replyState, enemy)
+            .map((reply) => ({ reply, threat: quickMoveScore(after.state.board, reply, rng) }))
+            .sort((a, b) => b.threat - a.threat)
+            .slice(0, endgame ? tuning.endgameShallowReplies : SHALLOW_REPLIES)
+          for (const { reply } of replies) {
+            const simulation = simulateMoveForEval(after.state, after.state.board, reply)
+            // 单旗被夺不是终局，继续按普通评估计分；只有结算后终局才返回 ±终局分
+            value = Math.min(value, evaluateBoard(simulation, seat, endgame, tuning))
+          }
         }
       }
       worst = Math.min(worst, value)

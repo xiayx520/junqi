@@ -23,6 +23,8 @@ export const HandoffOverlay = memo(function HandoffOverlay() {
   const equipped = useJunqi((state) => state.progress.equipped[handoffSeat])
   const { ref } = useDialogFocus<HTMLDivElement>({
     open: handoff !== null,
+    closeOnEscape: false,
+    inertBackground: true,
     onClose: dismissHandoff,
   })
   if (!handoff) return null

@@ -29,6 +29,7 @@ import { canSeePiece } from '../game/view'
 import { describeNode, findDirectionalNeighbor, type BoardArrowDirection } from '../ui/boardA11y'
 import type { Board as BoardState, BoardNode, Piece, RailEdge, Seat, Vec } from '../game/types'
 import { useJunqi, visibleLayoutErrorNodes, type BoardEffect } from '../store/gameStore'
+import { prefersReducedMotion, resolveAnimationLevel } from '../theme/applyVisualSettings'
 import {
   BOARD_LEFT,
   BOARD_SIZE,
@@ -559,7 +560,12 @@ export const Board = memo(function Board() {
   const replayForward = useJunqi((state) => state.replayForward)
   const perspective = useJunqi((state) => state.perspective)
   const settings = useJunqi((state) => state.settings)
+  // 实际生效档位：同时消费用户设置与系统「减少动态效果」偏好，低性能模式同样跳过位移动画
+  const motionReduced =
+    settings.lowPerformanceMode ||
+    resolveAnimationLevel(settings.animationLevel, prefersReducedMotion()) === 'reduced'
   const handoff = useJunqi((state) => state.handoff)
+  const modal = useJunqi((state) => state.modal)
   const paused = useJunqi((state) => state.paused)
   const gameInstanceId = useJunqi((state) => state.gameInstanceId)
   const moveSeq = useJunqi((state) => state.moveSeq)
@@ -682,12 +688,10 @@ export const Board = memo(function Board() {
         `.piece[data-node="${setupFocusNode}"]`,
       ) as HTMLElement | null
       if (piece) {
-        const reduced =
-          settings.animationLevel === 'reduced' || settings.lowPerformanceMode
         piece.scrollIntoView({
           block: 'center',
           inline: 'center',
-          behavior: reduced ? 'auto' : 'smooth',
+          behavior: motionReduced ? 'auto' : 'smooth',
         })
       }
     }
@@ -696,14 +700,14 @@ export const Board = memo(function Board() {
     setupSeat,
     stage,
     isMobile,
-    settings.animationLevel,
-    settings.lowPerformanceMode,
+    motionReduced,
   ])
 
   // 局面切换时关闭标记面板：渲染期按 key 变化重置，避免在 effect 中同步 setState
   const markResetKey = [
     stage,
     replayIndex,
+    modal,
     handoff === null ? '' : 'handoff',
     displayGame?.moveCount,
     displayGame?.turn,
@@ -764,15 +768,33 @@ export const Board = memo(function Board() {
         currentReplay === null &&
         !currentHandoff &&
         !current.paused &&
+        current.modal === 'none' &&
         currentGame?.winner == null
       if (!liveNow) return
       const piece = currentGame?.board[nodeId]
       if (!piece || isPieceFaceUpInState(current, piece)) return
+      const pieceMoveCount = currentGame?.moveCount
       clearLongPress()
       longPressFired.current = false
       pressOrigin.current = { x: event.clientX, y: event.clientY }
       longPressTimer.current = window.setTimeout(() => {
         longPressTimer.current = null
+        // 460ms 期间可能已有弹窗 / 交接幕布 / 暂停 / 终局到达，触发前重新读取最新状态
+        const latest = useJunqi.getState()
+        const stillLive =
+          latest.stage === 'play' &&
+          latest.replayIndex === null &&
+          !latest.handoff &&
+          !latest.paused &&
+          latest.modal === 'none' &&
+          latest.game?.winner == null
+        const pieceStillAtNode =
+          latest.game?.board[nodeId]?.id === piece.id &&
+          latest.game?.moveCount === pieceMoveCount
+        if (!stillLive || !pieceStillAtNode) {
+          pressOrigin.current = null
+          return
+        }
         longPressFired.current = true
         setMarkTarget({ nodeId, pieceId: piece.id })
       }, 460)
@@ -863,6 +885,7 @@ export const Board = memo(function Board() {
 
   const handleNodePointerCancel = useCallback(() => {
     clearLongPress()
+    longPressFired.current = false
     pendingSetupDrag.current = null
     draggingSetupRef.current = false
     setSetupDrag(null)
@@ -893,6 +916,7 @@ export const Board = memo(function Board() {
         currentReplay === null &&
         !currentHandoff &&
         !current.paused &&
+        current.modal === 'none' &&
         currentGame?.winner == null
       if (!liveNow) return
       const piece = currentGame?.board[nodeId]
@@ -1031,18 +1055,12 @@ export const Board = memo(function Board() {
     flashSeqRef.current += 1
     const token = flashSeqRef.current
     setFlashMove({ key: currentMoveKey, seq: token })
-    const duration =
-      settings.animationLevel === 'reduced' || settings.lowPerformanceMode ? 450 : 1200
+    const duration = motionReduced ? 450 : 1200
     flashTimerRef.current = window.setTimeout(() => {
       flashTimerRef.current = null
       setFlashMove((current) => (current?.seq === token ? null : current))
     }, duration)
-  }, [
-    moveSignature,
-    currentMoveKey,
-    settings.animationLevel,
-    settings.lowPerformanceMode,
-  ])
+  }, [moveSignature, currentMoveKey, motionReduced])
 
   const movePath = lastMove ? (lastMove.path ?? [lastMove.from, lastMove.to]) : null
   const movePathKey = movePath ? movePath.join('|') : ''
@@ -1075,7 +1093,7 @@ export const Board = memo(function Board() {
       : null
   const ghostTerritory = combatGhost ? (nodesById[combatGhost.nodeId]?.seat ?? null) : null
   const ghostTilt = ghostTerritory !== null ? seatTilt(ghostTerritory, perspective) : 0
-  const travelMs = travelDuration(Math.max(0, trailPoints.length - 1))
+  const travelMs = motionReduced ? 0 : travelDuration(Math.max(0, trailPoints.length - 1))
   // 被吃 / 同归于尽时防守方会立即从棋盘移除，用临时棋子保留到进攻方抵达的那一刻
   const capturedOwner = moveRecord?.capturedOwner ?? null
   const capturedType = moveRecord?.capturedType ?? null
@@ -1338,6 +1356,7 @@ export const Board = memo(function Board() {
             moved={movedPieceIds.has(piece.id)}
             showMovedMarker={settings.showMovedMarker}
             travel={travel}
+            reducedMotion={motionReduced}
           />
         )
       })}
@@ -1383,6 +1402,7 @@ export const Board = memo(function Board() {
           textRotation={ghostTilt === -1 ? 90 : ghostTilt === 1 ? -90 : 0}
           mark={marks[combatGhost.piece.id] ?? null}
           travel={combatGhost.travel}
+          reducedMotion={motionReduced}
           animateOnMount
           hideOnArrive
         />
@@ -1483,14 +1503,19 @@ export const Board = memo(function Board() {
               y={0}
               current={marks[markTarget.pieceId] ?? null}
               onSelect={(mark) => {
+                longPressFired.current = false
                 setPieceMark(markTarget.pieceId, mark)
                 setMarkTarget(null)
               }}
               onClear={() => {
+                longPressFired.current = false
                 setPieceMark(markTarget.pieceId, null)
                 setMarkTarget(null)
               }}
-              onClose={() => setMarkTarget(null)}
+              onClose={() => {
+                longPressFired.current = false
+                setMarkTarget(null)
+              }}
             />
           </div>,
           document.body,
@@ -1506,14 +1531,19 @@ export const Board = memo(function Board() {
             y={pickerPosition.top}
             current={marks[markTarget.pieceId] ?? null}
             onSelect={(mark) => {
+              longPressFired.current = false
               setPieceMark(markTarget.pieceId, mark)
               setMarkTarget(null)
             }}
             onClear={() => {
+              longPressFired.current = false
               setPieceMark(markTarget.pieceId, null)
               setMarkTarget(null)
             }}
-            onClose={() => setMarkTarget(null)}
+            onClose={() => {
+              longPressFired.current = false
+              setMarkTarget(null)
+            }}
           />
         </div>
       )}

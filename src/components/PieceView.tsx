@@ -33,6 +33,8 @@ interface PieceViewProps {
   moved?: boolean
   showMovedMarker?: boolean
   travel?: PieceTravel | null
+  // 实际生效动画档位为减弱 / 低性能时不播放位移动画，棋子直接落在终点
+  reducedMotion?: boolean
   // 棋子在战斗后消失（被吃 / 同归于尽）时由补位棋子挂载即播放，并在抵达后隐藏
   animateOnMount?: boolean
   hideOnArrive?: boolean
@@ -61,6 +63,7 @@ function PieceViewBase({
   moved = false,
   showMovedMarker = false,
   travel,
+  reducedMotion = false,
   animateOnMount = false,
   hideOnArrive = false,
   hideAfterMs,
@@ -87,6 +90,14 @@ function PieceViewBase({
     const current = travelRef.current
     if (!element || !current || current.points.length < 2) {
       travelKeyRef.current = null
+      if (element && hideOnArrive) element.style.visibility = 'hidden'
+      return
+    }
+    if (reducedMotion) {
+      // 减弱动画 / 低性能：不做位移插值，静态坐标已在终点
+      travelKeyRef.current = current.key
+      element.style.transition = ''
+      element.style.visibility = hideOnArrive ? 'hidden' : ''
       return
     }
     if (travelKeyRef.current === current.key) return
@@ -116,7 +127,7 @@ function PieceViewBase({
       element.style.transition = ''
       travelKeyRef.current = null
     }
-  }, [travelKey, width, height, hideOnArrive])
+  }, [travelKey, width, height, hideOnArrive, reducedMotion])
 
   // 被吃棋子先停留在目标点，等进攻方抵达后再消失
   useLayoutEffect(() => {
@@ -234,6 +245,7 @@ const arePieceViewPropsEqual = (prev: PieceViewProps, next: PieceViewProps): boo
     prev.mark !== next.mark ||
     prev.moved !== next.moved ||
     prev.showMovedMarker !== next.showMovedMarker ||
+    prev.reducedMotion !== next.reducedMotion ||
     prev.animateOnMount !== next.animateOnMount ||
     prev.hideOnArrive !== next.hideOnArrive ||
     prev.hideAfterMs !== next.hideAfterMs

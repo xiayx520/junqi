@@ -70,7 +70,7 @@ export const normalizeSavedLayouts = (raw: unknown, now = Date.now()): SavedLayo
       cells,
     })
   }
-  return result
+  return result.slice(0, LAYOUT_LIBRARY_LIMIT)
 }
 
 // 最近使用时间降序；未使用过的布局保持原有顺序（稳定排序）
@@ -115,7 +115,7 @@ export const renameSavedLayoutEntry = (
     changed = true
     return { ...item, name: trimmed }
   })
-  return changed ? next : layouts
+  return changed ? next.slice(0, LAYOUT_LIBRARY_LIMIT) : layouts
 }
 
 export const overwriteSavedLayoutEntry = (

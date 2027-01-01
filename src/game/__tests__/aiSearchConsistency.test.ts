@@ -91,6 +91,23 @@ describe('AI 快速推演与正式规则引擎一致性', () => {
     expect(actual.turn).toBe(game.turn)
   })
 
+  it('第 70 个无吃子着法与下一家无棋可走同时成立时先判淘汰', () => {
+    const game = stateWith([
+      [homeNodeId(0, 5, 2), 'engineer', 0],
+      [homeNodeId(1, 0, 1), 'flag', 1],
+      [homeNodeId(1, 1, 1), 'mine', 1],
+      [homeNodeId(2, 5, 2), 'engineer', 2],
+      [homeNodeId(3, 5, 2), 'engineer', 3],
+    ])
+    game.noCaptureMoves = 69
+    const move = { from: homeNodeId(0, 5, 2), to: centerNodeId(2, 1) }
+    const actual = applyFast(game, move)
+    expectFastMatches(game, move)
+    expect(actual.eliminated[1]).toBe(true)
+    expect(actual.winner).toBe('draw')
+    expect(actual.turn).toBe(2)
+  })
+
   it('夺旗后的撤子、阵营胜负和终局回合同步一致', () => {
     const game = stateWith([
       [homeNodeId(0, 1, 1), 'commander', 0],

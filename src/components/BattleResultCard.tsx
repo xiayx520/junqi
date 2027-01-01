@@ -47,6 +47,7 @@ export function BattleResultCard() {
         revealedFlags: game.revealedFlags,
         eliminated: game.eliminated,
         teams: game.teams,
+        participants: game.participants,
         publicOnly: mode === 'online' && mySeat === null && game.winner == null,
       })
     }

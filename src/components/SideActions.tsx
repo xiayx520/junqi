@@ -193,8 +193,10 @@ export const SideActions = memo(function SideActions() {
           <>
             <button
               type="button"
-              className={`btn btn-gold ${autoPlay ? 'is-on' : ''}`}
+              className={`btn btn-gold ${autoPlay ? 'is-on' : ''} ${canReplayTimeline ? '' : 'is-disabled'}`}
               onClick={() => toggleAutoPlay()}
+              disabled={!canReplayTimeline}
+              title={canReplayTimeline ? '自动播放复盘' : '暂无复盘记录'}
             >
               {autoPlay ? '暂停播放' : '自动播放'}
             </button>
@@ -296,6 +298,7 @@ export const SideActions = memo(function SideActions() {
             type="button"
             className={`btn btn-gold ${autoPlay ? 'is-on' : ''} ${canReplay ? '' : 'is-disabled'}`}
             onClick={() => toggleAutoPlay()}
+            disabled={!canReplay}
             title={canReplay ? '自动播放复盘' : '暂无复盘记录'}
           >
             {autoPlay ? '暂停播放' : '自动播放'}

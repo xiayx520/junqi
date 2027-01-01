@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react'
+import { isCompositionKey } from './keyboard'
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -7,6 +8,29 @@ export function getFocusable(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
     (element) => element.offsetParent !== null || element === document.activeElement,
   )
+}
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'file',
+  'range',
+  'color',
+  'image',
+])
+
+// 可编辑控件内的 Escape 交由控件自身处理（如重命名输入框取消编辑），弹窗不抢占
+const isEditableEscapeTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  if (tag === 'TEXTAREA') return !(target as HTMLTextAreaElement).readOnly
+  if (tag !== 'INPUT') return false
+  const input = target as HTMLInputElement
+  return !input.readOnly && !NON_TEXT_INPUT_TYPES.has(input.type)
 }
 
 export interface UseDialogFocusOptions {
@@ -23,7 +47,8 @@ export interface UseDialogFocusOptions {
 /**
  * 弹窗 / 浮层焦点管理：
  * - 打开时把焦点移入弹窗内首个可聚焦元素
- * - Tab / Shift+Tab 在弹窗首尾循环，焦点不逃逸到背景
+ * - inertBackground 为 true 时 Tab / Shift+Tab 在弹窗首尾循环，焦点不逃逸到背景；
+ *   非阻塞弹窗（inertBackground=false）不拦截 Tab，允许焦点移到背景
  * - Escape 触发 onClose（可关闭时）
  * - 关闭 / 卸载后焦点回到触发元素
  */
@@ -51,20 +76,34 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
 
     // 把背景内容置为 inert：背景元素不可聚焦、不可交互，读屏也不进入；
     // Toast 是独立的状态播报 live region，保留其可访问性不做 inert。
-    const scene = inertBackground ? root?.closest('.scene') : null
-    const inerted: HTMLElement[] = []
-    if (scene) {
-      Array.from(scene.children).forEach((child) => {
-        if (root && child.contains(root)) return
-        const el = child as HTMLElement
-        if (el.classList?.contains('toast')) return
-        el.inert = true
-        inerted.push(el)
-      })
+    // 用 document.querySelector('.scene') 定位场景，兼容移动到 document.body 的 portal 浮层：
+    // 浮层在场景内时 inert 其余兄弟节点，在场景外（portal）时逐子节点 inert 其余背景并同样跳过 .toast。
+    const scene = inertBackground ? document.querySelector<HTMLElement>('.scene') : null
+    const inerted: Array<{ element: HTMLElement; wasInert: boolean }> = []
+    const inertElement = (element: HTMLElement) => {
+      inerted.push({ element, wasInert: element.inert })
+      element.inert = true
+    }
+    if (scene && root) {
+      if (scene.contains(root)) {
+        Array.from(scene.children).forEach((child) => {
+          if (child.contains(root)) return
+          const el = child as HTMLElement
+          if (el.classList?.contains('toast')) return
+          inertElement(el)
+        })
+      } else {
+        Array.from(scene.children).forEach((child) => {
+          const el = child as HTMLElement
+          if (el.classList?.contains('toast')) return
+          inertElement(el)
+        })
+      }
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (event.defaultPrevented || isCompositionKey(event) || isEditableEscapeTarget(event.target)) return
         if (closeOnEscape && onCloseRef.current) {
           event.preventDefault()
           event.stopPropagation()
@@ -72,7 +111,7 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
         }
         return
       }
-      if (event.key !== 'Tab' || !root) return
+      if (event.key !== 'Tab' || !root || !inertBackground) return
       const focusables = getFocusable(root)
       if (focusables.length === 0) {
         event.preventDefault()
@@ -95,8 +134,8 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(
     document.addEventListener('keydown', handleKeyDown, true)
     return () => {
       document.removeEventListener('keydown', handleKeyDown, true)
-      inerted.forEach((el) => {
-        el.inert = false
+      inerted.forEach(({ element, wasInert }) => {
+        element.inert = wasInert
       })
       previouslyFocused.current?.focus({ preventScroll: true })
       previouslyFocused.current = null

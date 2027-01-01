@@ -22,6 +22,35 @@ describe('单机 AI', () => {
     expect(chooseAiMove(game, 0, 'open')).toBeNull()
   })
 
+  it('暗棋 buildBelief 与 chooseAiMove 遇到棋盘未知节点不抛 TypeError', () => {
+    const game = createGame(createRandomLayouts(mulberry32(7)))
+    const broken: GameState = {
+      ...game,
+      board: {
+        ...game.board,
+        'not-a-node': { id: 'ghost', type: 'platoonCommander', owner: 1 },
+      },
+    }
+    expect(() => buildBelief(broken, 0, 'dark')).not.toThrow()
+    expect(() =>
+      chooseAiMove(broken, 0, 'dark', { difficulty: 'heuristic', rng: mulberry32(1) }),
+    ).not.toThrow()
+  })
+
+  it('tuning 极端世界数下 MCTS 不崩溃', () => {
+    const game = createGame(createRandomLayouts(mulberry32(9)))
+    for (const mctsWorlds of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        chooseAiMove(game, 0, 'open', {
+          difficulty: 'mcts',
+          rng: mulberry32(3),
+          timeBudgetMs: 50,
+          tuning: { mctsWorlds, mctsMaxIterations: 50 },
+        }),
+      ).not.toThrow()
+    }
+  })
+
   it('能抓住可吃掉的军旗', () => {
     const game = stateWith([
       ['h0-5-2', 'commander', 0],
@@ -211,6 +240,39 @@ describe('单机 AI', () => {
         for (const [type, expected] of Object.entries(seatBelief.counts)) {
           expect(sampled[type as PieceType] ?? 0).toBe(expected)
         }
+      })
+    }
+  })
+
+  it('2v2 下夺单旗不是终局，启发式与浅层搜索都不会贪夺单旗被反杀', () => {
+    const entries: Array<[string, PieceType, Seat]> = [
+      [homeNodeId(0, 0, 1), 'flag', 0],
+      [homeNodeId(0, 1, 0), 'companyCommander', 0],
+      [homeNodeId(1, 1, 1), 'commander', 0],
+      [homeNodeId(1, 0, 1), 'flag', 1],
+      [homeNodeId(0, 1, 1), 'platoonCommander', 3],
+    ]
+    // 补足不可动棋子使总棋子数 >14，避开极小残局精确搜索
+    for (let index = 0; index < 10; index += 1) {
+      entries.push([
+        homeNodeId(2, Math.floor(index / 5), index % 5),
+        'mine',
+        2,
+      ])
+    }
+    const base = stateWith(entries)
+    const game: GameState = {
+      ...base,
+      eliminated: { ...base.eliminated, 2: true },
+    }
+    for (const difficulty of ['heuristic', 'search'] as const) {
+      const move = chooseAiMove(game, 0, 'open', {
+        difficulty,
+        rng: mulberry32(7),
+      })
+      expect(move).toEqual({
+        from: homeNodeId(0, 1, 0),
+        to: homeNodeId(0, 1, 1),
       })
     }
   })

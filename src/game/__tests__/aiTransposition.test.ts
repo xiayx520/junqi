@@ -49,6 +49,19 @@ describe('Zobrist 哈希与置换表', () => {
     expect(table.size).toBeGreaterThan(0)
   })
 
+  it('无吃子计数为 NaN 等非有限值时回退为有限哈希且不抛异常', () => {
+    const game = createGame(createRandomLayouts(mulberry32(3)))
+    expect(() => hashGameState({ ...game, noCaptureMoves: Number.NaN })).not.toThrow()
+    const nanHash = hashGameState({ ...game, noCaptureMoves: Number.NaN })
+    expect(Number.isFinite(nanHash)).toBe(true)
+    expect(nanHash).toBe(hashGameState({ ...game, noCaptureMoves: 0 }))
+    expect(
+      Number.isFinite(
+        hashGameState({ ...game, noCaptureMoves: Number.POSITIVE_INFINITY }),
+      ),
+    ).toBe(true)
+  })
+
   it('不同暗子抽样的同位置棋子会得到不同哈希', () => {
     const boards = createRandomLayouts(mulberry32(11))
     const gameA = createGame(boards)

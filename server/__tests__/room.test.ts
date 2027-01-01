@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { applyMove, createGame } from '../../src/game/engine'
 import { HIDDEN_PIECE_TYPE, maskGameFor, maskLayoutFor } from '../../src/game/mask'
 import { getAllLegalMoves } from '../../src/game/moves'
@@ -6,6 +6,7 @@ import { createRandomLayouts } from '../../src/game/setup'
 import type { Seat, VisibilityMode } from '../../src/game/types'
 import {
   DISCONNECT_TURN_MS,
+  DRAW_COOLDOWN_MS,
   applyTakeoverMove,
   buildSnapshot,
   cancelLayout,
@@ -185,6 +186,32 @@ describe('联机信息裁剪', () => {
     }
     expect(Object.keys(masked).sort()).toEqual(Object.keys(layouts[1]).sort())
   })
+
+  it('双明模式按自定义阵营裁剪布阵与棋盘：显示队友、隐藏对位敌人', () => {
+    const layouts = createRandomLayouts()
+    const teams = { 0: 0, 1: 1, 2: 1, 3: 0 } as const
+    const game = createGame(layouts, teams)
+    const context = {
+      eliminated: game.eliminated,
+      teams: game.teams,
+      participants: game.participants,
+    }
+    const teammateLayout = maskLayoutFor(layouts[3], 3, 0, 'partner', context)
+    expect(teammateLayout).toEqual(layouts[3])
+    const enemyLayout = maskLayoutFor(layouts[2], 2, 0, 'partner', context)
+    for (const type of Object.values(enemyLayout)) {
+      expect(type).toBe(HIDDEN_PIECE_TYPE)
+    }
+    const masked = maskGameFor(game, 0, 'partner')
+    for (const [nodeId, piece] of Object.entries(game.board)) {
+      if (!piece) continue
+      if (piece.owner === 0 || piece.owner === 3) {
+        expect(masked.board[nodeId]?.type).toBe(piece.type)
+      } else {
+        expect(masked.board[nodeId]?.type).toBe(HIDDEN_PIECE_TYPE)
+      }
+    }
+  })
 })
 
 describe('联机房间状态机', () => {
@@ -247,6 +274,25 @@ describe('联机房间状态机', () => {
     broken.matchLayouts = null
     broken.layouts = null as unknown as typeof broken.layouts
     expect(normalizeRestoredRoom(JSON.parse(JSON.stringify(broken)))).toBe(false)
+  })
+
+  it('缺失 confirmed、strikes 与逐座位布局的恢复房间补齐默认值并可生成快照（R4B-01）', () => {
+    const room = createRoom('LEGACY', TOKENS[0], NAMES[0], 'open')
+    const legacy = JSON.parse(JSON.stringify(room)) as Record<string, unknown>
+    delete legacy.confirmed
+    delete legacy.strikes
+    legacy.layouts = {}
+    expect(normalizeRestoredRoom(legacy as unknown as typeof room)).toBe(true)
+    const restored = legacy as unknown as typeof room
+    expect(restored.confirmed).toEqual({ 0: false, 1: false, 2: false, 3: false })
+    expect(restored.strikes).toEqual({ 0: 0, 1: 0, 2: 0, 3: 0 })
+    expect(Object.keys(restored.layouts).sort()).toEqual(['0', '1', '2', '3'])
+    expect(joinRoom(restored, TOKENS[1], NAMES[1]).ok).toBe(true)
+    const snapshot = buildSnapshot(restored, 1)
+    expect(snapshot.confirmed).toEqual({ 0: false, 1: false, 2: false, 3: false })
+    expect(snapshot.strikes).toEqual({ 0: 0, 1: 0, 2: 0, 3: 0 })
+    expect(snapshot.seats[0]?.confirmed).toBe(false)
+    expect(snapshot.seats[1]?.confirmed).toBe(false)
   })
 
   it('服务重启后首个玩家进入才恢复回合计时', () => {
@@ -443,6 +489,7 @@ describe('联机房间状态机', () => {
     expect(room.status).toBe('play')
     expect(room.duel).toBe(true)
     expect(room.game?.teams).toEqual({ 0: 0, 1: 0, 2: 1, 3: 0 })
+    expect(room.game?.participants).toEqual({ 0: true, 1: false, 2: true, 3: false })
     expect(room.game?.eliminated[1]).toBe(true)
     expect(room.game?.eliminated[3]).toBe(true)
     expect(room.game?.turn).toBe(0)
@@ -479,6 +526,7 @@ describe('联机房间状态机', () => {
     expect(room.duel).toBe(true)
     // 不能从空着的 0 号位开始，否则会出现「下方玩家超时未行动」
     expect(room.game?.turn).toBe(1)
+    expect(room.game?.participants).toEqual({ 0: false, 1: true, 2: false, 3: true })
     expect(room.game?.eliminated[0]).toBe(true)
     expect(room.game?.eliminated[2]).toBe(true)
     expect((room.deadline as number) - Date.now()).toBeGreaterThan(25_000)
@@ -580,6 +628,156 @@ describe('联机房间状态机', () => {
     expect(room.deadline).not.toBeNull()
     // 求和投票不应消耗原本约 20 秒的回合思考时间
     expect((room.deadline as number) - Date.now()).toBeGreaterThan(15_000)
+  })
+
+  it('求和超时关闭后进入 60 秒冷却，期间再请求被拒且回合计时继续', () => {
+    const now = 1_000_000
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const room = createReadyRoom()
+      room.deadline = now + 20_000
+      expect(requestRoomDraw(room, TOKENS[0])).toBeNull()
+      room.drawDeadline = now - 1
+      expect(timeoutRoom(room)).toBe(true)
+      expect(room.drawRequester).toBeNull()
+      expect(room.drawCooldownUntil).toBe(now + DRAW_COOLDOWN_MS)
+      expect(room.deadline).not.toBeNull()
+
+      // 冷却期内立即再次求和被拒绝，且不暂停回合计时
+      const retry = requestRoomDraw(room, TOKENS[0])
+      expect(retry).toContain('求和冷却')
+      expect(retry).toContain('秒')
+      expect(room.drawRequester).toBeNull()
+      expect(room.deadline).not.toBeNull()
+
+      // 回合计时仍在推进：推进到原截止时间后行动方超时记一次 strikes
+      spy.mockReturnValue(now + 20_001)
+      expect(timeoutRoom(room)).toBe(true)
+      expect(room.strikes[0]).toBe(1)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('求和被拒绝关闭后同样进入 60 秒冷却', () => {
+    const now = 2_000_000
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const room = createReadyRoom()
+      room.deadline = now + 20_000
+      expect(requestRoomDraw(room, TOKENS[0])).toBeNull()
+      expect(voteRoomDraw(room, TOKENS[1], false)).toBeNull()
+      expect(room.drawRequester).toBeNull()
+      expect(room.drawCooldownUntil).toBe(now + DRAW_COOLDOWN_MS)
+      expect(room.deadline).not.toBeNull()
+
+      const retry = requestRoomDraw(room, TOKENS[2])
+      expect(retry).toContain('求和冷却')
+      expect(room.drawRequester).toBeNull()
+      expect(room.deadline).not.toBeNull()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('求和冷却 60 秒过后可再次请求求和', () => {
+    const now = 3_000_000
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const room = createReadyRoom()
+      room.deadline = now + 20_000
+      expect(requestRoomDraw(room, TOKENS[0])).toBeNull()
+      expect(voteRoomDraw(room, TOKENS[1], false)).toBeNull()
+      expect(room.drawCooldownUntil).toBe(now + DRAW_COOLDOWN_MS)
+
+      spy.mockReturnValue(now + DRAW_COOLDOWN_MS + 1)
+      expect(requestRoomDraw(room, TOKENS[0])).toBeNull()
+      expect(room.drawRequester).toBe(0)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('旧存档缺少求和冷却字段时恢复为 0', () => {
+    const room = createReadyRoom()
+    const legacy = JSON.parse(JSON.stringify(room)) as Record<string, unknown>
+    delete legacy.drawCooldownUntil
+    expect(normalizeRestoredRoom(legacy as unknown as typeof room)).toBe(true)
+    expect((legacy as unknown as typeof room).drawCooldownUntil).toBe(0)
+  })
+
+  it('求和请求进行中拒绝走子，求和关闭后恢复走子（R2C-02）', () => {
+    const room = createReadyRoom()
+    const move = getAllLegalMoves(room.game!, 0)[0]
+    expect(move).toBeTruthy()
+    expect(requestRoomDraw(room, TOKENS[0])).toBeNull()
+    expect(room.drawRequester).not.toBeNull()
+
+    const rejected = roomMove(room, TOKENS[0], move.from, move.to)
+    expect(typeof rejected).toBe('string')
+    expect(rejected).toContain('求和')
+    expect(room.game?.moveCount).toBe(0)
+    expect(room.timeline).toHaveLength(1)
+
+    expect(voteRoomDraw(room, TOKENS[1], false)).toBeNull()
+    expect(room.drawRequester).toBeNull()
+    expect(roomMove(room, TOKENS[0], move.from, move.to)).toBeNull()
+    expect(room.game?.moveCount).toBe(1)
+  })
+
+  it('求和挂起期间拒绝跳过与投降，保留求和请求且不走子（R3B-01）', () => {
+    const passRoom = createReadyRoom()
+    expect(requestRoomDraw(passRoom, TOKENS[1])).toBeNull()
+    expect(passRoom.drawRequester).toBe(1)
+    const rejectedPass = roomPass(passRoom, TOKENS[0], 'skip')
+    expect(typeof rejectedPass).toBe('string')
+    expect(rejectedPass).toContain('求和')
+    expect(passRoom.drawRequester).toBe(1)
+    expect(passRoom.strikes[0]).toBe(0)
+    expect(passRoom.timeline).toHaveLength(1)
+
+    const surrenderRoom = createReadyRoom()
+    playLegalMoves(surrenderRoom, 20)
+    const turnSeat = surrenderRoom.game!.turn
+    const requesterSeat = ((turnSeat + 1) % 4) as Seat
+    expect(requestRoomDraw(surrenderRoom, surrenderRoom.seats[requesterSeat]!.token)).toBeNull()
+    const rejectedSurrender = roomSurrender(
+      surrenderRoom,
+      surrenderRoom.seats[turnSeat]!.token,
+    )
+    expect(typeof rejectedSurrender).toBe('string')
+    expect(rejectedSurrender).toContain('求和')
+    expect(surrenderRoom.drawRequester).toBe(requesterSeat)
+    expect(surrenderRoom.game?.winner).toBeNull()
+    expect(surrenderRoom.actionLog).toHaveLength(20)
+  })
+
+  it('求和挂起拒绝跳过投降后，被拒或超时关闭仍进入冷却（R3B-01）', () => {
+    const now = 4_000_000
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const rejectRoom = createReadyRoom()
+      expect(requestRoomDraw(rejectRoom, TOKENS[1])).toBeNull()
+      expect(roomPass(rejectRoom, TOKENS[0], 'skip')).toContain('求和')
+      expect(rejectRoom.drawRequester).toBe(1)
+      expect(voteRoomDraw(rejectRoom, TOKENS[2], false)).toBeNull()
+      expect(rejectRoom.drawRequester).toBeNull()
+      expect(rejectRoom.drawCooldownUntil).toBe(now + DRAW_COOLDOWN_MS)
+      expect(requestRoomDraw(rejectRoom, TOKENS[0])).toContain('求和冷却')
+
+      const timeoutRoomData = createReadyRoom()
+      timeoutRoomData.deadline = now + 20_000
+      expect(requestRoomDraw(timeoutRoomData, TOKENS[1])).toBeNull()
+      timeoutRoomData.drawDeadline = now - 1
+      expect(timeoutRoom(timeoutRoomData)).toBe(true)
+      expect(timeoutRoomData.drawRequester).toBeNull()
+      expect(timeoutRoomData.drawCooldownUntil).toBe(now + DRAW_COOLDOWN_MS)
+      expect(timeoutRoomData.strikes[0]).toBe(0)
+      expect(timeoutRoomData.deadline).not.toBeNull()
+      expect(requestRoomDraw(timeoutRoomData, TOKENS[0])).toContain('求和冷却')
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 
@@ -1154,5 +1352,101 @@ describe('断线托管与安全校验', () => {
       tamper(room)
       expect(verifyRoomReplay(room)).not.toBeNull()
     }
+  })
+})
+
+describe('R5B 服务端恢复校验与文本截断', () => {
+  it('play / end 房间的损坏 game 在恢复阶段被拒绝，setup 房间残留 game 被清空', () => {
+    const playRoom = createReadyRoom('dark')
+    const malformed = JSON.parse(JSON.stringify(playRoom)) as typeof playRoom
+    malformed.game = {} as typeof malformed.game
+    expect(normalizeRestoredRoom(malformed)).toBe(false)
+
+    const setupRoom = createRoom('SETUPG', TOKENS[0], NAMES[0], 'dark')
+    const stray = JSON.parse(JSON.stringify(setupRoom)) as typeof setupRoom
+    stray.game = {} as typeof stray.game
+    expect(normalizeRestoredRoom(stray)).toBe(true)
+    expect(stray.game).toBeNull()
+    expect(() => buildSnapshot(stray, 0, TOKENS[0])).not.toThrow()
+  })
+
+  it('操作序列损坏导致时间线重建失败时拒绝整条恢复记录', () => {
+    const room = createReadyRoom()
+    room.actionLog.push({ kind: 'move', seat: 0, from: '__bad__', to: '__bad__' })
+    const restored = JSON.parse(JSON.stringify(room)) as typeof room
+    expect(normalizeRestoredRoom(restored)).toBe(false)
+  })
+
+  it('昵称与聊天按字素截断且不产生孤立代理项', () => {
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/
+    const room = createRoom('EMOJI', TOKENS[0], NAMES[0], 'dark')
+    const source = 'a😀😀😀😀'
+    expect(renameSeat(room, TOKENS[0], source)).toBeNull()
+    expect(room.seats[0]?.name).toBe(source)
+    expect(room.seats[0]?.name).not.toMatch(loneSurrogate)
+
+    const eight = '😀'.repeat(8)
+    expect(renameSeat(room, TOKENS[0], eight)).toBeNull()
+    expect(room.seats[0]?.name).toBe(eight)
+
+    const nine = '😀'.repeat(9)
+    expect(renameSeat(room, TOKENS[0], nine)).toBeNull()
+    expect(room.seats[0]?.name).toBe(eight)
+    expect(room.seats[0]?.name).not.toMatch(loneSurrogate)
+
+    const family = '👨‍👩‍👧‍👦'
+    const longChat = family.repeat(201)
+    expect(sendChat(room, TOKENS[0], longChat)).toBeNull()
+    const lastChat = room.chat[room.chat.length - 1]?.text ?? ''
+    expect(lastChat).toBe(family.repeat(200))
+    expect(lastChat).not.toMatch(loneSurrogate)
+  })
+})
+
+describe('R5B-06 结算准备阶段掉线重连后可触发下一局', () => {
+  it('双方在线且均已准备后重连 / 重复准备请求不再卡在 end', () => {
+    const room = createRoom('R5BRM', 't0', '甲', 'dark')
+    expect(joinRoom(room, 't1', '乙').ok).toBe(true)
+    expect(requestSwap(room, 't1', 2)).toBeNull()
+    const layouts = createRandomLayouts()
+    expect(submitLayout(room, 't0', layouts[0])).toBeNull()
+    expect(submitLayout(room, 't1', layouts[2])).toBeNull()
+    expect(room.status).toBe('play')
+    expect(room.duel).toBe(true)
+
+    room.status = 'end'
+    room.game!.winner = 0
+    room.deadline = null
+
+    expect(restartRoom(room, 't0')).toBeNull()
+    markConnected(room, 't0', false)
+    expect(room.status).toBe('end')
+
+    expect(restartRoom(room, 't1')).toBeNull()
+    expect(room.status).toBe('end')
+
+    markReconnected(room, 0, false)
+    expect(room.seats[0]?.connected).toBe(true)
+    expect(room.seats[2]?.connected).toBe(true)
+    expect(room.status).toBe('setup')
+
+    // 已进入布阵后重复准备请求为幂等无副作用
+    expect(restartRoom(room, 't0')).toBe('当前已经在布阵阶段')
+    expect(restartRoom(room, 't1')).toBe('当前已经在布阵阶段')
+    expect(room.status).toBe('setup')
+  })
+
+  it('释放掉线房主座位后房主权限移交给在线玩家', () => {
+    const room = createReadyRoom()
+    room.status = 'end'
+    room.game!.winner = 0
+    markConnected(room, TOKENS[0], false)
+    expect(restartRoom(room, TOKENS[1])).toBeNull()
+    expect(restartRoom(room, TOKENS[2])).toBeNull()
+    expect(restartRoom(room, TOKENS[3])).toBeNull()
+    expect(room.seats[0]).toBeNull()
+    expect(room.status).toBe('end')
+    expect(seatOfToken(room, room.hostToken)).not.toBeNull()
+    expect(room.seats[seatOfToken(room, room.hostToken)!]?.connected).toBe(true)
   })
 })
