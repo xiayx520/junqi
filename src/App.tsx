@@ -380,7 +380,8 @@ export default function App() {
     document.title = '四国军棋 · 角色版'
   }, [])
 
-  // 复盘快捷键：← / → 步进，空格播放 / 暂停；弹窗打开或文本输入类控件聚焦时不拦截
+  // 复盘快捷键：← / → 步进，空格播放 / 暂停；文本输入类控件不拦截，
+  // 空格在按钮 / 链接 / 标签页等交互控件上保留原生激活，方向键避让 tablist / slider 等键盘控件
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
@@ -398,13 +399,25 @@ export default function App() {
           return
         }
       }
-      if (event.key === 'ArrowLeft') {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        if (
+          target?.closest(
+            '[role="tablist"], [role="tab"], [role="slider"], [role="radiogroup"], [role="radio"], [role="listbox"], [role="option"]',
+          )
+        ) {
+          return
+        }
         event.preventDefault()
-        state.setReplayIndex(state.replayIndex - 1)
-      } else if (event.key === 'ArrowRight') {
-        event.preventDefault()
-        state.setReplayIndex(state.replayIndex + 1)
+        state.setReplayIndex(state.replayIndex + (event.key === 'ArrowRight' ? 1 : -1))
       } else if (event.key === ' ' || event.code === 'Space') {
+        // 聚焦按钮 / 链接 / tab 等交互控件时让 Space 触发控件自身点击，而不是切换自动播放
+        if (
+          target?.closest(
+            'button, a[href], [role="button"], [role="tab"], summary, [role="checkbox"], [role="switch"], [role="radio"], [role="option"], [role="menuitem"]',
+          )
+        ) {
+          return
+        }
         event.preventDefault()
         if (event.repeat) return
         state.toggleAutoPlay()

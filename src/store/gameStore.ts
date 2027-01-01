@@ -2679,9 +2679,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         nextHandoff = { seat: game.turn, kind: 'play', resumeElapsedMs: elapsed }
       }
     }
+    const closingResume = state.modal === 'resume'
     set({
-      // 跨标签冲突弹窗被联机 / 其他弹窗临时覆盖后，关闭覆盖弹窗时自动回到冲突选择
-      modal: state.resumeShared && state.modal !== 'resume' ? 'resume' : 'none',
+      // 跨标签冲突弹窗被联机 / 其他弹窗临时覆盖后，关闭覆盖弹窗时自动回到冲突选择；
+      // 若直接关闭冲突弹窗本身则视为关闭该冲突状态，清空 resumeShared / resumeCandidate，避免后续弹窗关闭时粘滞复活
+      modal: state.resumeShared && !closingResume ? 'resume' : 'none',
+      ...(closingResume ? { resumeShared: null, resumeCandidate: null } : {}),
       ...(revertedSettings && snapshot?.paused ? restorePaused : localClockResumePatch(state)),
       handoff: nextHandoff,
       pendingPlayHandoff: false,

@@ -244,7 +244,20 @@ test('复盘支持倍速、四类关键事件跳转、战报筛选定位与键�
   await page.keyboard.press('ArrowLeft')
   await expect(page.locator('.step-count')).toHaveText('1 / 5')
 
+  // 焦点在「下一步」按钮上按 Space：应触发按钮原生点击步进，不抢占为自动播放
+  await page.getByRole('button', { name: '下一步', exact: true }).focus()
+  await page.keyboard.press('Space')
+  await expect(page.locator('.step-count')).toHaveText('2 / 5')
+  expect(
+    await page.evaluate(async () => {
+      const mod = await import('/src/store/gameStore.ts')
+      return mod.useJunqi.getState().autoPlay
+    }),
+  ).toBe(false)
+
   await page.getByRole('button', { name: '播放速度 2 倍' }).click()
+  // 先让播放速度按钮失焦，再按 Space 切换全局自动播放
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.keyboard.press('Space')
   await expect.poll(
     async () =>

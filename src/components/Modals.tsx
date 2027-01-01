@@ -68,8 +68,11 @@ function ModalShell({
       onMouseDown={
         inertBackground && closable
           ? (event) => {
-              // 阻止 mousedown 的默认聚焦把焦点移到 body，关闭后由焦点管理恢复到触发按钮
+              // 阻止 mousedown 的默认聚焦把焦点移到 body，关闭后由焦点管理恢复到触发按钮；
+              // 主动 blur 弹窗内正在编辑的输入框，确保昵称等受控输入先提交 onBlur 再关闭弹窗
               event.preventDefault()
+              const active = document.activeElement
+              if (active instanceof HTMLElement && active.closest('.modal')) active.blur()
               onClose()
             }
           : undefined

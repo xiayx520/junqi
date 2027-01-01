@@ -15,6 +15,8 @@ describe('R1C-05 弹窗打开时 Toast 保留 aria-live 播报', () => {
     expect(body).not.toMatch(/visibility\s*:\s*hidden/)
     expect(body).toMatch(/opacity\s*:\s*0\b/)
     expect(body).toMatch(/pointer-events\s*:\s*none/)
+    // 入场动画 toastIn 的 to { opacity: 1 } 会在前 200ms 覆盖 opacity:0，必须禁用动画避免瞬态可见
+    expect(body).toMatch(/animation\s*:\s*none/)
 
     const toast = read('../../components/Toast.tsx')
     expect(toast).toContain('role="status"')

@@ -4842,8 +4842,10 @@ html[data-low-performance='true'] .piece.setup-focus {
   pointer-events: none;
 }
 
-/* 弹窗打开时遮罩覆盖全屏，Toast 置于遮罩下会被盖住不可读；视觉隐藏但保留 aria-live 播报节点 */
+/* 弹窗打开时遮罩覆盖全屏，Toast 置于遮罩下会被盖住不可读；视觉隐藏但保留 aria-live 播报节点。
+   必须同时禁用入场动画，否则 toastIn 的 to { opacity: 1 } 会在前 200ms 覆盖 opacity: 0 造成瞬态可见 */
 .toast.toast-modal-hidden {
+  animation: none;
   opacity: 0;
   pointer-events: none;
 }

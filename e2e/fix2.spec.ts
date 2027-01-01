@@ -438,6 +438,27 @@ test('自动存档跨标签冲突时提供选择，不再静默恢复其他标�
   expect(afterAbandon.tabBackup).toBeNull()
   expect(afterAbandon.shared?.ownerTabId).toBe(aGame.tabId)
   expect(afterAbandon.shared?.game.moveCount).toBe(sharedFromA3?.game?.moveCount)
+
+  // 直接关闭冲突状态后 resumeShared 被清空，后续打开并关闭普通弹窗不会粘滞复活冲突弹窗
+  const stickyCheck = await pageB.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    const shared = JSON.parse(localStorage.getItem('junqi.autosave.v1') ?? 'null')
+    mod.useJunqi.setState({ resumeShared: shared, resumeCandidate: null, modal: 'resume' })
+    mod.useJunqi.getState().closeModal()
+    const afterClose = {
+      modal: mod.useJunqi.getState().modal,
+      resumeShared: mod.useJunqi.getState().resumeShared,
+    }
+    mod.useJunqi.getState().openModal('settings')
+    mod.useJunqi.getState().closeModal()
+    const afterCycle = {
+      modal: mod.useJunqi.getState().modal,
+      resumeShared: mod.useJunqi.getState().resumeShared,
+    }
+    return { afterClose, afterCycle }
+  })
+  expect(stickyCheck.afterClose).toEqual({ modal: 'none', resumeShared: null })
+  expect(stickyCheck.afterCycle).toEqual({ modal: 'none', resumeShared: null })
   await context.close()
 })
 
@@ -486,6 +507,17 @@ test('UI 遗留回归：棋盘方向键、系统减少动态即时切换、装�
   })
   await expect(page.locator('.toast')).toHaveClass(/toast-modal-hidden/)
   await expect(page.locator('.toast')).toHaveCSS('opacity', '0')
+  // NEW-1：入场动画 200ms 窗口内也不允许瞬态透出 opacity > 0
+  const hiddenOpacitySamples = await page.evaluate(async () => {
+    const toast = document.querySelector('.toast')!
+    const samples: string[] = []
+    for (let index = 0; index < 4; index += 1) {
+      samples.push(getComputedStyle(toast).opacity)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    return samples
+  })
+  expect(hiddenOpacitySamples).toEqual(['0', '0', '0', '0'])
   await page.locator('.modal-close').click()
   await expect(page.locator('.toast')).not.toHaveClass(/toast-modal-hidden/)
   await expect(page.locator('.toast')).toBeVisible()
@@ -505,6 +537,29 @@ test('UI 遗留回归：棋盘方向键、系统减少动态即时切换、装�
   await expect(page.locator('.toast')).toBeVisible()
   const focusedAfterBackdrop = await page.evaluate(() => document.activeElement?.textContent?.trim())
   expect(focusedAfterBackdrop).toBe('设置')
+
+  // 遮罩关闭设置弹窗时，正在编辑的昵称输入框先 blur 提交，不丢失修改
+  await page.getByRole('button', { name: '设置' }).click()
+  const nameInput = page.locator('.name-editor input').first()
+  const originalName = await nameInput.inputValue()
+  await nameInput.fill('遮罩提交昵称')
+  const nicknameBackdrop = await page.locator('.modal-backdrop').boundingBox()
+  expect(nicknameBackdrop).not.toBeNull()
+  await page.mouse.click(nicknameBackdrop!.x + 10, nicknameBackdrop!.y + 10)
+  await expect(page.locator('.modal')).toHaveCount(0)
+  const savedName = await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    return mod.useJunqi.getState().profiles[0]?.name
+  })
+  expect(savedName).toBe('遮罩提交昵称')
+  await page.getByRole('button', { name: '设置' }).click()
+  await expect(page.locator('.name-editor input').first()).toHaveValue('遮罩提交昵称')
+  await page.locator('.modal-close').click()
+  // 恢复原昵称，避免影响同页后续断言
+  await page.evaluate(async (restoreName) => {
+    const mod = await import('/src/store/gameStore.ts')
+    mod.useJunqi.getState().updateName(0, restoreName)
+  }, originalName)
 })
 
 test('移动端遗留回归：超窄屏玩家卡 2×2，横屏矮屏交接幕布取消调度无需滚动可见', async ({
