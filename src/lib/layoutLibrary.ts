@@ -1,4 +1,4 @@
-import { PIECE_DEFS } from '../game/pieces.ts'
+import { REAL_PIECE_TYPE_SET } from '../game/pieces.ts'
 import { fromRelativeLayout, validateLayout, type RelativeLayout } from '../game/setup.ts'
 import type { PieceType, Seat } from '../game/types.ts'
 import { normalizeTimestamp, truncateGrapheme } from './text'
@@ -19,7 +19,7 @@ export interface SavedLayout {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const validPieceTypes = new Set<string>(Object.keys(PIECE_DEFS))
+const validPieceTypes = REAL_PIECE_TYPE_SET
 const validSeat = (value: unknown): value is Seat =>
   value === 0 || value === 1 || value === 2 || value === 3
 

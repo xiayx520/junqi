@@ -73,9 +73,11 @@ interface ConnState {
   token: string
   spectating: boolean
   spectatingName: string
-  // 绑定身份后的限流键（玩家按房间 + 座位、旁观按房间 + 旁观身份，跨重连与令牌轮换共享）；未绑定时按来源 IP 限流
+  // 绑定身份后的限流键（玩家按房间 + 座位、旁观按房间 + 旁观身份，跨重连与令牌轮换共享）；
+  // 未绑定时按连接独立短窗口限流，并叠加较宽松的来源 IP 总窗口与独立的 IP 建房窗口
   identityKey: string | null
   anonymousKey: string
+  ipKey: string
   isAlive: boolean
   processedActionIds: Set<string>
 }
@@ -114,6 +116,10 @@ const ensureTokenRotationRetries = (roomId: string): Map<string, TokenRotationRe
 }
 const connectionState = new WeakMap<WebSocket, ConnState>()
 const actionLimiter = new SlidingWindowLimiter(12, 1000)
+// 单连接未绑定身份窗口 12/秒之外的安全护栏：IP 总窗口放宽，避免同 NAT / 多标签并发开局误伤；
+// 建房单独按 IP 限制 12/秒，防止反复 create 重绑身份键绕过限流
+const ipActionLimiter = new SlidingWindowLimiter(60, 1000)
+const createRoomLimiter = new SlidingWindowLimiter(12, 1000)
 const rateLoggedAt = new Map<string, number>()
 let wss: WebSocketServer | null = null
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
@@ -277,6 +283,8 @@ const closePersistence = () => {
   current?.close()
   rooms.clear()
   actionLimiter.reset()
+  ipActionLimiter.reset()
+  createRoomLimiter.reset()
   rateLoggedAt.clear()
 }
 
@@ -742,18 +750,29 @@ const sendCurrentSnapshot = (ws: WebSocket, state: ConnState, room: JunqiRoom) =
 }
 
 const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
-  // 已绑定身份只查令牌摘要键，避免同 NAT 再叠加 IP 计数；匿名消息按来源 IP 限流
-  const rateKey = state.identityKey ?? state.anonymousKey
-  if (!actionLimiter.allow(rateKey)) {
+  const sendRateLimited = (logKey: string) => {
     const room = currentRoom(state)
     const now = Date.now()
-    if (room && now - (rateLoggedAt.get(rateKey) ?? 0) > 5000) {
-      rateLoggedAt.set(rateKey, now)
+    if (room && now - (rateLoggedAt.get(logKey) ?? 0) > 5000) {
+      rateLoggedAt.set(logKey, now)
       const seat = seatOfToken(room, state.token)
       const who = seat !== null ? (room.seats[seat]?.name ?? '玩家') : '旁观者'
       recordSecurityEvent(room, `${who} 操作过于频繁，已拒绝请求`)
     }
     sendError(ws, '操作过于频繁，请稍后再试')
+  }
+  if (!ipActionLimiter.allow(state.ipKey)) {
+    sendRateLimited(`ip:${state.ipKey}`)
+    return
+  }
+  if (message.type === 'create' && !createRoomLimiter.allow(state.ipKey)) {
+    sendRateLimited(`create:${state.ipKey}`)
+    return
+  }
+  // 已绑定身份只查令牌摘要键，避免同 NAT 再叠加 IP 计数；未绑定消息按连接独立限流
+  const rateKey = state.identityKey ?? state.anonymousKey
+  if (!actionLimiter.allow(rateKey)) {
+    sendRateLimited(rateKey)
     return
   }
 
@@ -852,7 +871,14 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       // 先校验并完成目标房间的加入，失败时保持原房间与进行中的对局不受影响
       if (asSpectator) {
         const rollback = captureRoomRollback(rollbackRooms, state)
-        const result = joinSpectator(room, token, playerName)
+        const sameRoomPreviousSpectatorToken =
+          previous !== null &&
+          previous.id === roomId &&
+          previousSpectating &&
+          state.token !== token
+            ? state.token
+            : null
+        const result = joinSpectator(room, token, playerName, sameRoomPreviousSpectatorToken)
         if (!result.ok) {
           sendError(ws, result.error)
           return
@@ -1121,7 +1147,8 @@ const handleConnection = (ws: WebSocket, request?: IncomingMessage) => {
     spectating: false,
     spectatingName: '',
     identityKey: null,
-    anonymousKey: `ip:${remoteAddress || connectionId}`,
+    anonymousKey: `conn:${connectionId}`,
+    ipKey: `ip:${remoteAddress || connectionId}`,
     isAlive: true,
     processedActionIds: new Set(),
   })

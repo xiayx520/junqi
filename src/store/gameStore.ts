@@ -2680,7 +2680,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       }
     }
     set({
-      modal: 'none',
+      // 跨标签冲突弹窗被联机 / 其他弹窗临时覆盖后，关闭覆盖弹窗时自动回到冲突选择
+      modal: state.resumeShared && state.modal !== 'resume' ? 'resume' : 'none',
       ...(revertedSettings && snapshot?.paused ? restorePaused : localClockResumePatch(state)),
       handoff: nextHandoff,
       pendingPlayHandoff: false,
@@ -3737,7 +3738,17 @@ useJunqi.subscribe((state, prev) => {
 
 // 页面隐藏 / 卸载时立即落盘当前剩余时间，避免刷新后回满；online 与非 play 阶段由 buildAutosaveDraft 直接跳过
 const flushAutosaveCheckpoint = () => {
-  writeAutosave(useJunqi.getState())
+  const state = useJunqi.getState()
+  const draft = buildAutosaveDraft(state)
+  if (!draft) return
+  const shared = loadAutosave()
+  // 公共存档仍属于其他标签页时只刷新本页备份，不抢占公共存档所有权；
+  // 否则刷新前的 pagehide 会把共享存档 ownerTabId 改成本页，导致 D-07 跨标签冲突选择弹窗失效
+  if (shared?.ownerTabId && shared.ownerTabId !== getTabId()) {
+    saveTabAutosaveBackup(draft)
+    return
+  }
+  writeAutosave(state)
 }
 let autosaveCheckpointBound = false
 if (

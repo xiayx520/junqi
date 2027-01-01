@@ -1,4 +1,4 @@
-import { ALL_PIECES, PIECE_DEFS } from './pieces.ts'
+import { ALL_PIECES, PIECE_DEFS, PIECE_ORDER } from './pieces.ts'
 import { homeNodeId, hqNodeIds, nodesById, nonCampNodeIds } from './board.ts'
 import type { Layout, PieceType, Seat, SetupValidationError } from './types'
 
@@ -83,7 +83,7 @@ export const validateLayout = (seat: Seat, layout: Layout): SetupValidationError
   for (const type of Object.values(layout)) {
     counts[type] = (counts[type] ?? 0) + 1
   }
-  const wrongCounts = Object.values(PIECE_DEFS).filter(
+  const wrongCounts = PIECE_ORDER.map((type) => PIECE_DEFS[type]).filter(
     (def) => (counts[def.type] ?? 0) !== def.count,
   )
   if (wrongCounts.length) {

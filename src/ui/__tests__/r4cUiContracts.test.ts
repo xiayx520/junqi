@@ -69,11 +69,15 @@ describe('R4C-04 弹窗捕获态 Escape 放行可编辑控件', () => {
   it('Escape 分支放行 defaultPrevented 与可编辑控件（input / textarea / contenteditable）', () => {
     const start = hook.indexOf("if (event.key === 'Escape') {")
     expect(start).toBeGreaterThan(-1)
-    const end = hook.indexOf('return\n      }', start)
-    expect(end).toBeGreaterThan(start)
+    // 用下一个按键分支定位结束，避免依赖 return 的换行 / 缩进格式（兼容 LF / CRLF 与单行早退）
+    const nextBranch = hook.indexOf("if (event.key !== 'Tab'", start)
+    const end = nextBranch > start ? nextBranch : hook.length
     const branch = hook.slice(start, end)
+    expect(branch.trim().length).toBeGreaterThan(0)
     expect(branch).toMatch(/defaultPrevented/)
+    expect(branch).toMatch(/isCompositionKey/)
     expect(branch).toMatch(/isEditableEscapeTarget/)
+    expect(branch).toMatch(/return/)
     expect(hook).toMatch(/INPUT|TEXTAREA|isContentEditable/)
     expect(hook).toMatch(/checkbox|radio/)
   })

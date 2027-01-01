@@ -79,9 +79,12 @@ describe('WebSocket 客户端消息运行时校验', () => {
     for (const raw of invalid) expect(parseClientMessage(raw)).toBeNull()
   })
 
-  it('拒绝非法棋种、未知落点和超长布局', () => {
+  it('拒绝非法棋种、未知落点、hidden 占位棋种和超长布局', () => {
     expect(
       parseClientMessage(JSON.stringify({ type: 'layout', layout: { 'h0-0-0': 'king' } })),
+    ).toBeNull()
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'layout', layout: { 'h0-0-0': 'hidden' } })),
     ).toBeNull()
     expect(
       parseClientMessage(JSON.stringify({ type: 'layout', layout: { unknown: 'flag' } })),

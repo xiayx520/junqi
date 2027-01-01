@@ -453,6 +453,12 @@ describe('R6B 网关令牌落盘与身份边界回归', () => {
     expect(snapshots[0].game?.turn).toBe(0)
 
     await closeClient(all[0])
+    // 等待服务端处理 ws close 并把 0 号位标记离线，避免客户端 close 事件早于服务端 handleClose 的竞态
+    await waitFor<Snapshot>(
+      all[2],
+      (msg) => msg.type === 'snapshot' && msg.seats[0]?.connected === false,
+      0,
+    )
     const offFrom = all[2].messages.length
     send(all[2], { type: 'takeover', seat: 0, enabled: true })
     const off = await waitFor<Snapshot>(

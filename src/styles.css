@@ -5946,6 +5946,22 @@ html[data-low-performance='true'] .piece.setup-focus {
   .scene.mobile .seat-chip {
     display: none;
   }
+
+  /* 320px 等超窄屏：压缩状态栏文字与内边距，避免「暂停」按钮右侧被裁切 */
+  .scene.mobile .topbar-center {
+    gap: 3px;
+  }
+
+  .scene.mobile .mode-chip {
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+
+  .scene.mobile .pause-chip {
+    padding: 3px 7px;
+    font-size: 10px;
+    letter-spacing: 0;
+  }
 }
 
 /* 手机横屏：棋盘在左，玩家与操作区在右 */

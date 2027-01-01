@@ -96,6 +96,16 @@ describe('自动存档写入结果与实例标识', () => {
     expect(loadAutosave()).toBeNull()
     expect(localStorage.getItem(AUTOSAVE_KEY)).toBeNull()
   })
+
+  it('isGameState 拒绝 hidden 裁剪占位棋种（L-2）', async () => {
+    const { isGameState } = await import('../autosave')
+    const draft = createDraft()
+    expect(isGameState(draft.game)).toBe(true)
+    const game = cloneGame(draft.game)
+    const nodeId = Object.keys(game.board).find((id) => game.board[id] !== null)!
+    game.board[nodeId] = { ...game.board[nodeId]!, type: 'hidden' }
+    expect(isGameState(game)).toBe(false)
+  })
 })
 
 describe('跨标签自动存档主标识与本标签备份（D-07）', () => {

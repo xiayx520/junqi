@@ -54,9 +54,12 @@ describe('R6B-02 恢复层嵌套数据契约清洗', () => {
     const [validNode, validType] = Object.entries(valid)[0] as [string, Layout[string]]
     expect(nodesById[validNode]?.seat).toBe(0)
 
+    const hiddenNode = Object.keys(nodesById).find(
+      (nodeId) => nodesById[nodeId]?.seat === 0 && nodeId !== validNode,
+    )!
     const restored = JSON.parse(JSON.stringify(room)) as JunqiRoom
     restored.layouts = {
-      0: { [validNode]: validType, 'h1-0-0': 'engineer', 'bad-node': 'king' },
+      0: { [validNode]: validType, [hiddenNode]: 'hidden', 'h1-0-0': 'engineer', 'bad-node': 'king' },
       1: { 'h1-0-0': 'king', 'bad-node': 123 },
       2: {},
       3: {},

@@ -80,6 +80,12 @@ export const ALL_PIECES: PieceType[] = PIECE_ORDER.flatMap((type) =>
   Array.from({ length: PIECE_DEFS[type].count }, () => type),
 )
 
+// 真实棋子白名单：不包含仅用于信息裁剪的 hidden 占位棋种，所有持久化 / 导入 / 恢复校验统一使用
+export const REAL_PIECE_TYPE_SET: ReadonlySet<string> = new Set(PIECE_ORDER)
+
+export const isRealPieceType = (value: unknown): value is PieceType =>
+  typeof value === 'string' && REAL_PIECE_TYPE_SET.has(value)
+
 export const SEAT_NAMES = ['下方', '右方', '上方', '左方'] as const
 
 export const SEAT_COLORS: Record<Seat, string> = {

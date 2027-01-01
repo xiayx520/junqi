@@ -1,5 +1,5 @@
 import { nodesById } from '../src/game/board.ts'
-import { PIECE_DEFS } from '../src/game/pieces.ts'
+import { isRealPieceType } from '../src/game/pieces.ts'
 import type { Layout, Seat, VisibilityMode } from '../src/game/types.ts'
 import { graphemeLength, MAX_COMMENT_LENGTH, MAX_INPUT_UTF16_UNITS, MAX_PLAYER_NAME_LENGTH } from '../src/lib/text.ts'
 import type { ClientMessage } from '../src/net/protocol.ts'
@@ -41,9 +41,7 @@ const isLayout = (value: unknown): value is Layout => {
   if (entries.length > 25) return false
   return entries.every(
     ([nodeId, pieceType]) =>
-      Object.hasOwn(nodesById, nodeId) &&
-      typeof pieceType === 'string' &&
-      Object.hasOwn(PIECE_DEFS, pieceType),
+      Object.hasOwn(nodesById, nodeId) && isRealPieceType(pieceType),
   )
 }
 

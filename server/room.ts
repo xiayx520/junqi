@@ -8,7 +8,7 @@ import {
 import { findMovePath, getLegalMoves } from '../src/game/moves.ts'
 import { maskGameFor, maskGameForPublic, maskLayoutFor, maskLayoutPieces } from '../src/game/mask.ts'
 import { nodesById } from '../src/game/board.ts'
-import { PIECE_DEFS, SEAT_NAMES, teamOf } from '../src/game/pieces.ts'
+import { isRealPieceType, SEAT_NAMES, teamOf } from '../src/game/pieces.ts'
 import { fromRelativeLayout, toRelativeLayout, validateLayout } from '../src/game/setup.ts'
 import { computeScores } from '../src/game/levels.ts'
 import { isGameState } from '../src/lib/autosave.ts'
@@ -18,7 +18,7 @@ import {
   MAX_PLAYER_NAME_LENGTH,
   truncateGrapheme,
 } from '../src/lib/text.ts'
-import type { GameState, Layout, Move, PieceType, Seat, Team, VisibilityMode } from '../src/game/types'
+import type { GameState, Layout, Move, Seat, Team, VisibilityMode } from '../src/game/types'
 import { DRAW_SECONDS, RULES_VERSION, type ChatMessage, type PlayerInfo, type ReplayEventRecord, type RoomStatus, type RoomSummary, type SeatInfo, type Snapshot, type SwapRequest } from '../src/net/protocol.ts'
 
 export const TURN_MS = 30_000
@@ -313,8 +313,12 @@ export const joinRoom = (
   if (nameTaken(room, name, replaceSeat)) {
     return { ok: false, error: '昵称已被其他玩家使用，请换一个昵称' }
   }
+  // 同房同连接换新令牌重入时优先复用原座位，避免非满员房间跳到空位破坏对位 / 双人局
   const emptySeat = room.seats.findIndex((slot) => slot === null)
-  const seat = emptySeat >= 0 ? emptySeat : replaceSeat
+  const seat =
+    replaceSeat !== null && room.seats[replaceSeat] !== null
+      ? replaceSeat
+      : emptySeat
   if (seat === null || seat < 0) return { ok: false, error: '房间已满' }
   // 同一令牌不能同时占用旁观槽位与玩家座位：入座时清理同令牌旁观槽位
   if (room.spectators.some((item) => item.token === token)) removeSpectator(room, token)
@@ -359,6 +363,7 @@ export const joinSpectator = (
   room: JunqiRoom,
   token: string,
   name: string,
+  replaceToken: string | null = null,
 ): SpectateResult => {
   const existing = room.spectators.find((slot) => slot.token === token)
   if (existing) {
@@ -370,12 +375,23 @@ export const joinSpectator = (
     delete existing.disconnectedAt
     return { ok: true }
   }
-  if (nameTaken(room, name) || spectatorNameTaken(room, name)) {
+  if (nameTaken(room, name) || spectatorNameTaken(room, name, replaceToken)) {
     return { ok: false, error: '昵称已被其他玩家使用，请换一个昵称' }
   }
   // 同令牌已占用玩家座位：允许该连接以旁观身份重连，但不新增旁观槽位，
   // 保持「同一令牌不同时占用旁观槽位与玩家座位」，也绝不修改座位信息
   if (seatOfToken(room, token) !== null) return { ok: true }
+  // 同房同连接换新旁观令牌重入：直接复用原旁观槽位，满员在线旁观时不因先 join 后释放被拒
+  if (replaceToken !== null) {
+    const previous = room.spectators.find((slot) => slot.token === replaceToken)
+    if (previous) {
+      previous.token = token
+      previous.name = name
+      previous.connected = true
+      delete previous.disconnectedAt
+      return { ok: true }
+    }
+  }
   // 旁观名额只统计在线旁观者；槽位占满时回收最久离线槽位，保留同令牌刷新重连能力
   if (room.spectators.length >= MAX_SPECTATORS) {
     const stale = room.spectators
@@ -994,16 +1010,14 @@ export const rebuildTimeline = (room: JunqiRoom): string | null => {
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const PIECE_TYPES = new Set(Object.keys(PIECE_DEFS))
-
 const sanitizeRestoredLayout = (seat: Seat, value: unknown): Layout => {
   if (!isPlainRecord(value)) return {}
   const layout: Layout = {}
   for (const [nodeId, type] of Object.entries(value)) {
     const node = nodesById[nodeId]
     if (!node || node.seat !== seat) continue
-    if (typeof type !== 'string' || !PIECE_TYPES.has(type)) continue
-    layout[nodeId] = type as PieceType
+    if (!isRealPieceType(type)) continue
+    layout[nodeId] = type
   }
   return layout
 }

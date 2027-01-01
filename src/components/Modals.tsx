@@ -65,7 +65,15 @@ function ModalShell({
   return (
     <div
       className={`modal-backdrop${inertBackground ? '' : ' modal-backdrop-nonblocking'}`}
-      onMouseDown={inertBackground && closable ? onClose : undefined}
+      onMouseDown={
+        inertBackground && closable
+          ? (event) => {
+              // 阻止 mousedown 的默认聚焦把焦点移到 body，关闭后由焦点管理恢复到触发按钮
+              event.preventDefault()
+              onClose()
+            }
+          : undefined
+      }
     >
       <div
         ref={ref}

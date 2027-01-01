@@ -1,5 +1,5 @@
 import { nodesById } from '../game/board'
-import { PIECE_DEFS } from '../game/pieces'
+import { REAL_PIECE_TYPE_SET } from '../game/pieces'
 import { validateLayout } from '../game/setup'
 import type {
   AiDifficulty,
@@ -67,7 +67,7 @@ export type LocalAutosaveDraft = Omit<
   'schemaVersion' | 'rulesVersion' | 'savedAt'
 >
 
-const PIECE_TYPES = new Set(Object.keys(PIECE_DEFS))
+const PIECE_TYPES = REAL_PIECE_TYPE_SET
 const PIECE_MARKS = new Set<string>([
   ...PIECE_TYPES,
   'alert',

@@ -756,7 +756,7 @@ describe('WebSocket 网关边界', () => {
     )
   })
 
-  it('同一连接同房换令牌重入先释放旧座位，不产生幽灵占位（SRV-02）', async () => {
+  it('同一连接同房换令牌重入复用原座位且不产生幽灵占位（SRV-02 / F-2）', async () => {
     const a = await openClient()
     const b = await openClient()
     const queues = new Map<WebSocket, ServerMessage[]>()
@@ -784,24 +784,81 @@ describe('WebSocket 网关边界', () => {
     )
     await waitFor(b, (m) => m.type === 'snapshot' && m.roomId === roomId)
 
-    // 同一连接用新令牌再次加入同房：旧座位必须被释放，不能留下在线幽灵
+    // 同一连接用新令牌再次加入同房：复用原 0 号位且旧令牌失效，不跳到空位也不留幽灵占位
     a.send(
       JSON.stringify({ type: 'join', roomId, name: '甲新', token: 'ghost-a-2', version: RULES_VERSION }),
     )
     await vi.waitFor(
       () => {
         const latest = queues.get(a)!.findLast((m) => m.type === 'snapshot') as Snapshot | undefined
-        expect(latest?.seats[0]).toBeNull()
+        expect(latest?.seats[0]?.name).toBe('甲新')
+        expect(latest?.seats[2]).toBeNull()
       },
       { timeout: 5000, interval: 10 },
     )
     const snapshotA = queues.get(a)!.findLast((m) => m.type === 'snapshot') as Snapshot
     expect(snapshotA.seats.filter((seat) => seat !== null)).toHaveLength(2)
-    expect(snapshotA.seats[0]).toBeNull()
+    expect(snapshotA.seats[0]?.name).toBe('甲新')
+    expect(snapshotA.seats[1]?.name).toBe('乙')
+    expect(snapshotA.seats[2]).toBeNull()
 
     a.send(JSON.stringify({ type: 'rooms' }))
     const list = (await receive(a)) as { rooms: Array<{ id: string; players: number }> }
     expect(list.rooms.find((room) => room.id === roomId)?.players).toBe(2)
+  })
+
+  it('单连接反复 create 受来源 IP 建房限流约束，13 次起被拒（M-1）', async () => {
+    const ws = await openClient()
+    const messages: ServerMessage[] = []
+    ws.on('message', (raw) => messages.push(JSON.parse(raw.toString()) as ServerMessage))
+    for (let index = 0; index < 15; index += 1) {
+      ws.send(
+        JSON.stringify({
+          type: 'create',
+          name: `批量${index}`,
+          visibility: 'open',
+          token: `mass-create-${index}`,
+          version: RULES_VERSION,
+        }),
+      )
+    }
+    await vi.waitFor(
+      () => {
+        expect(messages.filter((message) => message.type === 'snapshot').length).toBe(12)
+        expect(
+          messages.filter(
+            (message) =>
+              message.type === 'error' && message.message === '操作过于频繁，请稍后再试',
+          ).length,
+        ).toBe(3)
+      },
+      { timeout: 10000, interval: 10 },
+    )
+  })
+
+  it('同来源 IP 多连接匿名请求各自使用连接窗口，不被其他连接误限流（L-1）', async () => {
+    const connections = await Promise.all(Array.from({ length: 16 }, () => openClient()))
+    const results = await Promise.all(
+      connections.map(
+        (ws, index) =>
+          new Promise<string>((resolve) => {
+            ws.once('message', (raw) => {
+              const message = JSON.parse(raw.toString()) as ServerMessage
+              resolve(message.type === 'error' ? message.message : message.type)
+            })
+            ws.send(
+              JSON.stringify({
+                type: 'join',
+                roomId: 'NOPE',
+                name: `并发${index}`,
+                token: `ip-window-${index}`,
+                version: RULES_VERSION,
+              }),
+            )
+          }),
+      ),
+    )
+    expect(results.every((result) => result === '房间不存在或已经关闭')).toBe(true)
   })
 
   it('满员房间同一连接换新令牌可复用原座位，不返回房间已满（低危观察 1）', async () => {

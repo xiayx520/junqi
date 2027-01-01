@@ -383,6 +383,17 @@ test('自动存档跨标签冲突时提供选择，不再静默恢复其他标�
   await pageB.reload()
   await expect(pageB.getByRole('heading', { name: '检测到其他标签页的存档' })).toBeVisible()
   await expect(pageB.getByRole('button', { name: '继续本标签页上局' })).toBeVisible()
+  // N-2：冲突弹窗被联机弹窗覆盖后，关闭联机弹窗应自动恢复冲突选择
+  await pageB.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    mod.useJunqi.getState().openModal('online')
+  })
+  await expect(pageB.getByRole('heading', { name: '联机大厅' })).toBeVisible()
+  await pageB.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    mod.useJunqi.getState().closeModal()
+  })
+  await expect(pageB.getByRole('heading', { name: '检测到其他标签页的存档' })).toBeVisible()
   await pageB.getByRole('button', { name: '继续本标签页上局' }).click()
   const afterOwn = await pageB.evaluate(async () => {
     const mod = await import('/src/store/gameStore.ts')
@@ -467,17 +478,33 @@ test('UI 遗留回归：棋盘方向键、系统减少动态即时切换、装�
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await expect(page.locator('html')).toHaveAttribute('data-animation', 'full')
 
-  // UI-6 弹窗打开时隐藏 Toast，关闭后恢复
+  // UI-6 弹窗打开时 Toast 视觉隐藏（保留 aria-live 播报），关闭后立即恢复可见
+  await page.getByRole('button', { name: '设置' }).click()
   await page.evaluate(async () => {
     const mod = await import('/src/store/gameStore.ts')
     mod.useJunqi.getState().showToast('测试提示：新解锁内容')
   })
-  await expect(page.locator('.toast')).toBeVisible()
-  await page.getByRole('button', { name: '设置' }).click()
   await expect(page.locator('.toast')).toHaveClass(/toast-modal-hidden/)
-  await expect(page.locator('.toast')).toBeHidden()
+  await expect(page.locator('.toast')).toHaveCSS('opacity', '0')
   await page.locator('.modal-close').click()
+  await expect(page.locator('.toast')).not.toHaveClass(/toast-modal-hidden/)
   await expect(page.locator('.toast')).toBeVisible()
+
+  // 先有 Toast 再打开弹窗同样隐藏；UI F-1 点击遮罩关闭后焦点回到触发按钮
+  await page.getByRole('button', { name: '设置' }).click()
+  await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    mod.useJunqi.getState().showToast('弹窗关闭后恢复')
+  })
+  await expect(page.locator('.toast')).toHaveClass(/toast-modal-hidden/)
+  const backdropBox = await page.locator('.modal-backdrop').boundingBox()
+  expect(backdropBox).not.toBeNull()
+  await page.mouse.click(backdropBox!.x + 10, backdropBox!.y + 10)
+  await expect(page.locator('.modal')).toHaveCount(0)
+  await expect(page.locator('.toast')).not.toHaveClass(/toast-modal-hidden/)
+  await expect(page.locator('.toast')).toBeVisible()
+  const focusedAfterBackdrop = await page.evaluate(() => document.activeElement?.textContent?.trim())
+  expect(focusedAfterBackdrop).toBe('设置')
 })
 
 test('移动端遗留回归：超窄屏玩家卡 2×2，横屏矮屏交接幕布取消调度无需滚动可见', async ({
@@ -511,4 +538,19 @@ test('移动端遗留回归：超窄屏玩家卡 2×2，横屏矮屏交接幕布
   expect(box!.x + box!.width).toBeLessThanOrEqual(667)
   await cancel.click()
   await expect(page.locator('.handoff')).toHaveCount(0)
+
+  // L-5：320×568 对局进行中顶栏「暂停」按钮完整落在视口内，不被右侧裁切
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.evaluate(async () => {
+    const mod = await import('/src/store/gameStore.ts')
+    mod.useJunqi.getState().setSettings({ mode: 'hotseat', visibility: 'open' })
+    mod.useJunqi.getState().randomizeAllAndStart()
+  })
+  const pauseChip = page.locator('.pause-chip')
+  await expect(pauseChip).toBeVisible()
+  const pauseBox = await pauseChip.boundingBox()
+  expect(pauseBox).not.toBeNull()
+  expect(pauseBox!.x).toBeGreaterThanOrEqual(0)
+  expect(pauseBox!.x + pauseBox!.width).toBeLessThanOrEqual(320)
+  expect(pauseBox!.y + pauseBox!.height).toBeLessThanOrEqual(568)
 })

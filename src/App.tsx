@@ -380,7 +380,7 @@ export default function App() {
     document.title = '四国军棋 · 角色版'
   }, [])
 
-  // 复盘快捷键：← / → 步进，空格播放 / 暂停；弹窗打开或输入框聚焦时不拦截
+  // 复盘快捷键：← / → 步进，空格播放 / 暂停；弹窗打开或文本输入类控件聚焦时不拦截
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
@@ -394,11 +394,6 @@ export default function App() {
           tag === 'TEXTAREA' ||
           tag === 'SELECT' ||
           target.isContentEditable
-        ) {
-          return
-        }
-        if (
-          target.closest('button, a[href], [role="button"], input, textarea, select, [contenteditable]')
         ) {
           return
         }

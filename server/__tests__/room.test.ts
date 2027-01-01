@@ -846,6 +846,30 @@ describe('联机旁观与聊天', () => {
     expect(room.seats.filter((slot) => slot !== null)).toHaveLength(4)
   })
 
+  it('非满员房间同一连接换新令牌优先复用原座位，不跳到空位破坏对位（F-2）', () => {
+    const room = createRoom('TEST', TOKENS[0], NAMES[0], 'dark')
+    expect(joinRoom(room, TOKENS[1], NAMES[1]).ok).toBe(true)
+    const result = joinRoom(room, 'reenter-host', NAMES[0], 0)
+    expect(result).toEqual({ ok: true, seat: 0 })
+    expect(seatOfToken(room, 'reenter-host')).toBe(0)
+    expect(seatOfToken(room, TOKENS[0])).toBeNull()
+    expect(room.seats[1]?.token).toBe(TOKENS[1])
+    expect(room.seats[2]).toBeNull()
+    expect(room.seats[3]).toBeNull()
+  })
+
+  it('满员在线旁观时同一连接换新旁观令牌复用原槽位，不再报旁观人数已满（F-1）', () => {
+    const room = createReadyRoom()
+    for (let index = 0; index < 8; index += 1) {
+      expect(joinSpectator(room, `sp${index}`, `观${index}`).ok).toBe(true)
+    }
+    const result = joinSpectator(room, 'sp0-new', '观0', 'sp0')
+    expect(result).toEqual({ ok: true })
+    expect(room.spectators).toHaveLength(8)
+    expect(room.spectators.some((slot) => slot.token === 'sp0')).toBe(false)
+    expect(room.spectators.some((slot) => slot.token === 'sp0-new' && slot.connected)).toBe(true)
+  })
+
   it('旁观名额只统计在线旁观者，满员时回收最久离线槽位（SRV-07）', () => {
     const room = createReadyRoom()
     for (let index = 0; index < 8; index += 1) {

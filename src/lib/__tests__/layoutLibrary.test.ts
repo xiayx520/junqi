@@ -51,6 +51,7 @@ describe('布局库数据规范化', () => {
       null,
       { ...good, id: 'bad-seat', seat: 7 },
       { ...good, id: 'bad-cells', cells: { '9-9': 'flag', '0-0': 'ufo' } },
+      { ...good, id: 'hidden-cells', cells: { ...cleanCells, '0-0': 'hidden' } },
       { ...good, id: 'empty-cells', cells: {} },
       good,
       { ...good, name: '重复' },
