@@ -12,7 +12,7 @@ import type {
   VisibilityMode,
 } from '../game/types'
 import { RULES_VERSION } from '../net/protocol'
-import { isReplayEventKind, type ReplayEvent } from '../game/replayAnalysis'
+import { isReplayEventKind, MAX_REPLAY_EVENTS, type ReplayEvent } from '../game/replayAnalysis'
 import { normalizeTimestamp } from './text'
 
 export const AUTOSAVE_KEY = 'junqi.autosave.v1'
@@ -223,8 +223,9 @@ const normalizeMarks = (raw: unknown): Record<string, PieceMark> => {
 const normalizeReplayEvents = (raw: unknown, maxStep: number): ReplayEvent[] => {
   if (!Array.isArray(raw)) return []
   const events: ReplayEvent[] = []
-  raw.forEach((item, index) => {
-    if (!isRecord(item) || typeof item.text !== 'string') return
+  for (let index = 0; index < raw.length && events.length < MAX_REPLAY_EVENTS; index += 1) {
+    const item = raw[index]
+    if (!isRecord(item) || typeof item.text !== 'string') continue
     const step =
       typeof item.step === 'number' && Number.isFinite(item.step)
         ? Math.max(0, Math.min(maxStep, Math.round(item.step)))
@@ -234,14 +235,14 @@ const normalizeReplayEvents = (raw: unknown, maxStep: number): ReplayEvent[] => 
         ? Math.round(item.id)
         : index + 1
     const text = item.text.trim()
-    if (!text) return
+    if (!text) continue
     const event: ReplayEvent = { id, step, text }
     if (isReplayEventKind(item.kind)) event.kind = item.kind
     if (typeof item.seat === 'number' && [0, 1, 2, 3].includes(item.seat)) {
       event.seat = item.seat as Seat
     }
     events.push(event)
-  })
+  }
   return events
 }
 

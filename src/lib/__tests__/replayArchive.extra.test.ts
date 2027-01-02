@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { nodesById } from '../../game/board'
 import type { GameState } from '../../game/types'
+import { MAX_REPLAY_EVENTS } from '../../game/replayAnalysis'
 import type { ArchivedReplay } from '../replayArchive'
 import {
   createArchivedReplay,
+  normalizeArchiveEvents,
   normalizeArchivedReplays,
   pruneArchiveByBudget,
   saveReplayArchive,
@@ -104,6 +106,55 @@ describe('归档体积预算淘汰', () => {
     expect(kept).toEqual([])
     const utf8Bytes = new TextEncoder().encode(JSON.stringify(kept)).length
     expect(utf8Bytes).toBeLessThanOrEqual(budget)
+  })
+})
+
+describe('复盘事件数量上限（MAX_REPLAY_EVENTS）', () => {
+  const interspersedEvents = () => {
+    const raw: unknown[] = [{ id: 0, step: 'bad-step', text: 'normalized-bad-step' }]
+    for (let index = 1; index <= MAX_REPLAY_EVENTS + 1; index += 1) {
+      raw.push({ id: index, step: 0, text: `valid-${index}` })
+      raw.push({ id: -index, step: 0, text: '   ' })
+      raw.push('bad event type')
+    }
+    return raw
+  }
+
+  it('normalizeArchiveEvents 只保留前 MAX_REPLAY_EVENTS 条有效事件', () => {
+    const raw = interspersedEvents()
+    const normalized = normalizeArchiveEvents(raw, 0)
+    expect(normalized).toHaveLength(MAX_REPLAY_EVENTS)
+    expect(normalized[0]).toMatchObject({ text: 'normalized-bad-step', step: 0 })
+    expect(normalized[MAX_REPLAY_EVENTS - 1]?.text).toBe(`valid-${MAX_REPLAY_EVENTS - 1}`)
+    expect(normalized.some((event) => event.text.trim() === '')).toBe(false)
+  })
+
+  it('归档归一化与新建归档同样受事件数量上限约束', () => {
+    const raw = interspersedEvents()
+    const normalized = normalizeArchivedReplays([makeEntry({ events: raw })])
+    expect(normalized[0]?.events).toHaveLength(MAX_REPLAY_EVENTS)
+    expect(normalized[0]?.events[0]).toMatchObject({ text: 'normalized-bad-step', step: 0 })
+    expect(normalized[0]?.events[MAX_REPLAY_EVENTS - 1]?.text).toBe(`valid-${MAX_REPLAY_EVENTS - 1}`)
+    const created = createArchivedReplay(
+      {
+        createdAt: 1000,
+        mode: 'hotseat',
+        playerNames: ['甲', '乙', '丙', '丁'],
+        moveCount: 1,
+        winner: 0,
+        rulesVersion: 10,
+        timeline: timeline() as ArchivedReplay['timeline'],
+        events: Array.from({ length: MAX_REPLAY_EVENTS + 1 }, (_, index) => ({
+          id: index + 1,
+          step: 0,
+          text: `created-${index + 1}`,
+        })),
+        perspective: 0,
+      },
+      [],
+    )
+    expect(created.events).toHaveLength(MAX_REPLAY_EVENTS)
+    expect(created.events[MAX_REPLAY_EVENTS - 1]?.text).toBe(`created-${MAX_REPLAY_EVENTS}`)
   })
 })
 

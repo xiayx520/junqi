@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { cloneGame, createGame } from '../../game/engine'
+import { MAX_REPLAY_EVENTS } from '../../game/replayAnalysis'
 import { createRandomLayouts, mulberry32 } from '../../game/setup'
 
 const createMemoryStorage = (): Storage => {
@@ -141,3 +142,111 @@ describe('R6B-07 旧版压缩玩家名复盘导入迁移', () => {
     })
   })
 })
+
+describe('复盘导入事件数量上限', () => {
+  it('事件超过 MAX_REPLAY_EVENTS 的复盘被拒绝并提示，不写入 live state', async () => {
+    const layouts = createRandomLayouts(mulberry32(20270102))
+    const game = createGame(layouts)
+    const first = cloneGame(game)
+    first.winner = null
+    const last = cloneGame(game)
+    last.winner = 0
+    const events = Array.from({ length: MAX_REPLAY_EVENTS + 1 }, (_, index) => ({
+      id: index + 1,
+      step: 0,
+      text: `x${index + 1}`,
+    }))
+    const file = new File(
+      [
+        JSON.stringify({
+          version: 1,
+          kind: 'replay',
+          name: '超限事件复盘',
+          players: ['甲', '乙', '丙', '丁'],
+          timeline: [first, last],
+          events,
+        }),
+      ],
+      'too-many-events.json',
+      { type: 'application/json' },
+    )
+    await mod.useJunqi.getState().importFile(file, 'replay')
+    const state = mod.useJunqi.getState()
+    expect(state.toast).toBe(`复盘事件数量过多（最多 ${MAX_REPLAY_EVENTS} 条），未能导入`)
+    expect(state.stage).toBe('setup')
+    expect(state.timeline).toEqual([])
+    expect(state.replayEvents).toEqual([])
+  })
+
+  it('100000 条事件被拒绝并提示，保留既有 live state 与归档候选', async () => {
+    await assertOversizedReplayImport(100_000)
+  })
+})
+
+const assertOversizedReplayImport = async (eventCount: number) => {
+  const layouts = createRandomLayouts(mulberry32(20270102))
+  const game = createGame(layouts)
+  const first = cloneGame(game)
+  first.winner = null
+  const last = cloneGame(game)
+  last.winner = 0
+  const existingTimeline = [cloneGame(game)]
+  const existingEvents = [{ id: 41, step: 0, text: 'existing event' }]
+  const archiveCandidate = {
+    id: 'existing-archive',
+    name: 'existing archive',
+    events: [{ id: 42, step: 0, text: 'archived event' }],
+  }
+  mod.useJunqi.setState({
+    game,
+    stage: 'setup',
+    timeline: existingTimeline,
+    replayEvents: existingEvents,
+    replayArchive: [archiveCandidate as never],
+    currentReplayId: 'existing-archive',
+    replayPlayerNames: ['甲', '乙', '丙', '丁'],
+    importedReplayName: 'existing replay',
+    toast: 'previous toast',
+  })
+  const before = mod.useJunqi.getState()
+  const previous = {
+    game: before.game,
+    stage: before.stage,
+    timeline: before.timeline,
+    replayEvents: before.replayEvents,
+    replayArchive: before.replayArchive,
+    currentReplayId: before.currentReplayId,
+    replayPlayerNames: before.replayPlayerNames,
+    importedReplayName: before.importedReplayName,
+  }
+  const events = Array.from({ length: eventCount }, (_, index) => ({
+    id: index + 1,
+    step: 0,
+    text: `event-${index + 1}`,
+  }))
+  const file = new File(
+    [JSON.stringify({
+      version: 1,
+      kind: 'replay',
+      name: 'oversized event replay',
+      players: ['甲', '乙', '丙', '丁'],
+      timeline: [first, last],
+      events,
+    })],
+    `too-many-events-${eventCount}.json`,
+    { type: 'application/json' },
+  )
+  await mod.useJunqi.getState().importFile(file, 'replay')
+  const after = mod.useJunqi.getState()
+  expect(after.toast).toBe(`复盘事件数量过多（最多 ${MAX_REPLAY_EVENTS} 条），未能导入`)
+  expect({
+    game: after.game,
+    stage: after.stage,
+    timeline: after.timeline,
+    replayEvents: after.replayEvents,
+    replayArchive: after.replayArchive,
+    currentReplayId: after.currentReplayId,
+    replayPlayerNames: after.replayPlayerNames,
+    importedReplayName: after.importedReplayName,
+  }).toEqual(previous)
+}

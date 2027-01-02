@@ -3,6 +3,7 @@ import { isGameState } from './autosave'
 import {
   inferReplayEventKind,
   isReplayEventKind,
+  MAX_REPLAY_EVENTS,
   type ReplayEvent,
 } from '../game/replayAnalysis'
 import {
@@ -130,13 +131,16 @@ export const normalizeReplayComments = (
 export const normalizeArchiveEvents = (
   raw: unknown,
   maxStep: number,
+  maxEvents = MAX_REPLAY_EVENTS,
 ): ReplayEvent[] => {
   if (!Array.isArray(raw)) return []
+  const limit = Math.max(0, Math.floor(maxEvents))
   const events: ReplayEvent[] = []
-  raw.forEach((item, index) => {
-    if (!isRecord(item) || typeof item.text !== 'string') return
+  for (let index = 0; index < raw.length && events.length < limit; index += 1) {
+    const item = raw[index]
+    if (!isRecord(item) || typeof item.text !== 'string') continue
     const text = truncateGrapheme(item.text.trim(), MAX_EVENT_TEXT_LENGTH)
-    if (!text) return
+    if (!text) continue
     const step = Math.max(
       0,
       Math.min(
@@ -154,7 +158,7 @@ export const normalizeArchiveEvents = (
     const event: ReplayEvent = { id, step, text, kind }
     if (isSeat(item.seat)) event.seat = item.seat
     events.push(event)
-  })
+  }
   return events
 }
 
@@ -323,7 +327,7 @@ export const createArchivedReplay = (
     favorite: input.favorite === true,
     rulesVersion: input.rulesVersion,
     timeline: input.timeline.map((snapshot) => snapshot),
-    events: input.events.map((event) => ({ ...event })),
+    events: input.events.slice(0, MAX_REPLAY_EVENTS).map((event) => ({ ...event })),
     comments: normalizeReplayComments(input.comments),
     perspective: input.perspective,
   }

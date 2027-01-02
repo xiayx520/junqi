@@ -30,6 +30,9 @@ export const REPLAY_EVENT_KINDS: readonly ReplayEventKind[] = [
   'forfeit',
 ]
 
+// 单局复盘事件数上限：足够覆盖 5000 帧长复盘的事件与系统日志，同时防止超大事件数组拖垮内存与战报 UI
+export const MAX_REPLAY_EVENTS = 10_000
+
 export const isReplayEventKind = (value: unknown): value is ReplayEventKind =>
   typeof value === 'string' && (REPLAY_EVENT_KINDS as readonly string[]).includes(value)
 

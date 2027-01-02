@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createGame, cloneGame } from '../../game/engine'
 import { createRandomLayouts, mulberry32 } from '../../game/setup'
 import type { Seat } from '../../game/types'
+import { MAX_REPLAY_EVENTS } from '../../game/replayAnalysis'
 import { RULES_VERSION } from '../../net/protocol'
 import {
   AUTOSAVE_KEY,
@@ -105,6 +106,21 @@ describe('自动存档写入结果与实例标识', () => {
     const nodeId = Object.keys(game.board).find((id) => game.board[id] !== null)!
     game.board[nodeId] = { ...game.board[nodeId]!, type: 'hidden' }
     expect(isGameState(game)).toBe(false)
+  })
+
+  it('读取自动存档时无效事件不占上限，按输入顺序保留前 10000 条有效事件', () => {
+    const draft = createDraft()
+    draft.replayEvents = [{ id: 0, step: 'bad-step' as never, text: 'normalized-bad-step' }]
+    for (let index = 1; index <= MAX_REPLAY_EVENTS + 1; index += 1) {
+      draft.replayEvents.push({ id: index, step: 0, text: `valid-${index}` })
+      draft.replayEvents.push({ id: -index, step: 0, text: '   ' })
+      draft.replayEvents.push('bad event type' as never)
+    }
+    expect(saveAutosave(draft)).toBe(true)
+    const loaded = loadAutosave()
+    expect(loaded?.replayEvents).toHaveLength(MAX_REPLAY_EVENTS)
+    expect(loaded?.replayEvents[0]).toMatchObject({ text: 'normalized-bad-step', step: 0 })
+    expect(loaded?.replayEvents[MAX_REPLAY_EVENTS - 1]?.text).toBe(`valid-${MAX_REPLAY_EVENTS - 1}`)
   })
 })
 

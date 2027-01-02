@@ -18,6 +18,7 @@ import {
   DEFAULT_REPLAY_SPEED,
   inferReplayEventKind,
   inferReplayEventSeat,
+  MAX_REPLAY_EVENTS,
   normalizeReplaySpeed,
   type ReplayEvent,
   type ReplaySpeed,
@@ -2933,6 +2934,10 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       }
       const last = timeline[timeline.length - 1]
       const maxStep = timeline.length - 1
+      if (Array.isArray(data.events) && data.events.length > MAX_REPLAY_EVENTS) {
+        get().showToast(`复盘事件数量过多（最多 ${MAX_REPLAY_EVENTS} 条），未能导入`)
+        return
+      }
       const events = normalizeArchiveEvents(data.events, maxStep).map((event) => ({
         ...event,
         id: (replayEventCounter += 1),
