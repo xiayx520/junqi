@@ -6,7 +6,7 @@ export function Toast() {
   if (!message) return null
   return (
     <div
-      className={`toast${modalOpen ? ' toast-modal-hidden' : ''}`}
+      className={`toast${modalOpen ? ' toast-modal-open' : ''}`}
       role="status"
       aria-live="polite"
       aria-atomic="true"

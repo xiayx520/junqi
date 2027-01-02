@@ -16,7 +16,8 @@ export interface ReplayEvent {
   step: number
   text: string
   kind?: ReplayEventKind
-  seat?: Seat
+  // null 表示服务端明确标注为无座位的系统事件，旧事件缺省时才回退文本推断
+  seat?: Seat | null
 }
 
 export const REPLAY_EVENT_KINDS: readonly ReplayEventKind[] = [
@@ -36,15 +37,30 @@ export const MAX_REPLAY_EVENTS = 10_000
 export const isReplayEventKind = (value: unknown): value is ReplayEventKind =>
   typeof value === 'string' && (REPLAY_EVENT_KINDS as readonly string[]).includes(value)
 
-export const inferReplayEventKind = (text: string): ReplayEventKind => {
+// 按具体文案而非裸关键词识别类型，避免合法昵称（如「求和」「超时」）把跳过 / 投降误分类
+const REPLAY_KIND_PATTERNS: readonly (readonly [ReplayEventKind, RegExp])[] = [
+  ['skip', /选择跳过|累计跳过达到|跳过累计达到|跳过（\d\/5）|跳过\(\d\/5\)/],
+  ['timeout', /超时未行动|累计超时达到|超时累计达到|超时（\d\/5）|超时\(\d\/5\)/],
+  ['draw', /请求求和|求和请求|和棋|双方不计分/],
+  ['surrender', /投降/],
+  ['escape', /逃跑/],
+  ['forfeit', /判负/],
+  ['eliminate', /出局/],
+]
+
+export const inferReplayEventKind = (
+  text: string,
+  seatNames?: readonly (string | undefined)[],
+): ReplayEventKind => {
   const line = text.trim()
-  if (line.includes('求和') || line.includes('和棋')) return 'draw'
-  if (line.includes('跳过')) return 'skip'
-  if (line.includes('超时')) return 'timeout'
-  if (line.includes('投降')) return 'surrender'
-  if (line.includes('逃跑')) return 'escape'
-  if (line.includes('判负')) return 'forfeit'
-  if (line.includes('出局')) return 'eliminate'
+  // 有座位名时先剥离句首昵称，只从动作文案判断类型
+  const actorSeat = seatNames ? inferReplayEventSeat(line, seatNames) : null
+  const actorName = actorSeat !== null ? seatNames?.[actorSeat]?.trim() : ''
+  const content =
+    actorName && line.startsWith(actorName) ? line.slice(actorName.length).trim() : line
+  for (const [kind, pattern] of REPLAY_KIND_PATTERNS) {
+    if (pattern.test(content)) return kind
+  }
   return 'system'
 }
 
@@ -52,12 +68,36 @@ export const inferReplayEventSeat = (
   text: string,
   seatNames: readonly (string | undefined)[],
 ): Seat | null => {
-  for (const seat of [0, 1, 2, 3] as const) {
-    const name = seatNames[seat]?.trim()
-    if (name && text.includes(name)) return seat
+  const line = text.trim()
+  // 长昵称优先，避免「小明」抢先命中「小明明」；昵称必须出现在句首且与后文有明确边界
+  const candidates = ([0, 1, 2, 3] as const)
+    .map((seat) => ({ seat, name: seatNames[seat]?.trim() ?? '' }))
+    .filter((entry) => entry.name.length > 0)
+    .sort((a, b) => b.name.length - a.name.length || a.seat - b.seat)
+  for (const { seat, name } of candidates) {
+    if (!line.startsWith(name)) continue
+    const rest = line.slice(name.length)
+    if (rest === '' || /^[\s，,。：:（）()、]/.test(rest)) return seat
   }
   return null
 }
+
+/** 结构化 seat/kind 优先；旧数据（无字段）回退到改进后的文本推断 */
+export const resolveReplayEventKind = (
+  event: { text: string; kind?: ReplayEventKind },
+  seatNames?: readonly (string | undefined)[],
+): ReplayEventKind =>
+  isReplayEventKind(event.kind) ? event.kind : inferReplayEventKind(event.text, seatNames)
+
+export const resolveReplayEventSeat = (
+  event: { text: string; seat?: Seat | null },
+  seatNames: readonly (string | undefined)[],
+): Seat | null =>
+  event.seat !== undefined
+    ? event.seat === null
+      ? null
+      : event.seat
+    : inferReplayEventSeat(event.text, seatNames)
 
 export type ReplayKeyEventType = 'capture' | 'reveal' | 'eliminate' | 'flag'
 export type ReplayKeyEventIndex = Record<ReplayKeyEventType, number[]>
@@ -297,10 +337,7 @@ export const systemEventMatchesReplayFilter = (
   if (filter === 'all' || filter === 'system') return true
   if (filter === 'captures') return false
   if (context.viewerSeat === null) return false
-  const seat =
-    event.seat !== undefined && event.seat !== null
-      ? event.seat
-      : inferReplayEventSeat(event.text, context.playerNames)
+  const seat = resolveReplayEventSeat(event, context.playerNames)
   if (seat === null) return true
   return teamForReplaySeat(seat, context.teams) === teamForReplaySeat(context.viewerSeat, context.teams)
 }

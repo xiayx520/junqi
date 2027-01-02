@@ -524,12 +524,21 @@ interface SeriesResult {
   teamMetrics: TeamPlayMetrics
 }
 
+// 每候选局数必须为正整数；0 / 负数 / 小数 / NaN 直接报错，避免与 CLI 校验口径不一致
+export const resolvePositiveGames = (value: number | undefined, fallback = 2): number => {
+  if (value === undefined) return fallback
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`每候选局数必须为正整数，收到 ${String(value)}`)
+  }
+  return value
+}
+
 const simulateSeries = (
   candidate: OfflineTuningCandidate,
   options: OfflineTuningOptions,
 ): SeriesResult => {
   const seedBase = options.seed ?? 1
-  const games = Math.max(1, options.gamesPerCandidate ?? 2)
+  const games = resolvePositiveGames(options.gamesPerCandidate)
   const difficulty: AiDifficulty = options.difficulty ?? 'heuristic'
   const visibility: VisibilityMode = options.visibility ?? 'dark'
   const truncationScoring: TruncationScoring = options.truncationScoring ?? 'draw'
@@ -750,7 +759,7 @@ export const finalizeOfflineTuning = (
   rawResults: OfflineCandidateResult[],
   options: OfflineTuningOptions = {},
 ): OfflineTuningResult => {
-  const gamesPerCandidate = Math.max(1, options.gamesPerCandidate ?? 2)
+  const gamesPerCandidate = resolvePositiveGames(options.gamesPerCandidate)
   const minDelta = options.minDelta ?? 0
   const sorted = [...rawResults].sort((a, b) => {
     const aDelta = a.scoreDelta ?? a.score

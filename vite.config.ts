@@ -87,4 +87,24 @@ export default defineConfig({
       },
     },
   ],
+  build: {
+    // 纯构建期拆包（不改变运行时加载顺序）：隔离 React 运行时、棋类引擎与静态内容数据，
+    // 将入口 chunk 控制在 500kB 告警阈值以内，并避免首屏因单个大 chunk 阻塞。
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (
+            id.includes('/node_modules/react/') ||
+            id.includes('/node_modules/react-dom/') ||
+            id.includes('/node_modules/scheduler/')
+          ) {
+            return 'react-vendor'
+          }
+          if (id.includes('/src/game/')) return 'game-engine'
+          if (id.includes('/src/content/')) return 'content-data'
+          return undefined
+        },
+      },
+    },
+  },
 })

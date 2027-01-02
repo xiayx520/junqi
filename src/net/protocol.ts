@@ -1,12 +1,16 @@
+import type { ReplayEventKind } from '../game/replayAnalysis'
 import type { GameState, Layout, Seat, VisibilityMode } from '../game/types'
 
 // 规则或协议变更时递增，用于拒绝仍在运行旧代码的联机客户端
 export const RULES_VERSION = 10
 
 // 复盘事件：跳过、超时、求和等非走子操作，step 对应当前对局 timeline 步号
+// seat/kind 为服务端下发的稳定归属字段；旧数据与旧客户端可能缺失，消费侧回退文本推断
 export interface ReplayEventRecord {
   step: number
   text: string
+  seat?: Seat | null
+  kind?: ReplayEventKind
 }
 
 export const DRAW_SECONDS = 15

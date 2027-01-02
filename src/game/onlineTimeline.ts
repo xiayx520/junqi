@@ -12,8 +12,10 @@ import type { GameState } from './types.ts'
 export const mergeOnlineTimeline = (
   timeline: GameState[],
   incoming: GameState,
+  sameRoom = true,
 ): GameState[] => {
-  if (timeline.length === 0) return [cloneGame(incoming)]
+  // 只有同一联机房间的连续快照才增量合并；切换房间 / 本地对局时使用快照首帧重建
+  if (!sameRoom || timeline.length === 0) return [cloneGame(incoming)]
   const last = timeline[timeline.length - 1]
   const eliminatedChanged = ([0, 1, 2, 3] as const).some(
     (seat) => incoming.eliminated[seat] !== last.eliminated[seat],

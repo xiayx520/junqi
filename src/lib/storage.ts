@@ -262,16 +262,29 @@ export const loadSavedLayouts = (): SavedLayout[] =>
 export const saveSavedLayouts = (layouts: SavedLayout[]): boolean =>
   writeJson(LAYOUTS_KEY, layouts)
 
-export const downloadJson = (filename: string, value: unknown) => {
-  const blob = new Blob([JSON.stringify(value, null, 2)], {
-    type: 'application/json;charset=utf-8',
-  })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
+// 导出统一返回是否成功：序列化失败（如复盘中残留无法序列化的畸形数据）不再向调用方抛异常，
+// 由调用方据此给出明确失败提示（data#2）。
+export const downloadJson = (filename: string, value: unknown): boolean => {
+  let payload: string
+  try {
+    payload = JSON.stringify(value, null, 2)
+  } catch {
+    return false
+  }
+  try {
+    const blob = new Blob([payload], {
+      type: 'application/json;charset=utf-8',
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export const readFileJson = async (file: File): Promise<unknown> => {

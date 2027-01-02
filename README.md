@@ -579,17 +579,18 @@ tsconfig.json / tsconfig.app.json / tsconfig.node.json / tsconfig.server.json # 
 .oxlintrc.json          # oxlint 静态检查规则
 .gitignore              # 忽略依赖、构建产物、测试结果与本地 SQLite 数据目录
 scripts/
-├── selfPlay.mjs        # 离线自对弈调参 CLI（筛选、并行、配对评估与写回）
-└── selfPlayWorker.mjs  # 自对弈并行 Worker：加载 AI 模块并评估候选
+├── selfPlay.mjs        # 离线自对弈调参 CLI（筛选、并行、配对评估与写回、严格参数校验）
+├── selfPlayWorker.mjs  # 自对弈并行 Worker：加载 AI 模块并评估候选
+└── __tests__/selfPlay.test.mjs # 自对弈 CLI 参数校验（--only / --games / --jobs）与退出码 / 输出契约回归
 server/
-├── room.ts             # 权威房间状态机：布阵、走子、求和、投降、托管、结算与回放校验
+├── room.ts             # 权威房间状态机：布阵、走子、求和、投降、托管、结算、结构化复盘事件与回放校验
 ├── roomServer.ts       # /ws 网关：连接上下文、广播、断线、回合 / AI 代管定时器、限流、令牌轮换
 ├── aiWorker.ts         # 服务端 AI 代管 Worker 入口（读取可见信息执行 MCTS）
 ├── aiWorkerPool.ts     # 服务端 AI 有界线程池：并发 / 队列限制、超时与关闭清理
-├── messageValidation.ts # 入站消息逐字段校验与安全重建
+├── messageValidation.ts # 入站消息逐字段校验与安全重建（令牌清洗、空白 token 拒绝与 guest 回退）
 ├── persist.ts          # SQLite WAL 持久化：prepared 增量写入、启动恢复与过期房间清理
 ├── rateLimit.ts        # 滑动窗口限流与过期键清理（身份 / 连接 / 来源 IP / 建房窗口）
-└── __tests__/          # 房间状态机 / 生命周期、持久化、限流、消息校验与 AI 线程池测试
+└── __tests__/          # 房间状态机 / 生命周期、持久化、限流、消息校验、AI 线程池、共享令牌旁观与结构化复盘事件等测试
 src/
 ├── game/
 │   ├── ai.ts           # 单机 AI 入口：难度分级、启发式 / 浅层搜索 / MCTS 调度
@@ -621,20 +622,23 @@ src/
 │   ├── setup.ts        # 随机布阵、约束校验、阵型风险评估（守旗 / 前排主力 / 炸弹位置）与相对坐标布局
 │   ├── setupEditing.ts # 布阵撤销 / 重做历史栈（最多 40 步）与阵型比较纯函数
 │   ├── levels.ts       # 级别、积分、胜率
-│   ├── onlineTimeline.ts # 联机快照与本地复盘时间线合并
-│   ├── replayAnalysis.ts # 复盘分析纯函数：关键事件索引、事件分类与旧文本推断、倍速间隔、战报筛选
+│   ├── onlineTimeline.ts # 联机快照与本地复盘时间线合并（按房间来源守卫，避免本地时间线混入）
+│   ├── replayAnalysis.ts # 复盘分析纯函数：关键事件索引、事件分类、结构化 seat/kind 优先与旧文本回退推断、倍速间隔、战报筛选
 │   ├── types.ts        # 规则、设置与状态类型
 │   ├── view.ts         # 可见性与战报描述
-│   └── __tests__/      # 规则、可见性、阵营关系、布阵撤销重做 / 阵型风险、战斗结果脱敏、角色情绪（思考 / 紧张 / 胜负 / 公开得意 / 暗棋隔离 / 自定义阵营）、台词公开事件 / 暗子隔离、复盘关键事件 / 事件分类 / 倍速 / 战报筛选、AI（多难度 / 进攻 / 强子反制 / 主攻连续性 / 残局阈值 / 空大本营位 / 信念 / 先验 / 搜索 / 防折返 / 工兵职责与路线推进 / 大子行营出营）、自对弈与时间线测试、AI 指定座位着法归属（aiSeat.test.ts，含 MCTS 非当前回合座位）
+│   └── __tests__/      # 规则、可见性、阵营关系、布阵撤销重做 / 阵型风险、战斗结果脱敏、角色情绪（思考 / 紧张 / 胜负 / 公开得意 / 暗棋隔离 / 自定义阵营）、台词公开事件 / 暗子隔离、复盘关键事件 / 事件分类 / 倍速 / 战报筛选 / 昵称回退与结构化事件归属、联机时间线隔离、AI（多难度 / 进攻 / 强子反制 / 主攻连续性 / 残局阈值 / 空大本营位 / 信念 / 先验 / 搜索 / 防折返 / 工兵职责与路线推进 / 大子行营出营 / 时间预算 deadline / 自对弈参数校验）、自对弈与时间线测试、AI 指定座位着法归属（aiSeat.test.ts，含 MCTS 非当前回合座位）
 ├── content/
 │   ├── characters.ts   # 四名角色性格、称号、标签与风格倾向文案
 │   ├── dialogues.ts    # 分角色公开事件短句与不连续重复的 pickDialogue 抽取
 │   └── unlocks.ts      # 轻量收藏目录：挑战徽章、角色卡胜利边框与装备类型
 ├── net/
-│   ├── protocol.ts     # 客户端 / 服务端共享消息与快照类型
-│   ├── client.ts       # 浏览器连接管理、自动重连、座位令牌
-│   └── client.test.ts  # 连接 / 重连 / 令牌单元测试
-├── store/gameStore.ts  # 阶段、布阵、对局、交接、复盘事件、导入导出、AI 与联机同步
+│   ├── protocol.ts     # 客户端 / 服务端共享消息与快照类型（含结构化复盘事件 seat / kind）
+│   ├── client.ts       # 浏览器连接管理、自动重连、座位令牌、连接代次与旧消息丢弃
+│   ├── client.test.ts  # 连接 / 重连 / 令牌单元测试
+│   └── client.epoch.test.ts # 连接代次校验：离开 / 重连 / 脱离房间后旧 socket 消息丢弃测试
+├── store/
+│   ├── gameStore.ts    # 阶段、布阵、对局、交接、复盘事件、导入导出、AI 与联机同步（含会话 epoch / 晚到快照守卫）
+│   └── __tests__/      # 阶段与跨局 / 联机状态重置、求和弹窗、令牌守卫、续局 / AI 恢复、数据硬化、复盘事件归属等回归测试
 ├── theme/
 │   ├── types.ts        # ThemeDefinition / PieceSkinDefinition 类型
 │   ├── themes.ts       # 主题注册表 THEMES、默认值、非法主题回退与棋子皮肤选项
@@ -648,7 +652,10 @@ src/
 │       ├── visualSettings.test.ts # 主题注册与回退、缩放收敛与根节点应用测试
 │       ├── themeContrast.test.ts  # 各主题关键文字 / 背景配色 WCAG 对比度校验
 │       ├── r7cThemeContrast.test.ts # 统计面板 / 输入框占位 / 评论聊天的四主题 WCAG AA 对比度回归
-│       └── reducedMotion.test.ts  # 系统减少动态偏好映射到动画档位的单元测试
+│       ├── reducedMotion.test.ts  # 系统减少动态偏好映射到动画档位的单元测试
+│       ├── reducedMotionLoop.test.ts # 减弱动画关闭无限循环脉冲动画的 CSS 契约回归
+│       ├── themeMobileSceneSelector.test.ts # 主题移动端背景选择器命中回归
+│       └── themeSurfaceGaps.test.ts # 主题面板 / 标记面板表面覆盖缺口回归
 ├── components/
 │   ├── Board.tsx       # 棋盘、道路 / 铁路、行棋动画、落点方框、布阵拖拽交换与聚焦定位、装饰层接入与已机动记录计算、落点无障碍标签与 roving tabindex
 │   ├── BoardDecor.tsx  # 棋盘装饰层：经典角饰与野战沙盘等高线 / 坐标 / 指南针 / 印章
@@ -684,11 +691,12 @@ src/
 │   ├── constants.ts    # 1280×900 场景与棋盘尺寸
 │   ├── mobileZoom.ts   # 移动端棋盘缩放、中心比例与本地记忆辅助函数（localStorage 访问异常时安全回退）
 │   ├── responsive.ts   # 移动端断点与响应式 Hook
-│   ├── boardA11y.ts    # 棋盘落点无障碍标签生成（席位方位、行列、棋子名 / 空位）、roving tabindex 与方向键最近落点查找
+│   ├── boardA11y.ts    # 棋盘落点无障碍标签生成（席位方位、行列、棋子名 / 空位）、roving tabindex、方向键最近落点查找与选中状态播报
+│   ├── confirmCooldown.ts # 破坏性操作二次确认防双击冷却（400ms）纯函数
 │   ├── contrast.ts     # WCAG 相对亮度 / 对比度计算与颜色解析工具
 │   ├── keyboard.ts     # 键盘输入辅助：IME 组合态通用判定 isCompositionKey 与 Enter 判定 isCompositionEnter
 │   ├── useDialogFocus.ts # 弹窗 / 幕布共用焦点管理 Hook：初始聚焦、Tab 焦点陷阱、Escape 关闭（可编辑控件内、IME 组合态或事件已 preventDefault 时放行，不抢占重命名取消）、焦点恢复与可选背景 inert（兼容 portal 浮层：场景外弹窗逐子节点 inert 背景并跳过 .toast 保留播报，清理时恢复原有 inert 状态）
-│   └── __tests__/      # mobileZoom.test.ts（移动端缩放与横竖屏恢复）、boardA11y.test.ts（落点标签）、contrast.test.ts（对比度计算）、keyboard.test.ts（组合态 Enter / 按键判定）、r6cUiContracts.test.ts（组合态 Esc、四主题弹窗对比度矩阵、横屏安全区、复盘玩家名与空座位回归）、r7cUiContracts.test.ts（设置页选中语义与复盘空座位名回退）
+│   └── __tests__/      # mobileZoom.test.ts（移动端缩放与横竖屏恢复）、boardA11y.test.ts / boardA11y.direction.test.ts（落点标签与方向键最近落点）、confirmCooldown.test.ts（二次确认冷却）、contrast.test.ts（对比度计算）、keyboard.test.ts（组合态 Enter / 按键判定）、dialogContracts.test.ts（弹窗焦点 / 非阻塞契约）、toastLiveRegion.test.ts（弹窗内 Toast 可见与播报）、replaySpaceShortcut.test.ts / tablistKeyboard.test.ts（键盘交互）、setupRandomizeEntry.test.ts（布阵随机入口）、r2c–r7cUiContracts.test.ts（各批 UI 契约与主题 / 响应式回归）
 ├── lib/
 │   ├── sound.ts        # 音效预解码、合成回退、音效分类映射与分类音量增益
 │   ├── layoutLibrary.ts # 布局库记录模型：旧数据规范化、最近使用排序、重命名 / 覆盖、名称长度与 id 生成
@@ -698,7 +706,7 @@ src/
 │   ├── progress.ts     # 收藏进度纯函数：结算累计、阈值解锁、装备校验、进度提示与规范化
 │   ├── text.ts         # 文本与数值边界工具：码点 / 字素安全截断与字素计数、受控输入防滥用码元上限（字素无固定码元上界，实际字素数由 truncateGrapheme 归一化）、房间码清洗、评论 / 名称长度上限、合理时间戳区间
 │   ├── resultRoster.ts # 结算阵营归属纯函数：按 game.teams 归组双方座位、判定胜方参战座位（支持对位双人与队友离房）
-│   └── __tests__/      # 设置校验 / v1→v2 迁移、存储损坏数据规范化与写入失败反馈（storage.corruption.test.ts）、自动存档校验与回退（autosave.test.ts / autosave.extra.test.ts）、布局库规范化 / 重命名 / 覆盖 / 排序、最近对局归档与淘汰 / 文本上限 / 体积预算（replayArchive.test.ts / replayArchive.extra.test.ts）、收藏进度、文本截断（text.test.ts）、结算阵营归属（resultRoster.test.ts）与音效测试
+│   └── __tests__/      # 设置校验 / v1→v2 迁移、存储损坏数据规范化与写入失败反馈（storage.corruption.test.ts）、自动存档校验与回退 / 数据硬化（autosave.test.ts / autosave.extra.test.ts / autosave.hardening.test.ts）、布局库规范化 / 重命名 / 覆盖 / 排序、最近对局归档与淘汰 / 文本上限 / 体积预算（replayArchive.test.ts / replayArchive.extra.test.ts / replayArchive.budget.test.ts）、收藏进度、文本截断（text.test.ts）、结算阵营归属（resultRoster.test.ts）与音效测试
 ├── App.tsx             # 桌面 / 移动端布局、视觉设置应用、移动端面板与未读聊天入口
 ├── index.css           # 全局重置与基础字体
 ├── styles.css          # 场景、棋盘与装饰层、棋子徽记 / 暗棋背面、弹窗滚动、阵营徽记、UI 缩放、高对比度与动画降级样式
@@ -720,6 +728,7 @@ e2e/
 ├── online-report.spec.ts # 联机旁观求和只读、逃跑结算名单与终局快照音效、退出联机恢复本地模式测试
 ├── recheck.spec.ts     # 本地局切联机大厅保护、暗棋交接后结果卡补显、重置重复走子闪烁、暂停切明暗恢复与全明切暗棋交接保留剩余时间、同令牌双标签接管通知与共享存储/音效/刷新恢复测试
 ├── fix2.spec.ts        # 第二批验证修复回归：跨标签联机/本地对局设置同步保护、存储写失败回滚与提示、归档预算淘汰、200 帧长复盘导出回导、自动存档跨标签冲突选择、棋盘方向键 / 减少动态即时切换 / 装饰 SVG / Toast 避让 / 移动端窄屏与横屏交接幕布测试
+├── fix-round6-ui.spec.ts # 第六轮 UI 定向回归：弹窗内 Toast 可见、二次确认防双击与布局删除确认、房间码清洗、移动端触控目标、横屏复盘工具栏、焦点回返、昵称可访问名称、棋盘 aria 状态与播报、方向键邻居
 └── mobile-zoom.spec.ts # 移动端双指缩放、按钮同步、刷新与横竖屏恢复测试
 playwright.config.ts    # Playwright 配置：自动启动测试服务与浏览器
 ```

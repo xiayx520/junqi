@@ -239,6 +239,7 @@ export interface QuiescenceOptions {
   table?: TranspositionTable
   context?: { timedOut: boolean }
   tuning?: Partial<AiTuning>
+  clock?: () => number
 }
 
 /**
@@ -260,11 +261,12 @@ export const quiescence = (
   const endgame = isEndgame(state, options.tuning)
   const remaining = options.depth ?? (endgame ? QUIESCENCE_ENDGAME_DEPTH : QUIESCENCE_DEPTH)
   const deadline = options.deadline ?? Number.POSITIVE_INFINITY
+  const clock = options.clock ?? now
   const table = options.table
   const context = options.context
   const stand = evaluateForSeat(state, seat, options.tuning)
   if (remaining <= 0) return stand
-  if (now() >= deadline) {
+  if (clock() >= deadline) {
     if (context) context.timedOut = true
     return stand
   }
@@ -309,6 +311,7 @@ export const quiescence = (
       table,
       context,
       tuning: options.tuning,
+      clock,
     })
   }
 
@@ -326,7 +329,7 @@ export const quiescence = (
 
   const moverIsRootTeam = maximizing
   for (const move of moves) {
-    if (now() >= deadline) {
+    if (clock() >= deadline) {
       if (context) context.timedOut = true
       return best
     }
@@ -343,6 +346,7 @@ export const quiescence = (
         table,
         context,
         tuning: options.tuning,
+        clock,
       }) + bonus
     if (maximizing) {
       if (score > best) best = score
@@ -663,6 +667,7 @@ export interface PuctSimulationOptions {
   quiescenceDepth: number
   quiescenceEndgameDepth: number
   tuning?: Partial<AiTuning>
+  clock?: () => number
 }
 
 // 单次公共信息集 PUCT 模拟：在共享树中选择着法，并沿当前抽样世界推进状态。
@@ -684,6 +689,7 @@ export const runPuctSimulation = (
     quiescenceDepth,
     quiescenceEndgameDepth,
   } = options
+  const clock = options.clock ?? now
   const tuning = resolveTuning(options.tuning)
   let node = root
   let state = worldState
@@ -691,6 +697,8 @@ export const runPuctSimulation = (
   let noMoveGuard = 0
 
   while (state.winner === null && node.depth < maxDepth) {
+    // 单次模拟内部也按 deadline 及时停下，避免长路径模拟大幅超出预算
+    if (clock() >= deadline) break
     const isRoot = node.depth === 0
     if (!isRoot && node.children && node.children.length > 0) {
       growPuctNode(node)
@@ -752,6 +760,7 @@ export const runPuctSimulation = (
           deadline,
           table,
           tuning,
+          clock,
         })
   // 所有节点统一累计根阵营视角的价值
   for (let index = path.length - 1; index >= 0; index -= 1) {
@@ -781,9 +790,19 @@ export const chooseMcts = (
   style?: StyleModel,
   tuningOverrides?: Partial<AiTuning>,
   records?: readonly MoveRecord[],
+  deadline?: number,
+  clock: () => number = now,
 ): Move | null => {
   const moves = getAllLegalMoves(game, seat)
   if (moves.length === 0) return null
+
+  // 固定迭代预算模式传入 Infinity 时不做时间截止，由迭代上限决定搜索量
+  const budget = Number.isFinite(timeBudgetMs)
+    ? Math.max(20, Math.min(timeBudgetMs, 3000))
+    : Number.POSITIVE_INFINITY
+  const effectiveDeadline =
+    deadline ?? (Number.isFinite(budget) ? clock() + budget : Number.POSITIVE_INFINITY)
+  const expired = () => clock() >= effectiveDeadline
 
   const tuning = resolveTuning(tuningOverrides)
   const endgame = isEndgame(game, tuning)
@@ -792,7 +811,8 @@ export const chooseMcts = (
   const priorBoards = sampleDistinctBoards(drawBoard, endgame ? 10 : 6, belief)
   const priors = rootPriorScores(game, seat, moves, belief, priorBoards, tuning, style, records)
   // 完整威胁图修正根节点先验：前 12 候选跨 2～3 个抽样局面平均，控制成本
-  refineRootThreats(game, seat, moves, priors, priorBoards, tuning)
+  // 预算已耗尽时跳过该精修，直接用基础先验兜底，避免前置开销拉长决策耗时
+  if (!expired()) refineRootThreats(game, seat, moves, priors, priorBoards, tuning)
   const minPrior = Math.min(...priors)
   const offset = minPrior < 0 ? -minPrior + 1 : 1
   const sum = priors.reduce((acc, value) => acc + value + offset, 0) || 1
@@ -801,15 +821,17 @@ export const chooseMcts = (
   // 根节点只保留先验靠前的固定候选，所有粒子世界共享同一组根着法与统计。
   // 夺旗收束单独兜底：任何抽样世界中可立即夺旗的着法、以及最接近军旗候选的若干收束着法，
   // 不能被普通先验截断在根候选之外。
-  const conversionBonuses = moves.map((move) =>
-    flagConversionBonus(game, seat, move, belief, tuning),
-  )
-  const flagNodeSet = new Set(enemyFlagTargets(game, seat, belief).flagNodes)
-  const forcedCapture = moves.map(
-    (move) =>
-      flagNodeSet.has(move.to) &&
-      priorBoards.some((board) => simulateMoveForEval(game, board, move).flagCaptured),
-  )
+  const conversionBonuses = expired()
+    ? moves.map(() => 0)
+    : moves.map((move) => flagConversionBonus(game, seat, move, belief, tuning))
+  const flagNodeSet = expired() ? new Set<string>() : new Set(enemyFlagTargets(game, seat, belief).flagNodes)
+  const forcedCapture = expired()
+    ? moves.map(() => false)
+    : moves.map(
+        (move) =>
+          flagNodeSet.has(move.to) &&
+          priorBoards.some((board) => simulateMoveForEval(game, board, move).flagCaptured),
+      )
   const conversionKeys = new Set(
     moves
       .map((move, index) => ({ key: moveKey(move), bonus: conversionBonuses[index] ?? 0 }))
@@ -893,18 +915,15 @@ export const chooseMcts = (
 
   const worldCount = endgame ? tuning.mctsEndgameWorlds : tuning.mctsWorlds
   const maxDepth = endgame ? tuning.mctsEndgameDepth : tuning.mctsDepth
-  const sampledWorlds = sampleDistinctBoards(drawBoard, worldCount, belief)
+  const sampledWorlds = expired() ? [] : sampleDistinctBoards(drawBoard, worldCount, belief)
   // 兜底：即使调用方传入异常世界数导致抽样为空，也保证至少有一个可推演世界
   const worlds =
-    sampledWorlds.length > 0 ? sampledWorlds : [sampleBoardFromBelief(game, belief, rng)]
+    sampledWorlds.length > 0
+      ? sampledWorlds
+      : [priorBoards[0] ?? sampleBoardFromBelief(game, belief, rng)]
   // 置换表哈希包含完整抽样棋盘，多个粒子世界可以安全共用同一张表
   const table = new TranspositionTable(48_000)
 
-  // 固定迭代预算模式传入 Infinity 时不做时间截止，由迭代上限决定搜索量
-  const budget = Number.isFinite(timeBudgetMs)
-    ? Math.max(20, Math.min(timeBudgetMs, 3000))
-    : Number.POSITIVE_INFINITY
-  const deadline = Number.isFinite(budget) ? now() + budget : Number.POSITIVE_INFINITY
   // 默认预算时残局提高迭代上限；显式传入更小的固定迭代预算时严格按上限执行
   const iterationCap =
     endgame && maxIterations >= DEFAULT_AI_TUNING.mctsMaxIterations
@@ -912,7 +931,7 @@ export const chooseMcts = (
       : maxIterations
   let iterations = 0
 
-  while (iterations < iterationCap && now() < deadline) {
+  while (iterations < iterationCap && !expired()) {
     const worldState: GameState = {
       ...game,
       board: worlds[iterations % worlds.length],
@@ -921,13 +940,14 @@ export const chooseMcts = (
       seat,
       rootTeam,
       maxDepth,
-      deadline,
+      deadline: effectiveDeadline,
       table,
       rng,
       puctC: tuning.mctsC,
       quiescenceDepth: tuning.quiescenceDepth,
       quiescenceEndgameDepth: tuning.quiescenceEndgameDepth,
       tuning,
+      clock,
     })
     iterations += 1
   }

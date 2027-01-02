@@ -39,6 +39,8 @@ import {
   CELL_SHORT,
   CENTER_SIZE,
   HQ_RADIUS,
+  MAX_TOUCH_HIT_PX,
+  MIN_TOUCH_TARGET_PX,
   NODE_HIT,
   PIECE_H,
   PIECE_W,
@@ -447,20 +449,8 @@ const canEditSetupInState = (state: StoreSnapshot): boolean => {
   return true
 }
 
-const setupDragTargetAt = (clientX: number, clientY: number, from: string): string | null => {
-  const element = document.elementFromPoint(clientX, clientY)
-  const hit = element?.closest('.node-hit') as HTMLElement | null
-  const nodeId = hit?.dataset.node ?? null
-  if (!nodeId || nodeId === from) return null
-  const state = useJunqi.getState()
-  const seat = state.setupSeat
-  const node = nodesById[nodeId]
-  if (!node || node.seat !== seat || node.kind === 'camp') return null
-  return state.layouts[seat][nodeId] ? nodeId : null
-}
-
 interface NodeHitHandlers {
-  onClick: (nodeId: string) => void
+  onClick: (nodeId: string, event: MouseEvent<HTMLButtonElement>) => void
   onPointerDown: (nodeId: string, event: PointerEvent<HTMLButtonElement>) => void
   onPointerMove: (event: PointerEvent<HTMLButtonElement>) => void
   onPointerUp: (event: PointerEvent<HTMLButtonElement>) => void
@@ -473,7 +463,8 @@ interface NodeHitHandlers {
   onKeyDown: (nodeId: string, event: KeyboardEvent<HTMLButtonElement>) => void
 }
 
-// 落点按钮：props 全部稳定，悬停/选子引起的重渲染不会重新渲染 129 个按钮
+// 落点按钮：props 全部稳定，悬停/选子引起的重渲染不会重新渲染 129 个按钮。
+// size 用于移动端触控热区补偿（板面坐标），命中区重叠时由最近落点重映射保证选对目标。
 const NodeHit = memo(function NodeHit({
   nodeId,
   x,
@@ -481,6 +472,8 @@ const NodeHit = memo(function NodeHit({
   handlers,
   ariaLabel,
   tabIndex,
+  size = NODE_HIT,
+  selected,
 }: {
   nodeId: string
   x: number
@@ -488,21 +481,24 @@ const NodeHit = memo(function NodeHit({
   handlers: NodeHitHandlers
   ariaLabel: string
   tabIndex: number
+  size?: number
+  selected: boolean
 }) {
   return (
     <button
       type="button"
-      className="node-hit"
+      className={`node-hit${size > NODE_HIT ? ' node-hit-expanded' : ''}`}
       data-node={nodeId}
       aria-label={ariaLabel}
+      aria-pressed={selected}
       tabIndex={tabIndex}
       style={{
-        left: x - NODE_HIT / 2,
-        top: y - NODE_HIT / 2,
-        width: NODE_HIT,
-        height: NODE_HIT,
+        left: x - size / 2,
+        top: y - size / 2,
+        width: size,
+        height: size,
       }}
-      onClick={() => handlers.onClick(nodeId)}
+      onClick={(event) => handlers.onClick(nodeId, event)}
       onPointerDown={(event) => handlers.onPointerDown(nodeId, event)}
       onPointerMove={handlers.onPointerMove}
       onPointerUp={handlers.onPointerUp}
@@ -551,7 +547,7 @@ const BoardFx = memo(function BoardFx({
   )
 })
 
-export const Board = memo(function Board() {
+export const Board = memo(function Board({ touchScale = 0 }: { touchScale?: number }) {
   const stage = useJunqi((state) => state.stage)
   const layouts = useJunqi((state) => state.layouts)
   const game = useJunqi((state) => state.game)
@@ -725,6 +721,52 @@ export const Board = memo(function Board() {
     return result
   }, [perspective])
 
+  // 把指针坐标换算成板面坐标后取最近落点中心。
+  // 移动端触控热区按缩放补偿放大后相互重叠，命中按钮不一定是离指尖最近的落点，
+  // 点击 / 按下 / 拖拽目标统一按最近落点重映射；鼠标在 44px 命中圆内的最近落点恒为按钮自身，行为不变。
+  const nearestNodeAt = useCallback(
+    (clientX: number, clientY: number): string | null => {
+      const rect = boardRef.current?.getBoundingClientRect()
+      if (!rect || rect.width === 0 || rect.height === 0) return null
+      const bx = ((clientX - rect.left) / rect.width) * BOARD_SIZE
+      const by = ((clientY - rect.top) / rect.height) * BOARD_SIZE
+      let best: string | null = null
+      let bestDist = Number.POSITIVE_INFINITY
+      for (const node of nodes) {
+        const p = positions[node.id]
+        const dx = p.x - bx
+        const dy = p.y - by
+        const dist = dx * dx + dy * dy
+        if (dist < bestDist) {
+          bestDist = dist
+          best = node.id
+        }
+      }
+      return best
+    },
+    [positions],
+  )
+
+  const resolveSetupDragTarget = useCallback(
+    (clientX: number, clientY: number, from: string): string | null => {
+      const nodeId = nearestNodeAt(clientX, clientY)
+      if (!nodeId || nodeId === from) return null
+      const state = useJunqi.getState()
+      const seat = state.setupSeat
+      const node = nodesById[nodeId]
+      if (!node || node.seat !== seat || node.kind === 'camp') return null
+      return state.layouts[seat][nodeId] ? nodeId : null
+    },
+    [nearestNodeAt],
+  )
+
+  // 移动端落点触控热区：按整体缩放补偿到屏幕上至少 24px（板面坐标上限见 MAX_TOUCH_HIT_PX）
+  const nodeHitSize = useMemo(() => {
+    if (touchScale <= 0) return NODE_HIT
+    const required = Math.ceil(MIN_TOUCH_TARGET_PX / touchScale)
+    return Math.min(Math.max(required, NODE_HIT), MAX_TOUCH_HIT_PX)
+  }, [touchScale])
+
   const pieceEntries = useMemo(() => {
     const entries: Array<[string, Piece]> = []
     for (const [nodeId, piece] of Object.entries(displayBoard)) {
@@ -747,6 +789,40 @@ export const Board = memo(function Board() {
           teams: displayGame?.teams,
           publicOnly,
         })
+
+  // 键盘选子的读屏实时播报：选中 / 取消与可落点数量。
+  // 按选中变化在渲染期重置文案（与 markResetKey 同一模式），避免在 effect 中同步 setState
+  const [announcementState, setAnnouncementState] = useState<{
+    selected: string | null
+    text: string
+  }>({ selected: null, text: '' })
+  let boardAnnouncement = announcementState.text
+  if (announcementState.selected !== selectedNode) {
+    const previous = announcementState.selected
+    let text = boardAnnouncement
+    if (!selectedNode) {
+      if (previous !== null) text = '已取消选中'
+    } else {
+      const node = nodesById[selectedNode]
+      if (node) {
+        const piece = displayBoard[selectedNode]
+        const pieceText = piece
+          ? isPieceFaceUp(piece)
+            ? PIECE_DEFS[piece.type].name
+            : '未知棋子'
+          : null
+        const label = describeNode(
+          { seat: node.seat, row: node.r, col: node.c, kind: node.kind },
+          pieceText,
+        )
+        const legalCount =
+          stage === 'play' && replayIndex === null && !handoff && !paused ? legalTargets.size : 0
+        text = legalCount > 0 ? `已选中${label}，有 ${legalCount} 处可落子` : `已选中${label}`
+      }
+    }
+    setAnnouncementState({ selected: selectedNode, text })
+    boardAnnouncement = text
+  }
 
   // 暗棋中右键（桌面）或长按（移动端）任意翻面棋子，打开本地标记面板
   const clearLongPress = useCallback(() => {
@@ -804,11 +880,16 @@ export const Board = memo(function Board() {
 
   const handleNodePointerDown = useCallback(
     (nodeId: string, event: PointerEvent<HTMLButtonElement>) => {
-      startLongPress(nodeId, event)
+      // 触控 / 笔输入命中区经缩放补偿后相互重叠，按最近落点中心重映射到真实目标
+      const mapped =
+        event.pointerType === 'mouse'
+          ? nodeId
+          : (nearestNodeAt(event.clientX, event.clientY) ?? nodeId)
+      startLongPress(mapped, event)
       const current = useJunqi.getState()
       if (!canEditSetupInState(current)) return
       if (event.pointerType === 'mouse' && event.button !== 0) return
-      if (!current.layouts[current.setupSeat]?.[nodeId]) return
+      if (!current.layouts[current.setupSeat]?.[mapped]) return
       if (
         pendingSetupDrag.current &&
         pendingSetupDrag.current.pointerId !== event.pointerId
@@ -819,7 +900,7 @@ export const Board = memo(function Board() {
         return
       }
       pendingSetupDrag.current = {
-        from: nodeId,
+        from: mapped,
         x: event.clientX,
         y: event.clientY,
         pointerId: event.pointerId,
@@ -830,7 +911,7 @@ export const Board = memo(function Board() {
         // 某些浏览器在指针已释放时会抛错，忽略即可，仍可依靠节点内事件完成交换
       }
     },
-    [startLongPress],
+    [startLongPress, nearestNodeAt],
   )
 
   const handlePointerMove = useCallback((event: PointerEvent<HTMLButtonElement>) => {
@@ -857,9 +938,9 @@ export const Board = memo(function Board() {
     if (!rect || rect.width === 0) return
     const x = ((event.clientX - rect.left) / rect.width) * BOARD_SIZE
     const y = ((event.clientY - rect.top) / rect.height) * BOARD_SIZE
-    const target = setupDragTargetAt(event.clientX, event.clientY, pending.from)
+    const target = resolveSetupDragTarget(event.clientX, event.clientY, pending.from)
     setSetupDrag({ from: pending.from, x, y, target })
-  }, [clearLongPress])
+  }, [clearLongPress, resolveSetupDragTarget])
 
   const handleNodePointerUp = useCallback(
     (event: PointerEvent<HTMLButtonElement>) => {
@@ -869,7 +950,7 @@ export const Board = memo(function Board() {
       pendingSetupDrag.current = null
       if (!draggingSetupRef.current) return
       draggingSetupRef.current = false
-      const target = setupDragTargetAt(event.clientX, event.clientY, pending.from)
+      const target = resolveSetupDragTarget(event.clientX, event.clientY, pending.from)
       setSetupDrag(null)
       // 拖拽结束后浏览器可能补发一次 click，压掉它避免额外选中 / 交换
       suppressSetupClickRef.current = true
@@ -880,7 +961,7 @@ export const Board = memo(function Board() {
         useJunqi.getState().swapSetupNodes(pending.from, target)
       }
     },
-    [clearLongPress],
+    [clearLongPress, resolveSetupDragTarget],
   )
 
   const handleNodePointerCancel = useCallback(() => {
@@ -891,24 +972,35 @@ export const Board = memo(function Board() {
     setSetupDrag(null)
   }, [clearLongPress])
 
-  const handleNodeClick = useCallback((nodeId: string) => {
-    if (suppressSetupClickRef.current) {
-      suppressSetupClickRef.current = false
-      return
-    }
-    // 长按已经打开标记面板时，抬手不再触发选子
-    if (longPressFired.current) {
-      longPressFired.current = false
-      return
-    }
-    const current = useJunqi.getState()
-    if (current.handoff || current.replayIndex !== null) return
-    if (current.stage === 'setup') current.selectSetupNode(nodeId)
-    else if (current.stage === 'play') current.selectBoardNode(nodeId)
-  }, [])
+  const handleNodeClick = useCallback(
+    (nodeId: string, event: MouseEvent<HTMLButtonElement>) => {
+      if (suppressSetupClickRef.current) {
+        suppressSetupClickRef.current = false
+        return
+      }
+      // 长按已经打开标记面板时，抬手不再触发选子
+      if (longPressFired.current) {
+        longPressFired.current = false
+        return
+      }
+      // 键盘 Enter 触发的 click 没有指针坐标（detail=0），直接使用按钮自身落点；
+      // 指针点击按最近落点中心重映射，触控热区重叠时也能选中离指尖最近的落点
+      const mapped =
+        event.detail === 0 || (event.clientX === 0 && event.clientY === 0)
+          ? nodeId
+          : (nearestNodeAt(event.clientX, event.clientY) ?? nodeId)
+      const current = useJunqi.getState()
+      if (current.handoff || current.replayIndex !== null) return
+      if (current.stage === 'setup') current.selectSetupNode(mapped)
+      else if (current.stage === 'play') current.selectBoardNode(mapped)
+    },
+    [nearestNodeAt],
+  )
 
   const handleContextMenu = useCallback(
     (event: MouseEvent<HTMLButtonElement>, nodeId: string) => {
+      // 触控热区重叠时按最近落点重映射；鼠标命中圆内最近落点恒为按钮自身
+      const mapped = nearestNodeAt(event.clientX, event.clientY) ?? nodeId
       const current = useJunqi.getState()
       const { stage: currentStage, game: currentGame, replayIndex: currentReplay, handoff: currentHandoff } = current
       const liveNow =
@@ -919,7 +1011,7 @@ export const Board = memo(function Board() {
         current.modal === 'none' &&
         currentGame?.winner == null
       if (!liveNow) return
-      const piece = currentGame?.board[nodeId]
+      const piece = currentGame?.board[mapped]
       if (!piece || isPieceFaceUpInState(current, piece)) {
         if (isMobile) event.preventDefault()
         return
@@ -927,9 +1019,9 @@ export const Board = memo(function Board() {
       event.preventDefault()
       clearLongPress()
       if (isMobile) longPressFired.current = true
-      setMarkTarget({ nodeId, pieceId: piece.id })
+      setMarkTarget({ nodeId: mapped, pieceId: piece.id })
     },
-    [isMobile, clearLongPress],
+    [isMobile, clearLongPress, nearestNodeAt],
   )
 
   const handleNodeEnter = useCallback((nodeId: string) => setHoveredNode(nodeId), [])
@@ -1250,6 +1342,7 @@ export const Board = memo(function Board() {
           <span
             key={`target-${nodeId}`}
             className={`move-marker ${occupied ? 'capture' : 'empty'}${vertical ? ' vertical' : ''}`}
+            aria-hidden="true"
             style={{
               left: p.x,
               top: p.y,
@@ -1279,10 +1372,13 @@ export const Board = memo(function Board() {
             ? PIECE_DEFS[hitPiece.type].name
             : '未知棋子'
           : null
-        const ariaLabel = describeNode(
+        const nodeSelected = selectedNode === node.id
+        const isLegalTarget = legalTargets.has(node.id)
+        // 选中 / 可落子状态暴露到 aria 名称，读屏用户无需依赖灰色移动标记
+        const ariaLabel = `${describeNode(
           { seat: node.seat, row: node.r, col: node.c, kind: node.kind },
           pieceLabel,
-        )
+        )}${nodeSelected ? '，已选中' : isLegalTarget ? '，可落子' : ''}`
         return (
           <NodeHit
             key={`hit-${node.id}`}
@@ -1292,6 +1388,8 @@ export const Board = memo(function Board() {
             handlers={nodeHitHandlers}
             ariaLabel={ariaLabel}
             tabIndex={node.id === tabbableNodeId ? 0 : -1}
+            size={nodeHitSize}
+            selected={nodeSelected}
           />
         )
       })}
@@ -1491,6 +1589,11 @@ export const Board = memo(function Board() {
           </button>
         </div>
       )}
+
+      {/* 键盘选子 / 取消的读屏实时播报区 */}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {boardAnnouncement}
+      </div>
 
       </div>
 

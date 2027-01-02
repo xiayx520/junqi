@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { nodesById } from '../../game/board'
 import type { GameState } from '../../game/types'
-import { MAX_REPLAY_EVENTS } from '../../game/replayAnalysis'
+import { MAX_REPLAY_EVENTS, type ReplayEvent } from '../../game/replayAnalysis'
 import type { ArchivedReplay } from '../replayArchive'
 import {
   createArchivedReplay,
@@ -110,12 +110,16 @@ describe('归档体积预算淘汰', () => {
 })
 
 describe('复盘事件数量上限（MAX_REPLAY_EVENTS）', () => {
-  const interspersedEvents = () => {
-    const raw: unknown[] = [{ id: 0, step: 'bad-step', text: 'normalized-bad-step' }]
+  const interspersedEvents = (): ReplayEvent[] => {
+    const raw: ReplayEvent[] = [
+      // 夹具刻意携带归一化前的非法字段值（step 非数字 / id 负数 / 空白文本 / 非对象），
+      // 断言 normalize 只保留有效事件；类型断言仅用于通过编译，不改变运行时输入
+      { id: 0, step: 'bad-step' as unknown as number, text: 'normalized-bad-step' },
+    ]
     for (let index = 1; index <= MAX_REPLAY_EVENTS + 1; index += 1) {
       raw.push({ id: index, step: 0, text: `valid-${index}` })
       raw.push({ id: -index, step: 0, text: '   ' })
-      raw.push('bad event type')
+      raw.push('bad event type' as unknown as ReplayEvent)
     }
     return raw
   }

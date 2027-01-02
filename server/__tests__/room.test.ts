@@ -1356,7 +1356,9 @@ describe('断线托管与安全校验', () => {
     expect(roomMove(room, TOKENS[0], chosen!.from, chosen!.to)).toBeNull()
     expect(room.game?.eliminated[1]).toBe(true)
     expect(room.logs.slice(beforeLogs)).toContain(`${NAMES[1]} 出局`)
-    expect(room.replayEvents.slice(beforeEvents)).toContainEqual({ step: 1, text: `${NAMES[1]} 出局` })
+    expect(room.replayEvents.slice(beforeEvents)).toContainEqual(
+      expect.objectContaining({ step: 1, text: `${NAMES[1]} 出局`, seat: 1, kind: 'eliminate' }),
+    )
   })
 
   it('回放校验覆盖步数、无吃子计数、回合、亮旗、出局与胜负', () => {

@@ -261,7 +261,7 @@ function MobileBoardStage({
               className="board-scaler"
               style={{ width: BOARD_SIZE, height: BOARD_SIZE, transform: `scale(${scale})` }}
             >
-              <Board />
+              <Board touchScale={scale} />
             </div>
           </div>
         )}

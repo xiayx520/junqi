@@ -344,6 +344,8 @@ test('重置收藏二次确认后清空进度但保留战绩', async ({ page }) 
   const resetButton = page.getByRole('button', { name: '重置本地收藏' })
   await resetButton.click()
   await expect(page.getByRole('button', { name: '再次点击确认重置收藏' })).toBeVisible()
+  // 二次确认带 400ms 防双击冷却，等待冷却结束后再确认
+  await page.waitForTimeout(450)
   await page.getByRole('button', { name: '再次点击确认重置收藏' }).click()
   await expect(page.locator('.collection-summary')).toContainText('完成 0 局')
   const stored = await page.evaluate(() => ({

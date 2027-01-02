@@ -10,7 +10,7 @@ import { MAX_PLAYER_NAME_LENGTH, truncateGrapheme } from '../lib/text'
 export type NetStatus = 'idle' | 'connecting' | 'open' | 'closed'
 
 interface NetHandlers {
-  onSnapshot: (snapshot: Snapshot) => void
+  onSnapshot: (snapshot: Snapshot, connectionEpoch: number) => void
   onError: (message: string, code?: string) => void
   onStatus: (status: NetStatus) => void
   onRoomList: (rooms: RoomSummary[]) => void
@@ -29,6 +29,9 @@ let retryCount = 0
 let shouldReconnect = false
 let awaitingSnapshot = false
 let currentRoom: { roomId: string; name: string; spectate: boolean } | null = null
+// 连接代次：每次新建 / 关闭 / 重连连接都递增；旧 socket 已入队的消息必须丢弃
+let connectionEpoch = 0
+export const currentConnectionEpoch = (): number => connectionEpoch
 
 // 恢复房间后只补发不依赖旧回合的消息；走子、布阵、投票等以最新快照为准重新操作
 const RESUMABLE_AFTER_RECONNECT = new Set<ClientMessage['type']>(['chat', 'rooms', 'rename'])
@@ -135,7 +138,9 @@ const scheduleReconnect = () => {
   }, delay)
 }
 
-const handleMessage = (raw: string) => {
+const handleMessage = (raw: string, expectedSocket: WebSocket, epoch: number) => {
+  // 断线、重连或退出房间后，旧 socket 上已排队的消息不再投递给 store
+  if (socket !== expectedSocket || epoch !== connectionEpoch) return
   let message: ServerMessage
   try {
     message = JSON.parse(raw) as ServerMessage
@@ -144,7 +149,7 @@ const handleMessage = (raw: string) => {
     return
   }
   if (message.type === 'snapshot') {
-    handlers?.onSnapshot(message)
+    handlers?.onSnapshot(message, epoch)
     if (awaitingSnapshot) {
       awaitingSnapshot = false
       flush(true)
@@ -174,6 +179,8 @@ export const connect = () => {
   setStatus('connecting')
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const next = new WebSocket(`${protocol}://${window.location.host}/ws`)
+  connectionEpoch += 1
+  const epoch = connectionEpoch
   socket = next
 
   next.onopen = () => {
@@ -196,7 +203,7 @@ export const connect = () => {
       flush()
     }
   }
-  next.onmessage = (event) => handleMessage(String(event.data))
+  next.onmessage = (event) => handleMessage(String(event.data), next, epoch)
   next.onclose = () => {
     if (socket !== next) return
     socket = null
@@ -225,6 +232,7 @@ export const reconnect = () => {
   const previous = socket
   socket = null
   awaitingSnapshot = false
+  connectionEpoch += 1
   previous?.close()
   connect()
 }
@@ -270,6 +278,7 @@ const teardownConnection = (notifyServer: boolean) => {
   currentRoom = null
   const closing = socket
   socket = null
+  connectionEpoch += 1
   closing?.close()
   setStatus('idle')
 }

@@ -16,17 +16,20 @@ import { computeScores } from '../game/levels'
 import { findMovePath, getLegalMoves } from '../game/moves'
 import {
   DEFAULT_REPLAY_SPEED,
-  inferReplayEventKind,
-  inferReplayEventSeat,
   MAX_REPLAY_EVENTS,
   normalizeReplaySpeed,
+  resolveReplayEventKind,
+  resolveReplayEventSeat,
   type ReplayEvent,
+  type ReplayEventKind,
   type ReplaySpeed,
 } from '../game/replayAnalysis'
 import {
   addArchivedReplay,
   createArchivedReplay,
   deleteArchivedReplay as removeArchivedReplay,
+  estimateEntryBytes,
+  ARCHIVE_BYTE_BUDGET,
   loadReplayArchive,
   REPLAY_ARCHIVE_KEY,
   MAX_IMPORT_FILE_BYTES,
@@ -84,10 +87,11 @@ import {
   AUTOSAVE_KEY,
   clearAutosave,
   clearTabAutosaveBackup,
-  isGameState,
   loadAutosave,
   loadTabAutosaveBackup,
   LOCAL_TURN_MS,
+  MAX_MOVE_PATH_LENGTH,
+  sanitizeGameState,
   saveAutosave,
   saveTabAutosaveBackup,
   type HandoffState,
@@ -125,6 +129,7 @@ import { findUnlockItem, type UnlockId, type UnlockSlot } from '../content/unloc
 import { playSound, type SoundKind, type SoundPlaybackSettings } from '../lib/sound'
 import { nodesById } from '../game/board'
 import {
+  currentConnectionEpoch,
   detachRoom as detachNetRoom,
   forgetRoom,
   getOnlineName,
@@ -254,6 +259,10 @@ interface JunqiStore {
   replayEvents: ReplayEvent[]
   onlineConn: NetStatus
   onlineError: string | null
+  // 当前联机会话对应的连接代次；退出 / 被接管后失效，用于拒绝旧房间的晚到快照
+  onlineSessionEpoch: number | null
+  // 显式退出联机后置位：阻止无代次的晚到快照重新拉回已退出的房间
+  onlineRoomClosed: boolean
   roomId: string | null
   roomStatus: RoomStatus | null
   roomSeats: Array<SeatInfo | null>
@@ -345,7 +354,7 @@ interface JunqiStore {
   onlineVote: (agree: boolean) => void
   onlineTakeover: (seat: Seat, enabled: boolean) => void
   onlineRestart: () => void
-  applyNetSnapshot: (snapshot: Snapshot) => void
+  applyNetSnapshot: (snapshot: Snapshot, connectionEpoch?: number) => void
 }
 
 const emptyConfirmed = (): Record<Seat, boolean> => ({ 0: false, 1: false, 2: false, 3: false })
@@ -356,6 +365,21 @@ const emptyRoomSeats = (): Array<SeatInfo | null> => [null, null, null, null]
 const emptyRoomParticipants = (): PlayerInfo[] => []
 const allConfirmed = (confirmed: Record<Seat, boolean>) =>
   confirmed[0] && confirmed[1] && confirmed[2] && confirmed[3]
+
+// 新局 / 新房间 / 退出联机时统一重置复盘附属状态，避免评论、标记、导入名与归档指针跨局残留
+const freshReplayPatch = () => ({
+  comments: {} as Record<number, string>,
+  replayIndex: null as number | null,
+  replayOrigin: null as ReplayOrigin | null,
+  replayEvents: [] as ReplayEvent[],
+  replayPlayerNames: null as string[] | null,
+  currentReplayId: null as string | null,
+  importedReplayName: null as string | null,
+  importedReplayFavorite: false,
+  marks: {} as Record<string, PieceMark>,
+  autoPlay: false,
+  replaySpeed: DEFAULT_REPLAY_SPEED,
+})
 
 // 本地对局（单机 / 热座）回合时钟是否正在运行
 const localClockRunning = (state: JunqiStore): boolean =>
@@ -404,7 +428,7 @@ const localStateAfterOnlineExit = (state: JunqiStore, settings: Settings) => {
     settings,
     stage: 'setup' as const,
     layouts,
-    marks: {},
+    ...freshReplayPatch(),
     // 联机昵称只存在于房间快照里，退出后恢复本地保存的昵称
     profiles: loadProfiles(),
     confirmed: setupConfirmedFor(settings),
@@ -415,10 +439,6 @@ const localStateAfterOnlineExit = (state: JunqiStore, settings: Settings) => {
     lastDispatchSeat: null,
     game: null,
     timeline: [],
-    replayIndex: null,
-    replayOrigin: null,
-    replayPlayerNames: null,
-    replayEvents: [],
     selected: null,
     legalTargets: [],
     perspective: 0 as Seat,
@@ -431,7 +451,6 @@ const localStateAfterOnlineExit = (state: JunqiStore, settings: Settings) => {
     modal: 'none' as const,
     toast: null,
     effect: null,
-    autoPlay: false,
     lastScores: null,
     lastScoreNote: null,
     paused: false,
@@ -440,6 +459,8 @@ const localStateAfterOnlineExit = (state: JunqiStore, settings: Settings) => {
     localModalPausedAt: null,
     onlineConn: 'idle' as const,
     onlineError: null,
+    onlineSessionEpoch: null,
+    onlineRoomClosed: true,
     roomId: null,
     roomStatus: null,
     roomSeats: emptyRoomSeats(),
@@ -669,18 +690,12 @@ const startPartial = (
   return {
     game,
     timeline: [cloneGame(game)],
-    marks: {} as Record<string, PieceMark>,
+    ...freshReplayPatch(),
     stage: 'play' as Stage,
     confirmed: { 0: true, 1: true, 2: true, 3: true } as Record<Seat, boolean>,
     handoff: playHandoffFor(settings, 0),
     perspective: 0 as Seat,
     lastDispatchSeat: null,
-    replayIndex: null,
-    replayOrigin: null,
-    replaySpeed: DEFAULT_REPLAY_SPEED,
-    currentReplayId: null,
-    importedReplayName: null,
-    importedReplayFavorite: false,
     gameInstanceId: nextGameInstanceId('local'),
     selected: null,
     legalTargets: [] as string[],
@@ -697,7 +712,6 @@ const startPartial = (
     lastScores: null,
     lastScoreNote: null,
     systemLogs: [...systemLogs, `对局开始，由 ${profiles[0].name} 先走`],
-    replayEvents: [] as ReplayEvent[],
   }
 }
 
@@ -826,20 +840,25 @@ const syncReplayEventCounter = (events: ReplayEvent[]) => {
   }
 }
 // 战斗过程中的非走子事件归入当前复盘步，供复盘战报按步展示
+// meta 为已知的结构化 seat/kind；缺省时回退到改进后的文本推断（兼容旧昵称含关键词的场景）
 const appendReplayEvents = (
   events: ReplayEvent[],
   step: number,
   lines: string[],
   profiles?: readonly PlayerProfile[],
+  meta?: ReadonlyArray<{ kind?: ReplayEventKind; seat?: Seat | null }>,
 ): ReplayEvent[] => {
-  const valid = lines.map((line) => line.trim()).filter(Boolean)
+  const valid = lines
+    .map((line, index) => ({ text: line.trim(), meta: meta?.[index] }))
+    .filter((entry) => Boolean(entry.text))
   if (!valid.length) return events
-  const names = profiles?.map((profile) => profile.name)
+  const names = profiles?.map((profile) => profile.name) ?? []
   return [
     ...events,
-    ...valid.map((text) => {
-      const kind = inferReplayEventKind(text)
-      const seat = names ? inferReplayEventSeat(text, names) : null
+    ...valid.map(({ text, meta: itemMeta }) => {
+      const source = { text, kind: itemMeta?.kind, seat: itemMeta?.seat }
+      const kind = resolveReplayEventKind(source, names)
+      const seat = resolveReplayEventSeat(source, names)
       const event: ReplayEvent = {
         id: (replayEventCounter += 1),
         step: Math.max(0, step),
@@ -851,6 +870,18 @@ const appendReplayEvents = (
     }),
   ]
 }
+
+// 本地事件的结构化归属：首条为主行动（跳过 / 求和 / 投降 / 判负），其余为出局播报
+const replayEventMetaFor = (
+  lines: readonly string[],
+  primary: { seat: Seat | null; kind: ReplayEventKind },
+  eliminatedSeats?: readonly Seat[],
+): Array<{ kind: ReplayEventKind; seat?: Seat | null }> =>
+  lines.map((_, index) =>
+    index === 0
+      ? primary
+      : { kind: 'eliminate' as ReplayEventKind, seat: eliminatedSeats?.[index - 1] },
+  )
 
 const soundForOutcome = (record: MoveRecord | null): SoundKind => {
   if (!record) return 'move'
@@ -874,14 +905,18 @@ const flagOwnerOfRecord = (record: MoveRecord | null): Seat | null =>
 
 const MOVE_TICK_MS = 75
 
-// 走子音按实际经过的落点数量逐格播放；吃子/被吃时先走完再播放战斗音
+// 走子音按实际经过的落点数量逐格播放；吃子/被吃时先走完再播放战斗音。
+// 步数按棋盘节点数封顶（data#5）：即使历史数据残留超长 path，也不会按其长度批量创建定时器。
 const playOutcomeSound = (game: GameState, sound: SoundPlaybackSettings) => {
   const record = game.record
   if (!record) {
     playSound('move', sound)
     return
   }
-  const steps = Math.max(1, (game.lastMove?.path?.length ?? 2) - 1)
+  const steps = Math.min(
+    MAX_MOVE_PATH_LENGTH,
+    Math.max(1, (game.lastMove?.path?.length ?? 2) - 1),
+  )
   playSound('move', sound)
   for (let index = 1; index < steps; index += 1) {
     window.setTimeout(() => playSound('move', sound), index * MOVE_TICK_MS)
@@ -896,7 +931,10 @@ const playOutcomeSound = (game: GameState, sound: SoundPlaybackSettings) => {
 
 // 无棋可走淘汰时，等走子动画和战斗音结束后再播放淘汰音
 const eliminationSoundDelay = (game: GameState): number => {
-  const steps = Math.max(1, (game.lastMove?.path?.length ?? 2) - 1)
+  const steps = Math.min(
+    MAX_MOVE_PATH_LENGTH,
+    Math.max(1, (game.lastMove?.path?.length ?? 2) - 1),
+  )
   return (steps - 1) * MOVE_TICK_MS + 40
 }
 
@@ -961,6 +999,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
   replayEvents: [],
   onlineConn: 'idle',
   onlineError: null,
+  onlineSessionEpoch: null,
+  onlineRoomClosed: false,
   roomId: null,
   roomStatus: null,
   roomSeats: emptyRoomSeats(),
@@ -1400,7 +1440,13 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const baseLogs = [...systemLogs, ...extraLogs]
     // 出局信息同时归档到当前复盘步，复盘战报才能按步显示
     const nextReplayEvents = newlyEliminated.length
-      ? appendReplayEvents(replayEvents, nextTimeline.length - 1, extraLogs, profiles)
+      ? appendReplayEvents(
+          replayEvents,
+          nextTimeline.length - 1,
+          extraLogs,
+          profiles,
+          extraLogs.map((_, index) => ({ kind: 'eliminate' as const, seat: newlyEliminated[index] })),
+        )
       : replayEvents
 
     if (next.winner !== null) {
@@ -1441,6 +1487,9 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         aiRetryCount: 0,
         systemLogs: [...baseLogs, `${winnerLabel(next.winner, nextProfiles)}。${note}`],
         replayEvents: nextReplayEvents,
+        drawRequester: null,
+        drawDeadline: null,
+        localModalPausedAt: null,
       })
       if (progressResult.saved && progressResult.newlyUnlocked.length > 0) {
         state.showToast(unlockToastMessage(progressResult.newlyUnlocked))
@@ -1619,15 +1668,15 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const othersEliminatedSince = (next: GameState) =>
       ([0, 1, 2, 3] as const)
         .filter((item) => item !== seat && next.eliminated[item] && !game.eliminated[item])
-        .map((item) => `${seatName(profiles, item)} 出局`)
+        .map((item) => ({ seat: item, text: `${seatName(profiles, item)} 出局` }))
+    const eventKind: ReplayEventKind = reason === 'timeout' ? 'timeout' : 'skip'
     // 跳过与超时共用次数，累计达到 5 次判负
     if (count >= 5) {
       const next = eliminateSeat(game, seat)
       const nextTimeline = [...timeline, cloneGame(next)]
-      const eventLines = [
-        `${name} ${reasonLabel}累计达到 5 次，判负`,
-        ...othersEliminatedSince(next),
-      ]
+      const eliminated = othersEliminatedSince(next)
+      const eventLines = [`${name} ${reasonLabel}累计达到 5 次，判负`, ...eliminated.map((item) => item.text)]
+      const eventMeta = replayEventMetaFor(eventLines, { seat, kind: eventKind }, eliminated.map((item) => item.seat))
       const logs = [...systemLogs, ...eventLines]
       if (next.winner !== null) {
         const finished = finishedState(
@@ -1647,6 +1696,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             nextTimeline.length - 1,
             eventLines,
             profiles,
+            eventMeta,
           ),
         })
         if (finished.newlyUnlocked.length > 0) {
@@ -1671,6 +1721,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           nextTimeline.length - 1,
           eventLines,
           profiles,
+          eventMeta,
         ),
       })
       get().showToast(`${name} 跳过/超时累计 5 次，判负`)
@@ -1679,14 +1730,15 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     }
 
     const next = advanceTurnFrom(game, seat)
-    const eliminatedOthers = othersEliminatedSince(next)
+    const eliminated = othersEliminatedSince(next)
     // 跳过/超时同样是一次操作，必须追加独立步骤，
     // 与联机服务端按操作生成的回放时间线保持一致，避免多次跳过挤在同一步
     const nextTimeline = [...timeline, cloneGame(next)]
     const eventLines = [
       `${name} ${reason === 'timeout' ? '超时未行动' : '选择跳过'}（${count}/5）`,
-      ...eliminatedOthers,
+      ...eliminated.map((item) => item.text),
     ]
+    const eventMeta = replayEventMetaFor(eventLines, { seat, kind: eventKind }, eliminated.map((item) => item.seat))
     const logs = [...systemLogs, ...eventLines]
     if (next.winner !== null) {
       const finished = finishedState(
@@ -1706,6 +1758,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           nextTimeline.length - 1,
           eventLines,
           profiles,
+          eventMeta,
         ),
       })
       if (finished.newlyUnlocked.length > 0) {
@@ -1730,11 +1783,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         nextTimeline.length - 1,
         eventLines,
         profiles,
+        eventMeta,
       ),
     })
     get().showToast(reason === 'timeout' ? '思考超时，本回合已跳过' : '已跳过本回合')
     // 跳过 / 超时后若下一家已无棋可走，同样播放淘汰提示音
-    if (eliminatedOthers.length > 0) playSound('dead', settings)
+    if (eliminated.length > 0) playSound('dead', settings)
   },
 
   requestDraw: () => {
@@ -1802,6 +1856,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           nextTimeline.length - 1,
           eventLines,
           profiles,
+          [{ seat, kind: 'draw' }],
         ),
       })
       const baseMessage = '其他三家已同意，本局和棋'
@@ -1822,7 +1877,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       systemLogs: [...systemLogs, `${name} 请求求和`],
       replayEvents: appendReplayEvents(replayEvents, timeline.length - 1, [
         `${name} 请求求和`,
-      ], profiles),
+      ], profiles, [{ seat, kind: 'draw' }]),
     })
     playSound('select', settings)
   },
@@ -1850,6 +1905,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         nextTimeline.length - 1,
         eventLines,
         state.profiles,
+        [{ seat: null, kind: 'draw' }],
       ),
     })
     if (finished.newlyUnlocked.length > 0) {
@@ -1871,7 +1927,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       systemLogs: [...state.systemLogs, text],
       replayEvents: appendReplayEvents(state.replayEvents, state.timeline.length - 1, [
         text,
-      ], state.profiles),
+      ], state.profiles, [{ seat: null, kind: 'draw' }]),
     })
     get().showToast(timeout ? '求和请求超时，已取消' : '求和请求被拒绝')
     playSound('select', state.settings)
@@ -1933,10 +1989,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const name = seatName(profiles, seat)
     const next = eliminateSeat(game, seat)
     const nextTimeline = [...timeline, cloneGame(next)]
-    const extraLogs = ([0, 1, 2, 3] as const)
+    const eliminatedSeats = ([0, 1, 2, 3] as const)
       .filter((item) => item !== seat && next.eliminated[item] && !game.eliminated[item])
-      .map((item) => `${seatName(profiles, item)} 出局`)
+    const extraLogs = eliminatedSeats.map((item) => `${seatName(profiles, item)} 出局`)
     const eventLines = [`${name} 投降，退出本局`, ...extraLogs]
+    const eventMeta = replayEventMetaFor(eventLines, { seat, kind: 'surrender' }, [...eliminatedSeats])
     const logs = [...systemLogs, ...eventLines]
 
     if (next.winner !== null) {
@@ -1955,6 +2012,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           nextTimeline.length - 1,
           eventLines,
           profiles,
+          eventMeta,
         ),
       })
       if (finished.newlyUnlocked.length > 0) {
@@ -1978,6 +2036,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         nextTimeline.length - 1,
         eventLines,
         profiles,
+        eventMeta,
       ),
     })
     get().showToast(`${name} 已投降`)
@@ -2084,22 +2143,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       sendNet({ type: 'replay-status', active: false })
     }
     if (replayOrigin === 'import' || replayOrigin === 'archive') {
+      const { layouts } = get()
       set({
         stage: 'setup',
+        layouts,
+        confirmed: setupConfirmedFor(settings),
+        setupSeat: HUMAN_SEAT,
+        setupSelected: null,
+        setupErrors: [],
+        ...setupSessionFor(HUMAN_SEAT, layouts[HUMAN_SEAT]),
         game: null,
         timeline: [],
-        marks: {},
-        replayIndex: null,
+        ...freshReplayPatch(),
         replayForward: false,
-        replayOrigin: null,
-        replaySpeed: DEFAULT_REPLAY_SPEED,
-        replayEvents: [],
-        currentReplayId: null,
-        importedReplayName: null,
-        importedReplayFavorite: false,
-        replayPlayerNames: null,
-        autoPlay: false,
-        comments: {},
         selected: null,
         legalTargets: [],
         effect: null,
@@ -2107,6 +2163,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         handoff: null,
         pendingPlayHandoff: false,
         lastDispatchSeat: null,
+        drawRequester: null,
+        drawDeadline: null,
+        paused: false,
+        pausedAt: null,
+        localModalPausedAt: null,
       })
       return
     }
@@ -2217,9 +2278,20 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       },
       freshArchive,
     )
-    const next = pruneArchiveByBudget(addArchivedReplay(freshArchive, entry, REPLAY_ARCHIVE_LIMIT))
+    let next: ArchivedReplay[]
+    try {
+      next = pruneArchiveByBudget(addArchivedReplay(freshArchive, entry, REPLAY_ARCHIVE_LIMIT))
+    } catch {
+      state.showToast('复盘数据异常，未能收录本局复盘')
+      return
+    }
     if (!next.some((item) => item.id === entry.id)) {
-      state.showToast('本局已在最近对局中')
+      // 区分「已在库中」与「被预算淘汰」（data#8）：条目自身超预算时不再误报已在最近对局中
+      state.showToast(
+        estimateEntryBytes(entry) > ARCHIVE_BYTE_BUDGET
+          ? '复盘体积超过归档预算，未能收录'
+          : '归档空间不足，未能收录本局复盘',
+      )
       return
     }
     if (!saveReplayArchive(next)) {
@@ -2290,7 +2362,14 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       state.showToast('该对局缺少可复盘的记录')
       return
     }
-    const timeline = entry.timeline.map((snapshot) => cloneGame(snapshot))
+    let timeline: GameState[]
+    try {
+      timeline = entry.timeline.map((snapshot) => cloneGame(snapshot))
+    } catch {
+      // 归档条目残留无法克隆的畸形数据（data#3）时给出明确提示，而不是让 RangeError 逃逸
+      get().showToast('该对局数据异常，无法打开')
+      return
+    }
     const last = timeline[timeline.length - 1]
     syncReplayEventCounter(entry.events)
     set({
@@ -2332,17 +2411,22 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       state.showToast('未找到该对局')
       return
     }
-    downloadJson(`四国军棋-复盘-${entry.name}.json`, {
-      version: 1,
-      kind: 'replay',
-      name: entry.name,
-      favorite: entry.favorite,
-      comments: normalizeReplayComments(entry.comments),
-      perspective: entry.perspective,
-      players: entry.playerNames,
-      timeline: entry.timeline,
-      events: entry.events,
-    })
+    if (
+      !downloadJson(`四国军棋-复盘-${entry.name}.json`, {
+        version: 1,
+        kind: 'replay',
+        name: entry.name,
+        favorite: entry.favorite,
+        comments: normalizeReplayComments(entry.comments),
+        perspective: entry.perspective,
+        players: entry.playerNames,
+        timeline: entry.timeline,
+        events: entry.events,
+      })
+    ) {
+      get().showToast('复盘数据异常，导出失败')
+      return
+    }
     state.showToast('复盘已导出')
   },
 
@@ -2429,6 +2513,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         lastScoreNote: null,
         onlineConn: 'idle',
         onlineError: null,
+        onlineSessionEpoch: null,
+        onlineRoomClosed: true,
         roomId: null,
         roomStatus: null,
         roomSeats: emptyRoomSeats(),
@@ -2658,8 +2744,11 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
             localModalPausedAt: snapshot.localModalPausedAt,
           }
         : {}
+    // 求和请求挂起时被其他弹窗覆盖：关闭覆盖弹窗后回到求和弹窗，
+    // 保持本地时钟冻结与棋盘锁定，避免 drawRequester 残留却失去投票 / 结算入口
+    const drawPending = state.drawRequester !== null && state.modal !== 'draw'
     let nextHandoff = state.handoff
-    if (state.pendingPlayHandoff && !revertedSettings) {
+    if (!drawPending && state.pendingPlayHandoff && !revertedSettings) {
       const { settings, stage, game, handoff, turnStartedAt, localModalPausedAt } = state
       if (
         settings.mode !== 'ai' &&
@@ -2684,11 +2773,19 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({
       // 跨标签冲突弹窗被联机 / 其他弹窗临时覆盖后，关闭覆盖弹窗时自动回到冲突选择；
       // 若直接关闭冲突弹窗本身则视为关闭该冲突状态，清空 resumeShared / resumeCandidate，避免后续弹窗关闭时粘滞复活
-      modal: state.resumeShared && !closingResume ? 'resume' : 'none',
+      modal: drawPending
+        ? 'draw'
+        : state.resumeShared && !closingResume
+          ? 'resume'
+          : 'none',
       ...(closingResume ? { resumeShared: null, resumeCandidate: null } : {}),
-      ...(revertedSettings && snapshot?.paused ? restorePaused : localClockResumePatch(state)),
+      ...(drawPending
+        ? { localModalPausedAt: state.localModalPausedAt }
+        : revertedSettings && snapshot?.paused
+          ? restorePaused
+          : localClockResumePatch(state)),
       handoff: nextHandoff,
-      pendingPlayHandoff: false,
+      pendingPlayHandoff: drawPending ? state.pendingPlayHandoff : false,
       settingsModalSnapshot: null,
     })
   },
@@ -2711,16 +2808,27 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       get().showToast('该家暂无可保存的布局')
       return
     }
+    // 与 overwriteSavedLayout 一致（data#4）：写入 / 导出前先校验，非法布阵不再假成功
+    const layoutErrors = validateLayout(seat, layout)
+    if (layoutErrors.length) {
+      get().showToast(layoutErrors[0].message)
+      return
+    }
     const cells = toRelativeLayout(seat, layout)
     const names = replayDisplayNames(state)
     const name = names[seat] ?? `玩家${seat + 1}`
-    downloadJson(`四国军棋-${name}-布阵.json`, {
-      version: 1,
-      kind: 'layout',
-      name,
-      seat,
-      cells,
-    })
+    if (
+      !downloadJson(`四国军棋-${name}-布阵.json`, {
+        version: 1,
+        kind: 'layout',
+        name,
+        seat,
+        cells,
+      })
+    ) {
+      get().showToast('布阵导出失败，数据异常')
+      return
+    }
     const freshLayouts = loadSavedLayouts()
     const saved = createSavedLayoutEntry(
       freshLayouts,
@@ -2748,6 +2856,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const layout = currentLayoutForSeat(state, seat)
     if (Object.keys(layout).length === 0) {
       get().showToast('该家暂无可保存的布局')
+      return
+    }
+    // 与 overwriteSavedLayout 一致（data#4）：非法布阵不写入布局库，避免「保存成功」后刷新丢失
+    const layoutErrors = validateLayout(seat, layout)
+    if (layoutErrors.length) {
+      get().showToast(layoutErrors[0].message)
       return
     }
     const cells = toRelativeLayout(seat, layout)
@@ -2922,23 +3036,34 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         get().showToast('对局进行中不能调入复盘')
         return
       }
-      const timeline = data.timeline
+      const rawTimeline = data.timeline
       if (
-        !Array.isArray(timeline) ||
-        timeline.length === 0 ||
-        timeline.length > MAX_IMPORT_TIMELINE_FRAMES ||
-        !timeline.every(isGameState)
+        !Array.isArray(rawTimeline) ||
+        rawTimeline.length === 0 ||
+        rawTimeline.length > MAX_IMPORT_TIMELINE_FRAMES
       ) {
         get().showToast('复盘文件格式不正确')
         return
       }
+      // 白名单重建每帧快照（data#2）：剥离未知字段，导出 / 收录 / 克隆不再因深嵌套数据爆栈
+      const timeline: GameState[] = []
+      for (const snapshot of rawTimeline) {
+        const clean = sanitizeGameState(snapshot)
+        if (!clean) {
+          get().showToast('复盘文件格式不正确')
+          return
+        }
+        timeline.push(clean)
+      }
       const last = timeline[timeline.length - 1]
       const maxStep = timeline.length - 1
-      if (Array.isArray(data.events) && data.events.length > MAX_REPLAY_EVENTS) {
+      // 与 normalizeArchiveEvents 口径一致（data#7）：按有效事件数预检，无效占位不占上限
+      const validEvents = normalizeArchiveEvents(data.events, maxStep, MAX_REPLAY_EVENTS + 1)
+      if (validEvents.length > MAX_REPLAY_EVENTS) {
         get().showToast(`复盘事件数量过多（最多 ${MAX_REPLAY_EVENTS} 条），未能导入`)
         return
       }
-      const events = normalizeArchiveEvents(data.events, maxStep).map((event) => ({
+      const events = validEvents.map((event) => ({
         ...event,
         id: (replayEventCounter += 1),
       }))
@@ -3000,17 +3125,23 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const name = archived?.name ?? importedReplayName ?? undefined
     const favorite = archived?.favorite ?? state.importedReplayFavorite
     const safeName = (name ?? new Date().toLocaleDateString()).replace(/[\\/:*?"<>|]/g, '_')
-    downloadJson(`四国军棋-复盘-${safeName}.json`, {
-      version: 1,
-      kind: 'replay',
-      ...(name ? { name } : {}),
-      favorite,
-      comments: normalizeReplayComments(comments),
-      perspective,
-      players: replayDisplayNames(state),
-      timeline,
-      events: replayEvents,
-    })
+    if (
+      !downloadJson(`四国军棋-复盘-${safeName}.json`, {
+        version: 1,
+        kind: 'replay',
+        ...(name ? { name } : {}),
+        favorite,
+        comments: normalizeReplayComments(comments),
+        perspective,
+        players: replayDisplayNames(state),
+        timeline,
+        events: replayEvents,
+      })
+    ) {
+      // 畸形数据序列化失败（data#2）不再静默中断：给出明确失败提示
+      get().showToast('复盘数据异常，导出失败')
+      return
+    }
     get().showToast('复盘已导出')
   },
 
@@ -3053,6 +3184,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({
       onlineConn: 'connecting',
       onlineError: null,
+      onlineSessionEpoch: null,
+      onlineRoomClosed: false,
       modal: 'online',
       ...(state.settings.mode === 'online'
         ? {}
@@ -3088,6 +3221,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({
       onlineConn: 'connecting',
       onlineError: null,
+      onlineSessionEpoch: null,
+      onlineRoomClosed: false,
       modal: 'online',
       ...(state.settings.mode === 'online'
         ? {}
@@ -3123,6 +3258,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     set({
       onlineConn: 'connecting',
       onlineError: null,
+      onlineSessionEpoch: null,
+      onlineRoomClosed: false,
       modal: 'online',
       ...(state.settings.mode === 'online'
         ? {}
@@ -3230,7 +3367,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     sendNet({ type: 'restart' })
   },
 
-  applyNetSnapshot: (snapshot) => {
+  applyNetSnapshot: (snapshot, connectionEpoch) => {
     if (snapshot.version !== RULES_VERSION) {
       // 旧页面仍在使用过期的走子规则，强制刷新一次获取新代码
       try {
@@ -3245,9 +3382,23 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       return
     }
     const state = get()
+    const epoch = connectionEpoch ?? currentConnectionEpoch()
+    // 房间 / 会话归属守卫：退出房间、被接管或晚于当前连接的旧快照必须丢弃，
+    // 合法进入房间（含重连）的首个快照仍能建立 / 续接会话
+    if (state.onlineRoomClosed) return
+    if (state.roomId !== null) {
+      if (state.roomId !== snapshot.roomId) return
+      if (
+        connectionEpoch !== undefined &&
+        state.onlineSessionEpoch !== null &&
+        connectionEpoch < state.onlineSessionEpoch
+      ) {
+        return
+      }
+    }
     const you = snapshot.you
-    // 服务端轮换后的座位令牌只通过快照下发，客户端持久化用于重连
-    if (snapshot.yourToken) setToken(snapshot.yourToken)
+    // 仅座位快照中的令牌可写入共享座位凭证；旁观快照（you === null）不得覆盖本地令牌
+    if (you !== null && snapshot.yourToken) setToken(snapshot.yourToken)
     const profiles = state.profiles.map((profile) => {
       const info = snapshot.seats[profile.seat]
       return info && info.name !== profile.name ? { ...profile, name: info.name } : profile
@@ -3273,6 +3424,8 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       settings: onlineSettings,
       onlineConn: 'open' as NetStatus,
       onlineError: null,
+      onlineSessionEpoch: epoch,
+      onlineRoomClosed: false,
       roomId: snapshot.roomId,
       roomStatus: snapshot.status,
       roomSeats: snapshot.seats,
@@ -3318,21 +3471,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
           lastDispatchSeat: null,
           game: null,
           timeline: [],
-          marks: {},
-          replayIndex: null,
-          replayOrigin: null,
-          replaySpeed: DEFAULT_REPLAY_SPEED,
-          currentReplayId: null,
-          importedReplayName: null,
-          importedReplayFavorite: false,
-          replayPlayerNames: null,
+          ...freshReplayPatch(),
           gameInstanceId: null,
-          replayEvents: [],
           handoff: null,
           selected: null,
           legalTargets: [],
           effect: null,
-          autoPlay: false,
           lastScores: null,
           lastScoreNote: null,
           modal,
@@ -3393,21 +3537,12 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
         lastDispatchSeat: null,
         game: null,
         timeline: [],
-        marks: {},
-        replayIndex: null,
-        replayOrigin: null,
-        replaySpeed: DEFAULT_REPLAY_SPEED,
-        currentReplayId: null,
-        importedReplayName: null,
-        importedReplayFavorite: false,
-        replayPlayerNames: null,
+        ...freshReplayPatch(),
         gameInstanceId: null,
-        replayEvents: [],
         handoff: null,
         selected: null,
         legalTargets: [],
         effect: null,
-        autoPlay: false,
         lastScores: null,
         lastScoreNote: null,
         modal,
@@ -3417,16 +3552,21 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
 
     const incoming = snapshot.game
     if (!incoming) return
+    const sameRoom = state.roomId === snapshot.roomId
+    const sameOnlineSession = sameRoom && state.settings.mode === 'online'
+    // 只有从本地/其他房间进入本房间时才重置复盘附属状态；同一房间内的后续快照必须保留
+    // 玩家正在写的评论、标记、播放设置与归档指针
+    const enteringRoom = !sameOnlineSession
     // 只与当前房间的上一帧局面比较，避免首次进入 / 换房时误判出局
-    const previousGame = state.roomId === snapshot.roomId ? state.game : null
+    const previousGame = sameRoom ? state.game : null
 
     let timeline = state.timeline
     if (snapshot.timeline) {
       timeline = snapshot.timeline
-    } else if (state.stage !== 'play' || timeline.length === 0) {
+    } else if (!sameOnlineSession || state.stage !== 'play' || timeline.length === 0) {
       timeline = [cloneGame(incoming)]
     } else {
-      timeline = mergeOnlineTimeline(timeline, incoming)
+      timeline = mergeOnlineTimeline(timeline, incoming, sameOnlineSession)
     }
 
     const previousRecordIndex = previousGame?.record?.index ?? 0
@@ -3456,7 +3596,6 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       }, 900)
     }
 
-    const sameRoom = state.roomId === snapshot.roomId
     const finished = snapshot.status === 'end' || incoming.winner !== null
     const alreadyEnd = sameRoom && state.stage === 'end' && state.game?.winner != null
     const keepReplay = alreadyEnd && state.replayIndex !== null
@@ -3485,15 +3624,18 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
     const maxStep = Math.max(0, timeline.length - 1)
     const seatNames = profiles.map((profile) => profile.name)
     const replayEvents = (snapshot.replayEvents ?? []).map((event, index): ReplayEvent => {
-      const kind = inferReplayEventKind(event.text)
-      const seat = inferReplayEventSeat(event.text, seatNames)
+      const kind = resolveReplayEventKind(event, seatNames)
+      const seat = resolveReplayEventSeat(event, seatNames)
       const mapped: ReplayEvent = {
         id: index + 1,
         step: Math.max(0, Math.min(event.step, maxStep)),
         text: event.text,
         kind,
       }
-      if (seat !== null) mapped.seat = seat
+      // 服务端明确的 seat:null 持久化为 null，避免后续归档/载入被文本回退误归属；
+      // 旧数据缺省 seat 时保留改进文本推断的结果
+      if (event.seat !== undefined) mapped.seat = event.seat
+      else if (seat !== null) mapped.seat = seat
       return mapped
     })
     const defeatEnded =
@@ -3549,6 +3691,7 @@ export const useJunqi = create<JunqiStore>((set, get) => ({
       Boolean(state.gameInstanceId)
     set({
       ...base,
+      ...(enteringRoom ? freshReplayPatch() : {}),
       stage: finished ? 'end' : 'play',
       game: incoming,
       timeline,
@@ -3655,13 +3798,20 @@ const writeAutosave = (state: JunqiStore): void => {
   }
 }
 useJunqi.subscribe((state, prev) => {
-  // 实时对局（单机 / 热座 / 联机）首次进入结算时自动收录到最近对局，按实例标识防重复
-  if (
+  const justEndedLiveGame =
     state.stage === 'end' &&
     prev.stage === 'play' &&
     state.game?.winner != null &&
     state.replayOrigin === null
-  ) {
+  if (justEndedLiveGame) {
+    // perf#2：终局瞬间先清理本局自动存档再写归档。归档体积接近预算时，
+    // 旧自动存档占用的配额会导致归档写入失败且不再重试；先清理可释放配额。
+    // 结算存档（winner != null）本来就无法通过 loadAutosave 恢复，提前清理不丢失任何可恢复进度。
+    clearAutosave()
+    clearTabAutosaveBackup()
+  }
+  // 实时对局（单机 / 热座 / 联机）首次进入结算时自动收录到最近对局，按实例标识防重复
+  if (justEndedLiveGame && state.game) {
     // 以磁盘最新归档为基础合并，避免其他标签页的重命名 / 收藏 / 删除被陈旧内存覆盖
     const freshArchive = loadReplayArchive()
     const alreadyArchived =
@@ -3856,7 +4006,7 @@ if (typeof window !== 'undefined') {
 }
 
 setNetHandlers({
-  onSnapshot: (snapshot) => useJunqi.getState().applyNetSnapshot(snapshot),
+  onSnapshot: (snapshot, epoch) => useJunqi.getState().applyNetSnapshot(snapshot, epoch),
   onError: (message, code) => {
     const state = useJunqi.getState()
     if (code === 'session-replaced') {

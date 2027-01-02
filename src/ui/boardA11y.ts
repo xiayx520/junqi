@@ -41,9 +41,17 @@ export interface BoardPoint {
   y: number
 }
 
+// 落点网格间距为 1 格（约 47px），斜向道路相邻为 √2 格（约 67px）；
+// 主方向距离超过该上限说明候选落点已经跨过中间区域，属于跨席位大跳，应放弃。
+export const BOARD_ARROW_MAX_PRIMARY_DISTANCE = 72
+// 横向偏移超过主方向距离的 1.5 倍时，位移主要发生在另一条轴上，
+// 与按键方向不一致（如按左却几乎垂直上移），同样视为无效候选。
+export const BOARD_ARROW_MAX_CROSS_RATIO = 1.5
+
 /**
  * 在棋盘落点坐标中按屏幕方向查找最近的相邻落点（用于方向键移动 roving 焦点）。
- * 优先选择同一行 / 列且距离最近的落点，否则按主方向距离 + 横向偏移加权选择。
+ * 只在主方向距离一格以内、且位移以按键方向为主的候选中选择，横向偏移最小者优先；
+ * 该方向没有合理相邻落点时返回 null（焦点保持原地），避免从棋盘边缘跳到其他席位。
  */
 export function findDirectionalNeighbor(
   currentId: string,
@@ -54,7 +62,8 @@ export function findDirectionalNeighbor(
   if (!current) return null
   const horizontal = direction === 'ArrowLeft' || direction === 'ArrowRight'
   let bestId: string | null = null
-  let bestScore = Number.POSITIVE_INFINITY
+  let bestCross = Number.POSITIVE_INFINITY
+  let bestPrimary = Number.POSITIVE_INFINITY
   for (const [id, point] of Object.entries(coords)) {
     if (id === currentId) continue
     const dx = point.x - current.x
@@ -68,10 +77,12 @@ export function findDirectionalNeighbor(
             ? dy
             : -dy
     if (primary <= 0.5) continue
+    if (primary > BOARD_ARROW_MAX_PRIMARY_DISTANCE) continue
     const cross = Math.abs(horizontal ? dy : dx)
-    const score = cross <= 8 ? primary : primary + cross * 2.5
-    if (score < bestScore) {
-      bestScore = score
+    if (cross > primary * BOARD_ARROW_MAX_CROSS_RATIO) continue
+    if (cross < bestCross || (cross === bestCross && primary < bestPrimary)) {
+      bestCross = cross
+      bestPrimary = primary
       bestId = id
     }
   }

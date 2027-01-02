@@ -210,6 +210,8 @@ test('布局库缩略预览、重命名、覆盖保存二次确认、应用排�
   expect(afterCancel.find((item: { name: string }) => item.name === '主力阵').updatedAt).toBe(original.updatedAt)
 
   await row.getByRole('button', { name: '覆盖保存' }).click()
+  // 确认覆盖带 400ms 防双击冷却，等待冷却结束后再确认
+  await page.waitForTimeout(450)
   await row.getByRole('button', { name: '确认覆盖' }).click()
   const afterOverwrite = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '[]'), LAYOUTS_KEY)
   const overwritten = afterOverwrite.find((item: { name: string }) => item.name === '主力阵')

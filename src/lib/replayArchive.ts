@@ -1,11 +1,11 @@
-import type { GameState, Seat, Team } from '../game/types'
-import { isGameState } from './autosave'
+import type { GameState, Seat, Team } from '../game/types.ts'
+import { sanitizeGameState } from './autosave.ts'
 import {
   inferReplayEventKind,
   isReplayEventKind,
   MAX_REPLAY_EVENTS,
   type ReplayEvent,
-} from '../game/replayAnalysis'
+} from '../game/replayAnalysis.ts'
 import {
   MAX_COMMENT_LENGTH,
   MAX_EVENT_TEXT_LENGTH,
@@ -14,7 +14,7 @@ import {
   normalizeTimestamp,
   normalizeDisplayName,
   truncateGrapheme,
-} from './text'
+} from './text.ts'
 
 export const REPLAY_ARCHIVE_KEY = 'junqi.replays.v1'
 export const REPLAY_ARCHIVE_LIMIT = 12
@@ -156,7 +156,8 @@ export const normalizeArchiveEvents = (
         : index + 1
     const kind = isReplayEventKind(item.kind) ? item.kind : inferReplayEventKind(text)
     const event: ReplayEvent = { id, step, text, kind }
-    if (isSeat(item.seat)) event.seat = item.seat
+    if (item.seat === null) event.seat = null
+    else if (isSeat(item.seat)) event.seat = item.seat
     events.push(event)
   }
   return events
@@ -166,8 +167,10 @@ const normalizeTimeline = (raw: unknown): GameState[] | null => {
   if (!Array.isArray(raw) || raw.length === 0) return null
   const timeline: GameState[] = []
   for (const snapshot of raw) {
-    if (!isGameState(snapshot)) return null
-    timeline.push(snapshot)
+    // 白名单重建（data#3）：深嵌套未知字段在校验后即被剥离，后续 cloneGame / 序列化不再爆栈
+    const clean = sanitizeGameState(snapshot)
+    if (!clean) return null
+    timeline.push(clean)
   }
   return timeline
 }
@@ -477,11 +480,29 @@ export const saveReplayArchive = (replays: readonly ArchivedReplay[]): boolean =
   }
 }
 
-// 归档总体积预算：超出时优先淘汰最旧的非收藏条目，缓解持续收录复盘撑爆 localStorage
-export const ARCHIVE_BYTE_BUDGET = 4.5 * 1024 * 1024
+// 归档总体积预算：超出时优先淘汰最旧的非收藏条目，缓解持续收录复盘撑爆 localStorage。
+// Chromium 实测单 origin localStorage 配额约 5.18M chars（perf 探针），旧预算 4.5MiB 单独
+// 即可占满配额，与长局自动存档（0.7M~2.7M chars）冲突导致写入失败（perf#2）。
+// 这里为自动存档预留 1.25MiB（约 230 步对局），归档预算相应下调；
+// 终局路径同时先清理同局自动存档再写归档（见 gameStore 订阅器），双重保证可靠落盘。
+export const AUTOSAVE_BYTE_RESERVE = 1.25 * 1024 * 1024
+export const ARCHIVE_BYTE_BUDGET = 4.5 * 1024 * 1024 - AUTOSAVE_BYTE_RESERVE
 
 const utf8ByteLength = (value: unknown): number =>
   new TextEncoder().encode(JSON.stringify(value)).length
+
+// 序列化失败的条目（如外部构造的环形引用）按无穷大体积处理：优先淘汰；
+// 淘汰不掉（收藏）时按超出预算处理其余条目，而不是让 RangeError 逃逸出裁剪流程
+const safeUtf8ByteLength = (value: unknown): number => {
+  try {
+    return utf8ByteLength(value)
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
+}
+
+/** 单条归档条目的 UTF-8 字节体积估算；序列化失败返回 Infinity。 */
+export const estimateEntryBytes = (entry: ArchivedReplay): number => safeUtf8ByteLength(entry)
 
 export const pruneArchiveByBudget = (
   replays: readonly ArchivedReplay[],
@@ -489,13 +510,23 @@ export const pruneArchiveByBudget = (
 ): ArchivedReplay[] => {
   const kept = [...replays].sort((a, b) => b.createdAt - a.createdAt)
   const removable = kept.filter((item) => !item.favorite)
-  let estimate = utf8ByteLength(kept)
+  // perf#6：每条目只序列化一次，淘汰时按字节增量扣减。
+  // JSON 数组序列化体积 = Σ条目体积 + 括号 + 逗号，与整包 stringify 估算完全一致，预算语义不变。
+  const sizes = kept.map((entry) => safeUtf8ByteLength(entry))
+  const estimateOf = (count: number, sum: number): number =>
+    count === 0 ? 2 : sum + 2 + (count - 1)
+  let sum = sizes.reduce((acc, size) => acc + size, 0)
+  let estimate = estimateOf(kept.length, sum)
   while (estimate > budget && removable.length > 0) {
     const oldest = removable.pop()
     if (!oldest) break
     const index = kept.indexOf(oldest)
-    if (index >= 0) kept.splice(index, 1)
-    estimate = utf8ByteLength(kept)
+    if (index >= 0) {
+      sum -= sizes[index] as number
+      kept.splice(index, 1)
+      sizes.splice(index, 1)
+      estimate = estimateOf(kept.length, sum)
+    }
   }
   return kept
 }

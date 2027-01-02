@@ -1505,6 +1505,13 @@ html[data-low-performance='true'] .board-decor .decor-detail {
   box-shadow: inset 0 0 0 2px rgba(255, 225, 140, 0.3);
 }
 
+/* 触控热区补偿放大后的落点（node-hit-expanded）：悬停内环只对鼠标有意义，
+   放大命中区后内环会画在离指尖很远的大圆边缘，禁用以免误导 */
+.node-hit.node-hit-expanded:hover,
+.board.stage-setup .node-hit.node-hit-expanded:hover {
+  box-shadow: none;
+}
+
 .piece {
   --piece-border: 1.6px;
   --piece-ring-inset: 1px;
@@ -3151,6 +3158,8 @@ html[data-low-performance='true'] .piece.setup-focus {
 
 .step-slider {
   flex: 1;
+  /* 允许在窄容器（横屏移动端 footer）中收缩，否则步进滑杆把两侧按钮挤出可视区 */
+  min-width: 0;
   -webkit-appearance: none;
   appearance: none;
   height: 8px;
@@ -4825,7 +4834,7 @@ html[data-low-performance='true'] .piece.setup-focus {
   left: 50%;
   top: 62px;
   transform: translateX(-50%);
-  /* 层级低于弹窗遮罩（300）：弹窗打开时 toast 不再遮挡弹窗内容；无弹窗时仍浮于棋盘之上 */
+  /* 无弹窗时浮于棋盘之上；弹窗打开时由 .toast-modal-open 提升到遮罩（300）之上 */
   z-index: 260;
   padding: 8px 18px;
   border-radius: 18px;
@@ -4842,12 +4851,10 @@ html[data-low-performance='true'] .piece.setup-focus {
   pointer-events: none;
 }
 
-/* 弹窗打开时遮罩覆盖全屏，Toast 置于遮罩下会被盖住不可读；视觉隐藏但保留 aria-live 播报节点。
-   必须同时禁用入场动画，否则 toastIn 的 to { opacity: 1 } 会在前 200ms 覆盖 opacity: 0 造成瞬态可见 */
-.toast.toast-modal-hidden {
-  animation: none;
-  opacity: 0;
-  pointer-events: none;
+/* 弹窗打开时 Toast 提升到弹窗遮罩（z-index 300）之上，保证弹窗内的校验 / 成功反馈可见。
+   pointer-events 始终为 none，不会遮挡弹窗内的任何交互 */
+.toast.toast-modal-open {
+  z-index: 400;
 }
 
 @keyframes toastIn {
@@ -5252,6 +5259,18 @@ html[data-low-performance='true'] .piece.setup-focus {
 
 .scene.mobile .step-top {
   gap: 5px;
+}
+
+/* 横屏窄列下步数与计数不竖排换行；速度按钮组放不下时整组换行到下一行 */
+.scene.mobile .step-label,
+.scene.mobile .step-count {
+  white-space: nowrap;
+  flex: none;
+}
+
+.scene.mobile .step-speeds {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .scene.mobile .step-speed {
@@ -6002,6 +6021,8 @@ html[data-low-performance='true'] .piece.setup-focus {
     align-self: stretch;
     min-height: 0;
     overflow-y: auto;
+    /* 窄列内禁止横向滚动：内容按 min-width:0 收缩，保证「下一步」等按钮完整可见可点 */
+    overflow-x: hidden;
     padding: 0 6px 6px 0;
   }
 

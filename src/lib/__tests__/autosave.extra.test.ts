@@ -108,7 +108,7 @@ describe('自动存档写入结果与实例标识', () => {
     expect(isGameState(game)).toBe(false)
   })
 
-  it('读取自动存档时无效事件不占上限，按输入顺序保留前 10000 条有效事件', () => {
+  it('读取自动存档时无效事件不占上限，超出上限保留最新 10000 条有效事件', () => {
     const draft = createDraft()
     draft.replayEvents = [{ id: 0, step: 'bad-step' as never, text: 'normalized-bad-step' }]
     for (let index = 1; index <= MAX_REPLAY_EVENTS + 1; index += 1) {
@@ -117,10 +117,18 @@ describe('自动存档写入结果与实例标识', () => {
       draft.replayEvents.push('bad event type' as never)
     }
     expect(saveAutosave(draft)).toBe(true)
+    // 有效事件共 10002 条：写入按上限裁剪后丢弃最旧的 2 条（normalized-bad-step、valid-1）
     const loaded = loadAutosave()
     expect(loaded?.replayEvents).toHaveLength(MAX_REPLAY_EVENTS)
-    expect(loaded?.replayEvents[0]).toMatchObject({ text: 'normalized-bad-step', step: 0 })
-    expect(loaded?.replayEvents[MAX_REPLAY_EVENTS - 1]?.text).toBe(`valid-${MAX_REPLAY_EVENTS - 1}`)
+    expect(loaded?.replayEvents[0]).toMatchObject({ text: 'valid-2', step: 0 })
+    expect(loaded?.replayEvents[MAX_REPLAY_EVENTS - 1]?.text).toBe(
+      `valid-${MAX_REPLAY_EVENTS + 1}`,
+    )
+    expect(
+      loaded?.replayEvents.some(
+        (event) => typeof event.text === 'string' && event.text.trim() === '',
+      ),
+    ).toBe(false)
   })
 })
 

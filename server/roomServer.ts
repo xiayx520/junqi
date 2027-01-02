@@ -76,6 +76,9 @@ interface ConnState {
   // 绑定身份后的限流键（玩家按房间 + 座位、旁观按房间 + 旁观身份，跨重连与令牌轮换共享）；
   // 未绑定时按连接独立短窗口限流，并叠加较宽松的来源 IP 总窗口与独立的 IP 建房窗口
   identityKey: string | null
+  // 同令牌已入座时以旁观身份进入的连接：开局令牌轮换后旧令牌不再对应座位 / 旁观槽，
+  // 保留该标记使其仍能发言，但绝不接收轮换后的座位凭证
+  spectatorSeatToken: string | null
   anonymousKey: string
   ipKey: string
   isAlive: boolean
@@ -176,6 +179,7 @@ interface RoomRollback {
     spectating: boolean
     spectatingName: string
     identityKey: string | null
+    spectatorSeatToken: string | null
   }
   ratings: Record<string, number>
   rooms: Map<string, JunqiRoom>
@@ -191,6 +195,7 @@ const captureRoomRollback = (
     spectating: state.spectating,
     spectatingName: state.spectatingName,
     identityKey: state.identityKey,
+    spectatorSeatToken: state.spectatorSeatToken,
   },
   ratings: exportRatings(),
   rooms: new Map(targetRooms.map((room) => [room.id, cloneRoomState(room)])),
@@ -207,6 +212,7 @@ const restoreRoomRollback = (rollback: RoomRollback, state: ConnState, ws: WebSo
   state.spectating = rollback.state.spectating
   state.spectatingName = rollback.state.spectatingName
   state.identityKey = rollback.state.identityKey
+  state.spectatorSeatToken = rollback.state.spectatorSeatToken
   if (state.spectating && state.roomId) {
     trackSpectator(state.roomId, state.token, ws)
   }
@@ -300,6 +306,10 @@ const sanitizeToken = (token: unknown): string =>
 // 旁观者身份键只保存令牌摘要，避免令牌原文进入键名或日志
 const tokenDigest = (token: string): string =>
   createHash('sha256').update(token).digest('hex').slice(0, 16)
+
+// 兜底访客令牌：加入随机 UUID 避免同毫秒并发创建出相同身份凭证
+export const generateGuestToken = (): string =>
+  `guest-${Date.now().toString(36)}-${randomUUID()}`
 
 // 玩家按房间 + 座位绑定稳定身份，令牌轮换与多次重连仍共用同一限流窗口
 const seatRateKey = (roomId: string, seat: Seat): string => `room:${roomId}:seat:${seat}`
@@ -666,6 +676,7 @@ const scheduleTokenRotationRetry = (room: JunqiRoom) => {
         other.spectating = false
         other.spectatingName = ''
         other.identityKey = null
+        other.spectatorSeatToken = null
         sendJson(client, {
           type: 'error',
           code: 'session-replaced',
@@ -691,6 +702,12 @@ const scheduleTokenRotationRetry = (room: JunqiRoom) => {
   tokenRotationRetryTimers.set(room.id, timer)
 }
 
+// 旁观快照绝不下发可能污染共享座位令牌的值：
+// 若旁观令牌本身是（或曾是）座位令牌，yourToken 一律为 null；
+// 独立旁观令牌则照常回传自身令牌，保持多标签旁观重连语义。
+const spectatorViewerToken = (room: JunqiRoom, state: ConnState): string | null =>
+  state.spectatorSeatToken !== null || seatOfToken(room, state.token) !== null ? null : state.token
+
 export const broadcast = (room: JunqiRoom) => {
   if (shuttingDown) return
   applyPendingTokenRotation(room)
@@ -698,7 +715,7 @@ export const broadcast = (room: JunqiRoom) => {
     const state = connectionState.get(client)
     if (!state) continue
     if (state.spectating) {
-      sendJson(client, buildSnapshot(room, null, state.token))
+      sendJson(client, buildSnapshot(room, null, spectatorViewerToken(room, state)))
       continue
     }
     const seat = seatOfToken(room, state.token)
@@ -742,7 +759,7 @@ const applyAction = (
 
 const sendCurrentSnapshot = (ws: WebSocket, state: ConnState, room: JunqiRoom) => {
   if (state.spectating) {
-    sendJson(ws, buildSnapshot(room, null, state.token))
+    sendJson(ws, buildSnapshot(room, null, spectatorViewerToken(room, state)))
     return
   }
   const seat = seatOfToken(room, state.token)
@@ -761,7 +778,11 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
     }
     sendError(ws, '操作过于频繁，请稍后再试')
   }
-  if (!ipActionLimiter.allow(state.ipKey)) {
+  // 已绑定身份的房内消息只查身份窗口，不叠加来源 IP 总窗口（与 README 口径一致）；
+  // 未绑定消息与入房 / 建房请求仍受来源 IP 总窗口保护
+  const boundRoomAction =
+    state.identityKey !== null && message.type !== 'create' && message.type !== 'join'
+  if (!boundRoomAction && !ipActionLimiter.allow(state.ipKey)) {
     sendRateLimited(`ip:${state.ipKey}`)
     return
   }
@@ -814,10 +835,11 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       }
       state.spectating = false
       state.spectatingName = ''
+      state.spectatorSeatToken = null
       const roomId = generateRoomId()
       const room = createRoom(
         roomId,
-        token || `guest-${Date.now().toString(36)}`,
+        token || generateGuestToken(),
         sanitizeName(message.name, '房主'),
         message.visibility,
       )
@@ -900,6 +922,10 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         state.spectating = true
         state.spectatingName = playerName
         state.identityKey = spectatorRateKey(roomId, token)
+        state.spectatorSeatToken =
+          !room.spectators.some((slot) => slot.token === token) && seatOfToken(room, token) !== null
+            ? token
+            : null
         if (!persistNow()) {
           restoreRoomRollback(rollback, state, ws)
           if (previous) broadcast(previous)
@@ -932,6 +958,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         state.roomId = roomId
         state.spectating = false
         state.spectatingName = ''
+        state.spectatorSeatToken = null
         // 以房间 + 座位绑定稳定身份：同座位断线重连与令牌轮换仍共用原限流窗口
         state.identityKey = seatRateKey(roomId, result.seat)
         if (reconnecting) {
@@ -960,6 +987,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
               other.spectating = false
               other.spectatingName = ''
               other.identityKey = null
+              other.spectatorSeatToken = null
               sendJson(client, {
                 type: 'error',
                 code: 'session-replaced',
@@ -1013,6 +1041,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
         state.identityKey = null
         state.spectating = false
         state.spectatingName = ''
+        state.spectatorSeatToken = null
         return
       }
       const rollback = captureRoomRollback([room], state)
@@ -1031,6 +1060,7 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
       state.identityKey = null
       state.spectating = false
       state.spectatingName = ''
+      state.spectatorSeatToken = null
       broadcast(room)
       return
     }
@@ -1059,7 +1089,13 @@ const dispatch = (ws: WebSocket, state: ConnState, message: ClientMessage) => {
     case 'chat':
       applyAction(ws, state, room, () =>
         state.spectating
-          ? sendChat(room, state.token, message.text, state.spectatingName || '旁观')
+          ? sendChat(
+              room,
+              state.spectatorSeatToken ?? state.token,
+              message.text,
+              state.spectatingName || '旁观',
+              state.spectatorSeatToken !== null,
+            )
           : sendChat(room, state.token, message.text),
         actionId,
       )
@@ -1147,6 +1183,7 @@ const handleConnection = (ws: WebSocket, request?: IncomingMessage) => {
     spectating: false,
     spectatingName: '',
     identityKey: null,
+    spectatorSeatToken: null,
     anonymousKey: `conn:${connectionId}`,
     ipKey: `ip:${remoteAddress || connectionId}`,
     isAlive: true,

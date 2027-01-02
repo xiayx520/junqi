@@ -46,6 +46,40 @@ const numberArg = (args, key, fallback) => {
   return Number.isFinite(value) ? value : fallback
 }
 
+// 严格正整数参数：非法值直接抛错，避免日志与真实执行局数不一致
+export const positiveIntegerArg = (args, key, fallback) => {
+  const raw = args.get(key)
+  if (raw === undefined) return fallback
+  if (!/^[1-9]\d*$/.test(raw ?? '')) {
+    throw new Error(`--${key} 必须为正整数，收到 ${JSON.stringify(raw)}`)
+  }
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`--${key} 必须为正整数，收到 ${JSON.stringify(raw)}`)
+  }
+  return value
+}
+
+// 校验 --only 中的候选 ID；未知 ID 报错而非静默回退只跑 baseline
+export const validateOnlyCandidates = (onlyRaw, candidates) => {
+  if (onlyRaw === undefined) return null
+  if (onlyRaw === 'true' || !onlyRaw.trim()) {
+    throw new Error('--only 需要指定至少一个候选 ID')
+  }
+  const ids = onlyRaw.split(',').map((id) => id.trim())
+  if (ids.some((id) => !id)) {
+    throw new Error(`--only 含空候选 ID：${JSON.stringify(onlyRaw)}`)
+  }
+  const known = new Set(candidates.map((candidate) => candidate.id))
+  const unknown = ids.filter((id) => !known.has(id))
+  if (unknown.length > 0) {
+    throw new Error(
+      `未知 --only 候选 ID：${unknown.join(', ')}；可用候选：${[...known].join(', ')}`,
+    )
+  }
+  return new Set(ids)
+}
+
 const booleanArg = (args, key) => args.has(key) && args.get(key) !== 'false'
 
 export const applyBestTuningToFile = async (filePath, tuning, options = {}) => {
@@ -115,7 +149,8 @@ const main = async () => {
   const apply = booleanArg(args, 'apply')
   const dryRun = booleanArg(args, 'dry-run')
   const force = booleanArg(args, 'force')
-  const jobs = Math.max(1, Math.floor(numberArg(args, 'jobs', 1)))
+  const jobs = positiveIntegerArg(args, 'jobs', 1)
+  const gamesPerCandidate = positiveIntegerArg(args, 'games', 10)
   const minGames = numberArg(args, 'minGames', 10)
   const minDelta = numberArg(args, 'minDelta', 0)
   const truncationRaw = args.get('truncation') ?? 'material'
@@ -139,7 +174,7 @@ const main = async () => {
   try {
     const baseOptions = {
       seed: numberArg(args, 'seed', 1),
-      gamesPerCandidate: numberArg(args, 'games', 10),
+      gamesPerCandidate: mod.resolvePositiveGames(gamesPerCandidate),
       difficulty: args.get('difficulty') ?? 'mcts',
       visibility: args.get('visibility') ?? 'dark',
       timeBudgetMs: numberArg(args, 'budget', 1600),
@@ -153,10 +188,10 @@ const main = async () => {
     }
 
     let candidates = mod.DEFAULT_TUNING_CANDIDATES
-    const onlyRaw = args.get('only')
-    if (onlyRaw && onlyRaw !== 'true') {
-      const only = new Set(onlyRaw.split(',').map((id) => id.trim()).filter(Boolean))
+    const only = validateOnlyCandidates(args.get('only'), candidates)
+    if (only) {
       candidates = mod.DEFAULT_TUNING_CANDIDATES.filter((candidate) => only.has(candidate.id))
+      // 自动前置 baseline 作为对照（仅在 --only 明确指定合法候选时）
       if (!candidates.some((candidate) => candidate.id === 'baseline')) {
         const baseline =
           mod.DEFAULT_TUNING_CANDIDATES.find((candidate) => candidate.id === 'baseline') ?? {
@@ -271,5 +306,8 @@ const main = async () => {
 
 const entry = process.argv[1]
 if (entry && import.meta.url === pathToFileURL(resolve(entry)).href) {
-  await main()
+  await main().catch((error) => {
+    process.stderr.write(`[selfplay] 错误：${error instanceof Error ? error.message : String(error)}\n`)
+    process.exitCode = 1
+  })
 }

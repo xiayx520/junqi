@@ -29,6 +29,8 @@ export const QuickChat = memo(function QuickChat() {
   const gameLive = useJunqi((state) => state.game?.winner == null)
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   // 联机进入房间后即可使用；本地热座 / 单机仍只在对局中显示
   const onlineRoom = mode === 'online' && roomId !== null
   const localPlay =
@@ -40,6 +42,8 @@ export const QuickChat = memo(function QuickChat() {
 
   useEffect(() => {
     if (!open) return
+    // 打开浮层时把焦点移入对话框，符合 dialog 焦点管理约定
+    panelRef.current?.focus()
     const closeOnOutside = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
     }
@@ -49,6 +53,8 @@ export const QuickChat = memo(function QuickChat() {
       const tag = target?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return
       setOpen(false)
+      // 关闭后焦点回到触发按钮，避免丢失到 body
+      toggleRef.current?.focus()
     }
     window.addEventListener('pointerdown', closeOnOutside)
     window.addEventListener('keydown', closeOnEscape)
@@ -67,6 +73,12 @@ export const QuickChat = memo(function QuickChat() {
 
   if (!visible) return null
 
+  const closePanel = () => {
+    setOpen(false)
+    // 关闭后焦点回到触发按钮，避免丢失到 body
+    toggleRef.current?.focus()
+  }
+
   const send = (text: string) => {
     const current = useJunqi.getState()
     if (current.settings.mode === 'online') {
@@ -79,13 +91,14 @@ export const QuickChat = memo(function QuickChat() {
           : current.profiles.find((profile) => profile.seat === localSeat)?.name
       current.showToast(name ? `${name}：${text}` : text)
     }
-    setOpen(false)
+    closePanel()
   }
 
   return (
     <div className="quick-chat" ref={rootRef}>
       <button
         type="button"
+        ref={toggleRef}
         className={`quick-chat-toggle ${open ? 'is-open' : ''}`}
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
@@ -95,13 +108,19 @@ export const QuickChat = memo(function QuickChat() {
         快捷表情
       </button>
       {open && (
-        <div className="quick-chat-panel" role="dialog" aria-label="快捷表情">
+        <div
+          className="quick-chat-panel"
+          role="dialog"
+          aria-label="快捷表情"
+          tabIndex={-1}
+          ref={panelRef}
+        >
           <div className="quick-chat-head">
             <span>快捷表情</span>
             <button
               type="button"
               className="quick-chat-close"
-              onClick={() => setOpen(false)}
+              onClick={closePanel}
               aria-label="关闭快捷表情"
             >
               ×

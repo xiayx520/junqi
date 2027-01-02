@@ -259,20 +259,20 @@ describe('R6B 网关令牌落盘与身份边界回归', () => {
     }).toEqual({ token: 'old-token', score: 10, oldRating: 10, newRating: 30 })
   })
 
-  it('R6B-03 落盘失败时 create 返回错误且不签发 guest 令牌，解锁后可正常建房入座', async () => {
+  it('R6B-03 落盘失败时 create 返回错误且不签发座位凭证，解锁后可正常建房入座', async () => {
     const { server, dataDir, url } = await startServer()
     const lock = lockDb(dataDir)
     const creator = await openClient(url)
-    const failed = await createRoom(creator, '甲', '')
+    const failed = await createRoom(creator, '甲', 'create-owner-token')
     expect(failed.type).toBe('error')
     expect(creator.messages.some((msg) => msg.type === 'snapshot')).toBe(false)
     const count = lock.prepare('SELECT COUNT(*) AS count FROM rooms').get() as { count: number }
     expect(count.count).toBe(0)
     releaseDb(lock)
 
-    const created = await createRoom(creator, '甲', '')
+    const created = await createRoom(creator, '甲', 'create-owner-token')
     expect(created.type).toBe('snapshot')
-    expect(created.yourToken).toMatch(/^guest-/)
+    expect(created.yourToken).toBe('create-owner-token')
     const joiner = await openClient(url)
     const joined = await joinRoom(joiner, created.roomId, '乙', 'join-token')
     expect(joined.type).toBe('snapshot')

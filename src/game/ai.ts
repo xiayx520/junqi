@@ -68,6 +68,8 @@ export interface AiMoveOptions {
   tuning?: Partial<AiTuning>
   // 调用方传入可变对象时记录结构化搜索是否接管过当前着法
   trace?: AiMoveTrace
+  // 可选时钟注入（供预算测试使用），默认使用单调时钟
+  clock?: () => number
 }
 
 type Rng = () => number
@@ -333,6 +335,8 @@ const chooseShallow = (
   style: StyleModel | undefined,
   tuning: AiTuning,
   records?: readonly MoveRecord[],
+  deadline = Number.POSITIVE_INFINITY,
+  clock: () => number = now,
 ): Move => {
   const endgame = isEndgame(game, tuning)
   const base = heuristicScores(
@@ -359,6 +363,8 @@ const chooseShallow = (
   let bestMove = ranked[0]?.move ?? moves[0]
   let bestScore = -Infinity
   for (const candidate of ranked) {
+    // 低预算档下按统一 deadline 提前结束浅层推演，保留当前最优着法
+    if (clock() >= deadline) break
     const { move } = candidate
     let worst = Infinity
     let flagWin = false
@@ -410,11 +416,19 @@ export const chooseAiMove = (
   rngOrOptions: Rng | AiMoveOptions = Math.random,
 ): Move | null => {
   if (game.winner !== null) return null
+  const options: AiMoveOptions =
+    typeof rngOrOptions === 'function' ? { rng: rngOrOptions } : rngOrOptions
+  const clock = options.clock ?? now
+  // 决策调用的统一截止时间：信念构建、采样器初始化、根先验与各搜索阶段共用同一预算
+  const totalBudget = options.timeBudgetMs ?? 800
+  const deadline = Number.isFinite(totalBudget)
+    ? clock() + Math.min(Math.max(0, totalBudget), 3000)
+    : Number.POSITIVE_INFINITY
+  const remainingMs = () =>
+    Number.isFinite(deadline) ? Math.max(0, deadline - clock()) : Number.POSITIVE_INFINITY
   const moves = getAllLegalMoves(game, seat)
   if (moves.length === 0) return null
 
-  const options: AiMoveOptions =
-    typeof rngOrOptions === 'function' ? { rng: rngOrOptions } : rngOrOptions
   const rng = options.rng ?? Math.random
   const difficulty: AiDifficulty = options.difficulty ?? 'heuristic'
   const tuning = resolveTuning(options.tuning)
@@ -440,19 +454,17 @@ export const chooseAiMove = (
   })
   const style = analyzeOpponentStyles(game, seat, belief.evidence)
   // 极小残局使用确定化 alpha-beta 精确搜索；启发式难度也启用，但限制预算保持响应
-  if (shouldUseEndgameSearch(game, tuning.endgameSearchMaxPieces)) {
+  if (remainingMs() > 0 && shouldUseEndgameSearch(game, tuning.endgameSearchMaxPieces)) {
     const budget =
       difficulty === 'heuristic'
-        ? Math.min(options.timeBudgetMs ?? 800, 400)
-        : (options.timeBudgetMs ?? 800)
+        ? Math.min(remainingMs(), 400)
+        : remainingMs()
     const endgameMove = chooseEndgameSearch(game, seat, belief, rng, budget, sampler, tuning, records)
     if (endgameMove) return endgameMove
   }
-  let remainingBudget = options.timeBudgetMs ?? 800
   // 残局夺旗验证：只接管明确的立即/两步强制夺旗，未验证成功仍交回原难度搜索
-  if (shouldUseFlagConversionSearch(game, seat, belief, tuning)) {
-    const startedAt = now()
-    const budgetBase = Number.isFinite(remainingBudget) ? Math.min(remainingBudget, 1600) : 1600
+  if (remainingMs() > 0 && shouldUseFlagConversionSearch(game, seat, belief, tuning)) {
+    const budgetBase = Math.min(remainingMs(), 1600)
     const conversionBudget = Math.min(120, Math.max(40, Math.floor(budgetBase * 0.08)))
     const flagMove = chooseFlagConversionSearch(
       game,
@@ -467,9 +479,6 @@ export const chooseAiMove = (
       if (options.trace) options.trace.flagConversionMoves += 1
       return flagMove
     }
-    if (Number.isFinite(remainingBudget)) {
-      remainingBudget = Math.max(120, remainingBudget - (now() - startedAt))
-    }
   }
   if (difficulty === 'mcts') {
     return chooseMcts(
@@ -477,12 +486,14 @@ export const chooseAiMove = (
       seat,
       belief,
       rng,
-      remainingBudget,
+      remainingMs(),
       tuning.mctsMaxIterations,
       sampler,
       style,
       tuning,
       records,
+      deadline,
+      clock,
     )
   }
 
@@ -501,7 +512,20 @@ export const chooseAiMove = (
   const coordination = buildCoordination(game, seat, samples)
 
   if (difficulty === 'search') {
-    return chooseShallow(game, seat, moves, samples, rng, coordination, belief, style, tuning, records)
+    return chooseShallow(
+      game,
+      seat,
+      moves,
+      samples,
+      rng,
+      coordination,
+      belief,
+      style,
+      tuning,
+      records,
+      deadline,
+      clock,
+    )
   }
   const scores = heuristicScores(
     game,

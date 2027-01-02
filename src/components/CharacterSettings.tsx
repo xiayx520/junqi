@@ -1,8 +1,9 @@
-import { type KeyboardEvent, useState } from 'react'
+import { type KeyboardEvent, useRef, useState } from 'react'
 import { CHARACTERS } from '../content/characters'
 import type { Seat } from '../game/types'
 import { progressHintFor } from '../lib/progress'
 import { useJunqi } from '../store/gameStore'
+import { confirmCooldownActive } from '../ui/confirmCooldown'
 import {
   BADGE_ITEMS,
   FRAME_ITEMS,
@@ -93,6 +94,7 @@ export function CharacterSettings() {
   const resetCollection = useJunqi((state) => state.resetCollection)
   const [seat, setSeat] = useState<Seat>(perspective)
   const [confirmReset, setConfirmReset] = useState(false)
+  const confirmResetEnteredAt = useRef(0)
 
   const character = CHARACTERS[seat]
   const profile = profiles.find((item) => item.seat === seat) ?? profiles[0]
@@ -296,8 +298,11 @@ export function CharacterSettings() {
           onClick={() => {
             if (!confirmReset) {
               setConfirmReset(true)
+              confirmResetEnteredAt.current = Date.now()
               return
             }
+            // 双击手势内的第二次点击不执行，防止跳过二次确认
+            if (confirmCooldownActive(confirmResetEnteredAt.current)) return
             resetCollection()
             setConfirmReset(false)
           }}

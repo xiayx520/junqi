@@ -1,19 +1,21 @@
-import { nodesById } from '../game/board'
-import { REAL_PIECE_TYPE_SET } from '../game/pieces'
-import { validateLayout } from '../game/setup'
+import { nodesById } from '../game/board.ts'
+import { REAL_PIECE_TYPE_SET } from '../game/pieces.ts'
+import { validateLayout } from '../game/setup.ts'
 import type {
   AiDifficulty,
   GameState,
   Layout,
+  Move,
+  MoveRecord,
   Piece,
   PieceMark,
   PieceType,
   Seat,
   VisibilityMode,
-} from '../game/types'
-import { RULES_VERSION } from '../net/protocol'
-import { isReplayEventKind, MAX_REPLAY_EVENTS, type ReplayEvent } from '../game/replayAnalysis'
-import { normalizeTimestamp } from './text'
+} from '../game/types.ts'
+import { RULES_VERSION } from '../net/protocol.ts'
+import { isReplayEventKind, MAX_REPLAY_EVENTS, type ReplayEvent } from '../game/replayAnalysis.ts'
+import { MAX_EVENT_TEXT_LENGTH, normalizeTimestamp, truncateGrapheme } from './text.ts'
 
 export const AUTOSAVE_KEY = 'junqi.autosave.v1'
 export const AUTOSAVE_SCHEMA_VERSION = 1
@@ -81,6 +83,9 @@ const PIECE_MARKS = new Set<string>([
 const OUTCOMES = new Set(['move', 'attackerWins', 'defenderWins', 'bothDie', 'flagCaptured'])
 const SEATS = [0, 1, 2, 3] as const
 
+// 单步路径最多经过全部棋盘节点；超出棋盘节点数或含未知节点的 path 只可能来自外部畸形数据
+export const MAX_MOVE_PATH_LENGTH = Object.keys(nodesById).length
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -103,7 +108,9 @@ const isMove = (value: unknown): boolean =>
   typeof value.from === 'string' &&
   typeof value.to === 'string' &&
   (value.path === undefined ||
-    (Array.isArray(value.path) && value.path.every((item) => typeof item === 'string')))
+    (Array.isArray(value.path) &&
+      value.path.length <= MAX_MOVE_PATH_LENGTH &&
+      value.path.every((item) => typeof item === 'string' && Boolean(nodesById[item]))))
 
 const isMoveRecord = (value: unknown): boolean => {
   if (!isRecord(value)) return false
@@ -158,6 +165,77 @@ export const isGameState = (value: unknown): value is GameState => {
     return false
   }
   return true
+}
+
+const sanitizeMove = (value: Move | null): Move | null => {
+  if (!value) return null
+  const move: Move = { from: value.from, to: value.to }
+  if (value.path !== undefined) move.path = [...value.path]
+  return move
+}
+
+const sanitizeMoveRecord = (value: MoveRecord | null): MoveRecord | null => {
+  if (!value) return null
+  const record: MoveRecord = {
+    index: value.index,
+    seat: value.seat,
+    from: value.from,
+    to: value.to,
+    pieceType: value.pieceType,
+    pieceId: value.pieceId,
+    capturedType: value.capturedType,
+    capturedOwner: value.capturedOwner,
+    outcome: value.outcome,
+    commanderDown: value.commanderDown,
+  }
+  if (value.flagDown !== undefined) record.flagDown = value.flagDown
+  return record
+}
+
+// 根因族 1：外部快照（自动存档 / 复盘导入 / 归档）校验通过后只按白名单字段重建，
+// 丢弃未知字段（深嵌套未知字段会让 JSON.stringify / structuredClone 抛 RangeError）。
+// 合法旧数据的全部已知字段原样保留，行为兼容。
+export const sanitizeGameState = (value: unknown): GameState | null => {
+  if (!isGameState(value)) return null
+  const board: GameState['board'] = {}
+  for (const [nodeId, piece] of Object.entries(value.board)) {
+    board[nodeId] = piece === null ? null : { id: piece.id, type: piece.type, owner: piece.owner }
+  }
+  const teams = value.teams
+  const participants = value.participants
+  const game: GameState = {
+    board,
+    turn: value.turn,
+    moveCount: value.moveCount,
+    noCaptureMoves: value.noCaptureMoves,
+    eliminated: {
+      0: value.eliminated[0],
+      1: value.eliminated[1],
+      2: value.eliminated[2],
+      3: value.eliminated[3],
+    },
+    revealedFlags: {
+      0: value.revealedFlags[0],
+      1: value.revealedFlags[1],
+      2: value.revealedFlags[2],
+      3: value.revealedFlags[3],
+    },
+    winner: value.winner,
+    lastMove: sanitizeMove(value.lastMove),
+    record: sanitizeMoveRecord(value.record),
+  }
+  if (teams !== undefined) {
+    game.teams = { 0: teams[0], 1: teams[1], 2: teams[2], 3: teams[3] }
+  }
+  if (participants !== undefined) {
+    game.participants = {
+      0: participants[0],
+      1: participants[1],
+      2: participants[2],
+      3: participants[3],
+    }
+  }
+  return game
 }
 
 const normalizeLayouts = (raw: unknown): Record<Seat, Layout> | null => {
@@ -220,12 +298,16 @@ const normalizeMarks = (raw: unknown): Record<string, PieceMark> => {
   return marks
 }
 
+// 与归档 normalizeArchiveEvents 统一口径：文本截断到 MAX_EVENT_TEXT_LENGTH；
+// 超出 MAX_REPLAY_EVENTS 时保留最新的有效事件，避免刷新后静默丢失最新一条（data#6）。
 const normalizeReplayEvents = (raw: unknown, maxStep: number): ReplayEvent[] => {
   if (!Array.isArray(raw)) return []
   const events: ReplayEvent[] = []
-  for (let index = 0; index < raw.length && events.length < MAX_REPLAY_EVENTS; index += 1) {
+  for (let index = 0; index < raw.length; index += 1) {
     const item = raw[index]
     if (!isRecord(item) || typeof item.text !== 'string') continue
+    const text = truncateGrapheme(item.text.trim(), MAX_EVENT_TEXT_LENGTH)
+    if (!text) continue
     const step =
       typeof item.step === 'number' && Number.isFinite(item.step)
         ? Math.max(0, Math.min(maxStep, Math.round(item.step)))
@@ -234,16 +316,17 @@ const normalizeReplayEvents = (raw: unknown, maxStep: number): ReplayEvent[] => 
       typeof item.id === 'number' && Number.isFinite(item.id) && item.id > 0
         ? Math.round(item.id)
         : index + 1
-    const text = item.text.trim()
-    if (!text) continue
     const event: ReplayEvent = { id, step, text }
     if (isReplayEventKind(item.kind)) event.kind = item.kind
-    if (typeof item.seat === 'number' && [0, 1, 2, 3].includes(item.seat)) {
+    if (item.seat === null) event.seat = null
+    else if (typeof item.seat === 'number' && [0, 1, 2, 3].includes(item.seat)) {
       event.seat = item.seat as Seat
     }
     events.push(event)
   }
-  return events
+  return events.length > MAX_REPLAY_EVENTS
+    ? events.slice(events.length - MAX_REPLAY_EVENTS)
+    : events
 }
 
 const normalizeStrikes = (raw: unknown): Record<Seat, number> => {
@@ -266,14 +349,16 @@ const validateAutosave = (raw: unknown): LocalAutosave | null => {
   const mode = raw.mode
   const battleSettings = normalizeBattleSettings(raw.battleSettings, mode)
   if (!battleSettings) return null
-  if (!isGameState(raw.game) || raw.game.winner !== null) return null
+  const game = sanitizeGameState(raw.game)
+  if (!game || game.winner !== null) return null
   if (!Array.isArray(raw.timeline) || raw.timeline.length === 0) return null
   const timeline: GameState[] = []
   for (const snapshot of raw.timeline) {
-    if (!isGameState(snapshot) || snapshot.winner !== null) return null
-    timeline.push(snapshot)
+    const clean = sanitizeGameState(snapshot)
+    if (!clean || clean.winner !== null) return null
+    timeline.push(clean)
   }
-  if (JSON.stringify(timeline[timeline.length - 1]) !== JSON.stringify(raw.game)) return null
+  if (JSON.stringify(timeline[timeline.length - 1]) !== JSON.stringify(game)) return null
   const layouts = normalizeLayouts(raw.layouts)
   if (!layouts) return null
   if (!isSeat(raw.perspective)) return null
@@ -283,7 +368,7 @@ const validateAutosave = (raw: unknown): LocalAutosave | null => {
       !isRecord(raw.handoff) ||
       raw.handoff.kind !== 'play' ||
       !isSeat(raw.handoff.seat) ||
-      raw.handoff.seat !== raw.game.turn
+      raw.handoff.seat !== game.turn
     ) {
       return null
     }
@@ -325,7 +410,7 @@ const validateAutosave = (raw: unknown): LocalAutosave | null => {
     savedAt,
     mode,
     battleSettings,
-    game: raw.game,
+    game,
     timeline,
     layouts,
     marks: normalizeMarks(raw.marks),
@@ -365,8 +450,14 @@ const tabStorage = (): Storage | null => {
   }
 }
 
-const buildAutosaveRecord = (draft: LocalAutosaveDraft): LocalAutosave => ({
+// 写入前统一事件口径（文本截断、按 MAX_REPLAY_EVENTS 保留最新、无效条目丢弃），
+// 保证落盘数据不超限，读取侧不再需要静默丢数据
+export const buildAutosaveRecord = (draft: LocalAutosaveDraft): LocalAutosave => ({
   ...draft,
+  replayEvents: normalizeReplayEvents(
+    draft.replayEvents,
+    Math.max(0, draft.timeline.length - 1),
+  ),
   schemaVersion: AUTOSAVE_SCHEMA_VERSION,
   rulesVersion: RULES_VERSION,
   savedAt: Date.now(),
@@ -450,7 +541,14 @@ export const loadAutosave = (): LocalAutosave | null => {
     clearAutosave()
     return null
   }
-  const normalized = validateAutosave(parsed)
-  if (!normalized) clearAutosave()
-  return normalized
+  // 校验 / 归一化全程异常保护（data#1）：畸形存档安全清理并回退 null，
+  // 与 loadTabAutosaveBackup 一致，避免 gameStore 顶层初始化崩溃白屏
+  try {
+    const normalized = validateAutosave(parsed)
+    if (!normalized) clearAutosave()
+    return normalized
+  } catch {
+    clearAutosave()
+    return null
+  }
 }

@@ -73,7 +73,7 @@ const parseMessageObject = (value: MessageObject): ClientMessage | null => {
       if (
         !isGraphemeString(value.name, MAX_PLAYER_NAME_LENGTH) ||
         !isVisibility(value.visibility) ||
-        !isString(value.token, 64) ||
+        !isString(value.token, 64, false) ||
         !isInteger(value.version)
       ) {
         return null

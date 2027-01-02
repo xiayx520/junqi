@@ -30,6 +30,7 @@ import {
   truncateGrapheme,
 } from '../lib/text'
 import { winnerTeamSeats } from '../lib/resultRoster'
+import { confirmCooldownActive } from '../ui/confirmCooldown'
 import { CharacterSettings } from './CharacterSettings'
 import { LayoutThumbnail } from './LayoutThumbnail'
 import { VisualSettings } from './VisualSettings'
@@ -127,6 +128,7 @@ function NameEditor({ seat, name }: { seat: Seat; name: string }) {
       <span className="name-seat">{SEAT_NAMES[seat]}</span>
       <input
         value={value}
+        aria-label={`${SEAT_NAMES[seat]}玩家昵称`}
         maxLength={maxLengthForGraphemes(MAX_PLAYER_NAME_LENGTH)}
         onChange={(event) =>
           setValue(truncateGrapheme(event.target.value, MAX_PLAYER_NAME_LENGTH))
@@ -162,6 +164,7 @@ function NameEditor({ seat, name }: { seat: Seat; name: string }) {
 export function SettingsModal() {
   const state = useJunqi()
   const [confirmReset, setConfirmReset] = useState(false)
+  const confirmResetEnteredAt = useRef(0)
   const [tab, setTab] = useState<'system' | 'visual' | 'collection'>('system')
 
   const visibilityOptions: Array<{ value: VisibilityMode; title: string; desc: string }> = [
@@ -384,8 +387,11 @@ export function SettingsModal() {
           onClick={() => {
             if (!confirmReset) {
               setConfirmReset(true)
+              confirmResetEnteredAt.current = Date.now()
               return
             }
+            // 双击手势内的第二次点击不执行，防止跳过二次确认
+            if (confirmCooldownActive(confirmResetEnteredAt.current)) return
             state.resetStats()
             setConfirmReset(false)
           }}
@@ -534,6 +540,12 @@ export function LayoutsModal() {
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [confirmOverwriteId, setConfirmOverwriteId] = useState<string | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const confirmOverwriteEnteredAt = useRef(0)
+  const confirmDeleteEnteredAt = useRef(0)
+  // 重命名取消 / 保存后把焦点还给该行的「重命名」触发按钮，避免焦点丢失到 body
+  const renameTriggerRefs = useRef(new Map<string, HTMLButtonElement>())
+  const pendingRenameFocusRef = useRef<string | null>(null)
   const sortedLayouts = sortLayoutsByRecent(state.savedLayouts)
   const canEditCurrent =
     state.stage === 'setup' &&
@@ -545,10 +557,24 @@ export function LayoutsModal() {
         !state.confirmed[state.mySeat]
       : state.settings.mode !== 'ai' || state.setupSeat === HUMAN_SEAT)
 
+  useEffect(() => {
+    if (renamingId !== null) return
+    const pending = pendingRenameFocusRef.current
+    if (!pending) return
+    pendingRenameFocusRef.current = null
+    renameTriggerRefs.current.get(pending)?.focus({ preventScroll: true })
+  }, [renamingId])
+
   const beginRename = (id: string, currentName: string) => {
     setRenamingId(id)
     setRenameValue(currentName)
     setConfirmOverwriteId(null)
+    setConfirmDeleteId(null)
+  }
+  const cancelRename = (id: string) => {
+    pendingRenameFocusRef.current = id
+    setRenamingId(null)
+    setRenameValue('')
   }
   const submitRename = (id: string) => {
     if (!renameValue.trim()) {
@@ -556,6 +582,7 @@ export function LayoutsModal() {
       return
     }
     state.renameSavedLayout(id, renameValue)
+    pendingRenameFocusRef.current = id
     setRenamingId(null)
     setRenameValue('')
   }
@@ -627,7 +654,7 @@ export function LayoutsModal() {
                       if (event.key === 'Enter') submitRename(saved.id)
                       if (event.key === 'Escape') {
                         if (isCompositionKey(event)) return
-                        setRenamingId(null)
+                        cancelRename(saved.id)
                       }
                     }}
                     maxLength={maxLengthForGraphemes(LAYOUT_NAME_MAX_LENGTH)}
@@ -644,7 +671,7 @@ export function LayoutsModal() {
                   <button
                     type="button"
                     className="btn btn-mini btn-ghost"
-                    onClick={() => setRenamingId(null)}
+                    onClick={() => cancelRename(saved.id)}
                   >
                     取消
                   </button>
@@ -666,6 +693,9 @@ export function LayoutsModal() {
               {confirmOverwriteId === saved.id && (
                 <span className="layout-confirm-text">用当前阵型覆盖「{saved.name}」？</span>
               )}
+              {confirmDeleteId === saved.id && (
+                <span className="layout-confirm-text">确认删除「{saved.name}」？删除后无法恢复。</span>
+              )}
             </div>
             <div className="layout-actions">
               {confirmOverwriteId === saved.id ? (
@@ -674,6 +704,8 @@ export function LayoutsModal() {
                     type="button"
                     className="btn btn-mini btn-orange"
                     onClick={() => {
+                      // 双击手势内的第二次点击不执行，防止跳过二次确认
+                      if (confirmCooldownActive(confirmOverwriteEnteredAt.current)) return
                       state.overwriteSavedLayout(saved.id)
                       setConfirmOverwriteId(null)
                     }}
@@ -684,6 +716,28 @@ export function LayoutsModal() {
                     type="button"
                     className="btn btn-mini btn-ghost"
                     onClick={() => setConfirmOverwriteId(null)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : confirmDeleteId === saved.id ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-orange"
+                    onClick={() => {
+                      // 双击手势内的第二次点击不执行，防止跳过二次确认
+                      if (confirmCooldownActive(confirmDeleteEnteredAt.current)) return
+                      state.deleteSavedLayout(saved.id)
+                      setConfirmDeleteId(null)
+                    }}
+                  >
+                    确认删除
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-mini btn-ghost"
+                    onClick={() => setConfirmDeleteId(null)}
                   >
                     取消
                   </button>
@@ -701,6 +755,10 @@ export function LayoutsModal() {
                   <button
                     type="button"
                     className="btn btn-mini btn-ghost"
+                    ref={(node) => {
+                      if (node) renameTriggerRefs.current.set(saved.id, node)
+                      else renameTriggerRefs.current.delete(saved.id)
+                    }}
                     onClick={() => beginRename(saved.id, saved.name)}
                   >
                     重命名
@@ -711,7 +769,9 @@ export function LayoutsModal() {
                     disabled={!canEditCurrent}
                     onClick={() => {
                       setConfirmOverwriteId(saved.id)
+                      confirmOverwriteEnteredAt.current = Date.now()
                       setRenamingId(null)
+                      setConfirmDeleteId(null)
                     }}
                   >
                     覆盖保存
@@ -719,7 +779,12 @@ export function LayoutsModal() {
                   <button
                     type="button"
                     className="btn btn-mini btn-ghost"
-                    onClick={() => state.deleteSavedLayout(saved.id)}
+                    onClick={() => {
+                      setConfirmDeleteId(saved.id)
+                      confirmDeleteEnteredAt.current = Date.now()
+                      setRenamingId(null)
+                      setConfirmOverwriteId(null)
+                    }}
                   >
                     删除
                   </button>
@@ -912,9 +977,10 @@ export function OnlineModal() {
           <div className="online-join">
             <input
               value={code}
-              maxLength={4}
               placeholder="输入 4 位房间码"
-              onChange={(event) => setCode(event.target.value.toUpperCase())}
+              // 输入 / 粘贴时实时按房间码规则清洗：大写、仅保留 A-Z0-9、最多 4 位（cleanRoomCode），
+              // 空格与符号不会占用字符额度把有效房间码截短；长度上限由清洗结果保证
+              onChange={(event) => setCode(cleanRoomCode(event.target.value))}
               onKeyDown={(event) => {
                 if (isCompositionEnter(event)) return
                 if (event.key === 'Enter') joinRoom()
@@ -1869,7 +1935,19 @@ export function ReplayLibraryModal() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draftName, setDraftName] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  // 重命名取消 / 保存后把焦点还给该行的「重命名」触发按钮，避免焦点丢失到 body
+  const renameTriggerRefs = useRef(new Map<string, HTMLButtonElement>())
+  const pendingRenameFocusRef = useRef<string | null>(null)
   const archive = state.replayArchive
+
+  useEffect(() => {
+    if (editingId !== null) return
+    const pending = pendingRenameFocusRef.current
+    if (!pending) return
+    pendingRenameFocusRef.current = null
+    renameTriggerRefs.current.get(pending)?.focus({ preventScroll: true })
+  }, [editingId])
+
   const startRename = (id: string, name: string) => {
     setConfirmDeleteId(null)
     setEditingId(id)
@@ -1878,10 +1956,16 @@ export function ReplayLibraryModal() {
   const commitRename = () => {
     if (editingId === null) return
     const next = draftName.trim()
-    if (next) state.renameReplayById(editingId, next)
+    if (next) {
+      state.renameReplayById(editingId, next)
+      pendingRenameFocusRef.current = editingId
+    }
     setEditingId(null)
   }
-  const cancelRename = () => setEditingId(null)
+  const cancelRename = () => {
+    if (editingId !== null) pendingRenameFocusRef.current = editingId
+    setEditingId(null)
+  }
 
   return (
     <ModalShell
@@ -2007,6 +2091,10 @@ export function ReplayLibraryModal() {
                         <button
                           type="button"
                           className="btn btn-mini btn-ghost"
+                          ref={(node) => {
+                            if (node) renameTriggerRefs.current.set(entry.id, node)
+                            else renameTriggerRefs.current.delete(entry.id)
+                          }}
                           onClick={() => startRename(entry.id, entry.name)}
                         >
                           重命名
